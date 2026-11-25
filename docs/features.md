@@ -168,6 +168,7 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 ### Lay a line of tips
 **As a** maker, **I want** to lay evenly spaced tips between two points, **so that** a long edge gets supported without clicking each tip.
 - L with two tips selected (or one, or none for the newest, then a press on a surface for the other end); lines chain on.
+- Both ends on the same model; the tips land on that model only.
 - Shift+wheel or the card sets the spacing; tips are cast onto the surface; Enter adds them as one undo step.
 - Command: `support.add_line`
 

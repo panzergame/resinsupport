@@ -848,17 +848,19 @@ impl Scene {
     /// The nearest surface of a shown model along the ray from `origin` along unit `dir`: the
     /// model's id and where it is hit, in the scene. Each model is picked in its own coordinates.
     pub fn ray_hit(&self, origin: Vec3, dir: Vec3) -> Option<(u64, RayHit)> {
-        self.models
-            .iter()
-            .filter(|m| !m.hidden)
-            .filter_map(|m| {
-                let inv = m.transform.inverse()?;
-                let d = inv.vector(dir);
-                let stretch = d.len();
-                let h = m.index.ray_hit(&m.mesh, inv.point(origin), d.normalized()?)?;
-                Some((m.id, RayHit { t: h.t / stretch, point: m.transform.point(h.point), triangle: h.triangle }))
-            })
-            .min_by(|a, b| a.1.t.total_cmp(&b.1.t))
+        self.models.iter().filter(|m| !m.hidden).filter_map(|m| Some((m.id, Self::hit_model(m, origin, dir)?))).min_by(|a, b| a.1.t.total_cmp(&b.1.t))
+    }
+    /// As [`Scene::ray_hit`], against shown model `model` alone: the others neither are hit nor
+    /// stand in the way.
+    pub fn model_ray_hit(&self, model: u64, origin: Vec3, dir: Vec3) -> Option<RayHit> {
+        self.models.iter().find(|m| m.id == model && !m.hidden).and_then(|m| Self::hit_model(m, origin, dir))
+    }
+    fn hit_model(m: &Model, origin: Vec3, dir: Vec3) -> Option<RayHit> {
+        let inv = m.transform.inverse()?;
+        let d = inv.vector(dir);
+        let stretch = d.len();
+        let h = m.index.ray_hit(&m.mesh, inv.point(origin), d.normalized()?)?;
+        Some(RayHit { t: h.t / stretch, point: m.transform.point(h.point), triangle: h.triangle })
     }
     /// The nearest tip of a shown model's support along the ray, a sphere of `r` around its contact: its id and the
     /// distance to it.

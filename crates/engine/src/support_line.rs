@@ -1,5 +1,6 @@
-//! Tips along a line between two tips (`support.add_line`): evenly spaced points on the straight
-//! line between them, each cast onto the surface along the normal blended from the two tips'.
+//! Tips along a line between two tips on one model (`support.add_line`): evenly spaced points on
+//! the straight line between them, each cast onto that model's surface along the normal blended
+//! from the two tips'. A line never runs from one model to another.
 //! The UI's preview and the command share [`line_points`], so what is shown is what is made.
 
 use resin_geom::Vec3;
@@ -23,10 +24,11 @@ pub struct LinePoint {
     pub hit: Option<(u64, Vec3, Vec3)>,
 }
 
-/// The points between tip `a` and tip `b` (each a point and its outward unit normal), every gap
-/// the same and at most `spacing` mm; the two tips themselves are not among them. `None` when
-/// `spacing` is not a positive number or the line would have over [`MAX_LINE_TIPS`] points.
-pub fn line_points(scene: &Scene, a: (Vec3, Vec3), b: (Vec3, Vec3), spacing: f64) -> Option<Vec<LinePoint>> {
+/// The points between tip `a` and tip `b` (each a point and its outward unit normal), both on
+/// `model`, every gap the same and at most `spacing` mm; the two tips themselves are not among
+/// them, and the points land on `model` alone. `None` when `spacing` is not a positive number or
+/// the line would have over [`MAX_LINE_TIPS`] points.
+pub fn line_points(scene: &Scene, model: u64, a: (Vec3, Vec3), b: (Vec3, Vec3), spacing: f64) -> Option<Vec<LinePoint>> {
     if !(spacing.is_finite() && spacing > 0.0) {
         return None;
     }
@@ -42,21 +44,21 @@ pub fn line_points(scene: &Scene, a: (Vec3, Vec3), b: (Vec3, Vec3), spacing: f64
             let at = a.0.lerp(b.0, t);
             // Opposite normals blend to nothing halfway: a tip from below is the usual case.
             let normal = a.1.lerp(b.1, t).normalized().unwrap_or(-Vec3::Z);
-            LinePoint { at, hit: land(scene, at, normal, length) }
+            LinePoint { at, hit: land(scene, model, at, normal, length) }
         })
         .collect();
     Some(points)
 }
 
-/// The surface nearest `p` along `normal` either way, within `reach`, whose face looks the same
-/// way as `normal`: a face looking away would put the tip on the far side of a wall.
-fn land(scene: &Scene, p: Vec3, normal: Vec3, reach: f64) -> Option<(u64, Vec3, Vec3)> {
+/// The surface of `model` nearest `p` along `normal` either way, within `reach`, whose face looks
+/// the same way as `normal`: a face looking away would put the tip on the far side of a wall.
+fn land(scene: &Scene, model: u64, p: Vec3, normal: Vec3, reach: f64) -> Option<(u64, Vec3, Vec3)> {
     // A ray picks nothing at its very origin, and `p` is often on the surface already.
     const BACK: f64 = 0.01;
     [-normal, normal]
         .into_iter()
         .filter_map(|dir| {
-            let (model, h) = scene.ray_hit(p - dir * BACK, dir)?;
+            let h = scene.model_ray_hit(model, p - dir * BACK, dir)?;
             let off = (h.t - BACK).abs();
             let face = scene.model(model)?.face_normal(h.triangle)?;
             (off <= reach && face.dot(normal) > 0.0).then_some((off, (model, h.point, face)))

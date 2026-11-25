@@ -1,7 +1,8 @@
 //! The tip line (L in Support edition): tips evenly spaced between two tips, cast onto the
 //! surface. With two supports selected the line runs between them; with one, or none (it then
 //! starts from the newest tip), it runs to where the next press on a model's surface puts its
-//! other end (a later press moves it). The points
+//! other end (a later press moves it). Both ends are on one model: two selected tips on two
+//! models open no line, and another model's surface shows no line and takes no press. The points
 //! show live, green where they land, in the warning colour on the straight line where they land
 //! nowhere; Shift+wheel or the card changes the spacing. Enter (OK) runs `support.add_line`, one
 //! step; Esc, Cancel, undo, a mode change or an end going away puts the line away, the scene
@@ -116,6 +117,10 @@ pub fn open(app: &mut ResinApp) {
             }
         },
         [from] => (*from, None),
+        [from, to] if model_of(app, *from) != model_of(app, *to) => {
+            app.status = Some((i18n::tr("reason.line_same_model").into(), true));
+            return;
+        }
         [from, to] => (*from, Some(End::Support(*to))),
         _ => {
             app.status = Some((i18n::tr("reason.select_line_tips").into(), true));
@@ -124,6 +129,10 @@ pub fn open(app: &mut ResinApp) {
     };
     app.status = None;
     app.tool = Some(ActiveTool::Line(LineTool { from, to, cache: None }));
+}
+
+fn model_of(app: &ResinApp, id: u64) -> Option<u64> {
+    app.session.scene.supports().iter().find(|s| s.id == id).map(|s| s.model)
 }
 
 /// The line, while it is the tool open.
@@ -146,10 +155,15 @@ pub fn placing(app: &ResinApp) -> bool {
     tool(app).is_some_and(|t| !matches!(t.to, Some(End::Support(_))))
 }
 
-/// A press in the view while the line is out: on a surface, the other end goes there.
+/// A press in the view while the line is out: on the start's model, the other end goes there.
 pub fn press(app: &mut ResinApp, hit: Option<Hover>) {
-    let waits = placing(app);
-    if let (Some(tool), Some(Hover::Surface { model, point, normal }), true) = (tool_mut(app), hit, waits) {
+    let Some(Hover::Surface { model, point, normal }) = hit.filter(|_| placing(app)) else { return };
+    let Some(from) = tool(app).map(|t| t.from) else { return };
+    if model_of(app, from) != Some(model) {
+        app.status = Some((i18n::tr("reason.line_same_model").into(), true));
+        return;
+    }
+    if let Some(tool) = tool_mut(app) {
         tool.to = Some(End::Surface { model, point, normal });
     }
 }
@@ -182,21 +196,22 @@ pub fn wheel(app: &mut ResinApp, ui: &egui::Ui, resp: &egui::Response) {
     }
 }
 
-/// The two ends, each a point and its outward normal: the other end while it is placed is the
-/// surface under the pointer.
-fn ends(app: &ResinApp) -> Option<((Vec3, Vec3), (Vec3, Vec3))> {
+/// The start's model and the two ends, each a point and its outward normal: the other end while
+/// it is placed is the surface under the pointer. `None` while the other end is on another model.
+fn ends(app: &ResinApp) -> Option<(u64, (Vec3, Vec3), (Vec3, Vec3))> {
     let tool = tool(app)?;
     let scene = &app.session.scene;
-    let tip = |id: u64| scene.supports().iter().find(|s| s.id == id).map(|s| (s.tip, s.normal));
-    let b = match tool.to {
+    let tip = |id: u64| scene.supports().iter().find(|s| s.id == id).map(|s| (s.model, (s.tip, s.normal)));
+    let (model, a) = tip(tool.from)?;
+    let (to_model, b) = match tool.to {
         Some(End::Support(id)) => tip(id)?,
-        Some(End::Surface { point, normal, .. }) => (point, normal),
+        Some(End::Surface { model, point, normal }) => (model, (point, normal)),
         None => match app.supports.hover {
-            Some(Hover::Surface { point, normal, .. }) => (point, normal),
+            Some(Hover::Surface { model, point, normal }) => (model, (point, normal)),
             _ => return None,
         },
     };
-    Some((tip(tool.from)?, b))
+    (to_model == model).then_some((model, a, b))
 }
 
 /// Once a frame: put the line away when an end has gone, and cast its points afresh when an end,
@@ -208,11 +223,13 @@ pub fn refresh(app: &mut ResinApp) {
         app.tool = None;
         return;
     }
-    let key = ends(app).map(|(a, b)| (app.session.scene.revision(), a, b, app.line.spacing));
-    let fresh = match key {
-        Some(k) if tool.cache.as_ref().is_some_and(|(c, _)| *c == k) => return,
-        Some(k) => line_points(&app.session.scene, k.1, k.2, k.3).map(|p| (k, p)),
-        None => None,
+    let ends = ends(app);
+    // The start's model changes only with the scene's revision, so the key needs no more.
+    let key = ends.map(|(_, a, b)| (app.session.scene.revision(), a, b, app.line.spacing));
+    let fresh = match (ends, key) {
+        (_, Some(k)) if tool.cache.as_ref().is_some_and(|(c, _)| *c == k) => return,
+        (Some((model, ..)), Some(k)) => line_points(&app.session.scene, model, k.1, k.2, k.3).map(|p| (k, p)),
+        _ => None,
     };
     if let Some(tool) = tool_mut(app) {
         tool.cache = fresh;
@@ -226,7 +243,7 @@ pub fn points(app: &ResinApp) -> &[LinePoint] {
 
 /// The straight line between the ends, and the other end when it is a new support, to draw.
 pub fn guide(app: &ResinApp) -> Option<(Vec3, Vec3, Option<Vec3>)> {
-    let (a, b) = ends(app)?;
+    let (_, a, b) = ends(app)?;
     let new_end = match tool(app)?.to {
         Some(End::Surface { point, .. }) => Some(point),
         _ => None,
@@ -315,7 +332,7 @@ mod tests {
     /// L opens the line between the two selected tips, Shift+wheel changes its spacing and leaves
     /// the camera alone, Enter adds its tips in one step, Esc puts it away with no step; with one
     /// tip selected, or none (the newest then), a press on the model places the other end, a new
-    /// support. The line and brace cards close each other.
+    /// support. The line and brace cards close each other. Both ends stay on one model.
     #[test]
     fn l_lays_a_line_of_tips_that_enter_adds() {
         let dir = std::env::temp_dir().join(format!("resin-ui-line-{}", std::process::id()));
@@ -430,5 +447,40 @@ mod tests {
         frame(&mut app, key(egui::Key::L, Modifiers::NONE));
         assert!(tool(&app).is_none());
         assert_eq!(app.status.as_ref().map(|s| s.1), Some(true), "{:?}", app.status);
+
+        // Two models: a tip on each opens no line; from a tip on the first, the second's surface
+        // shows no line and a press on it places no end, while the first's does.
+        let dir = std::env::temp_dir().join(format!("resin-ui-line-other-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("other.stl");
+        std::fs::write(&path, text).unwrap();
+        let other = app.run("file.import_stl", json!({ "path": path, "fit": false })).unwrap()["id"].as_u64().unwrap();
+        std::fs::remove_dir_all(dir).ok();
+        app.run("model.move", json!({ "by": [30, 0, 0], "ids": [other] })).unwrap();
+        let a = add(&mut app, 2.0, 10.0);
+        let b = app.run("support.add", json!({ "model": other, "point": [40, 10, 10], "normal": [0, 0, -1] })).unwrap()["id"].as_u64().unwrap();
+        app.run("support.select", json!({ "ids": [a, b] }));
+        app.status = None;
+        frame(&mut app, key(egui::Key::L, Modifiers::NONE));
+        assert!(tool(&app).is_none());
+        assert_eq!(app.status.as_ref().map(|s| s.1), Some(true), "{:?}", app.status);
+
+        app.run("support.select", json!({ "ids": [a] }));
+        app.status = None;
+        frame(&mut app, key(egui::Key::L, Modifiers::NONE));
+        assert!(placing(&app));
+        let on_other = Hover::Surface { model: other, point: Vec3::new(40.0, 5.0, 10.0), normal: -Vec3::Z };
+        app.supports.hover = Some(on_other);
+        refresh(&mut app);
+        assert!(guide(&app).is_none() && points(&app).is_empty());
+        super::press(&mut app, Some(on_other));
+        assert_eq!(tool(&app).map(|t| t.to), Some(None), "no end on another model");
+        assert_eq!(app.status.as_ref().map(|s| s.1), Some(true), "{:?}", app.status);
+        let on_own = Hover::Surface { model: m, point: Vec3::new(10.0, 2.0, 10.0), normal: -Vec3::Z };
+        app.supports.hover = Some(on_own);
+        refresh(&mut app);
+        assert!(guide(&app).is_some() && !points(&app).is_empty());
+        super::press(&mut app, Some(on_own));
+        assert!(matches!(tool(&app).and_then(|t| t.to), Some(End::Surface { model, .. }) if model == m), "{:?}", tool(&app));
     }
 }

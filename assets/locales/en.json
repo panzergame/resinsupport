@@ -291,6 +291,7 @@
   "reason.empty_scene": "The scene is empty",
   "reason.export_desktop": "Exporting needs the desktop app",
   "reason.import_first": "Import a model first",
+  "reason.line_same_model": "A tip line starts and ends on the same model",
   "reason.no_job": "Nothing is sliced yet",
   "reason.not_slicing": "No slice is running",
   "reason.select_line_tips": "Select one or two tips, or none to start from the newest",
