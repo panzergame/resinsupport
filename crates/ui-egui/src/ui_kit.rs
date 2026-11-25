@@ -1,7 +1,8 @@
 // Ported from SolidCraft (MIT OR Apache-2.0), crates/ui-egui/src/ui_kit/panel.rs (`header`,
 // `Panel::feature`) and ui_kit/actions.rs (`footer`, `action_button`, `icon_button_at`) at
 // 4bdffef0; the card's scrolling body (`Panel::feature_impl`), its placement (`Window::placed`)
-// and `page_list` from crates/ui-kit/src/panel.rs at a34756830; see ATTRIBUTION.md. Reduced: no docking, top buttons,
+// and `page_list` from crates/ui-kit/src/panel.rs, and `icon_label_button` from
+// crates/ui-kit/src/actions.rs, at a34756830; see ATTRIBUTION.md. Reduced: no docking, top buttons,
 // compute status, page groups or scenario handles.
 
 //! SolidCraft's UI kit, ported reduced: the card every dialog uses (a 40 pt header with icon,

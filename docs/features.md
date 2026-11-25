@@ -194,7 +194,7 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 - On the label card: pick a preset (or None) in the drop-down; with none saved yet, only Create preset shows, which gives the label the built-in size, depth and margin and saves them as the first preset; the copy icon beside the drop-down saves what is shown as a new preset (a copy of the one used, named in place); a double click on the drop-down renames the preset in place; the delete icon deletes it once confirmed; kept with my preferences across projects.
 - Changing a preset's settings on a model using it changes the preset and every model in the scene using it; the text and side stay each model's own.
 - Saving, renaming and deleting a preset are not undone by Undo, nor is what they did to my labels (a renamed preset stays renamed on every model using it); projects not open keep the old name, shown as not in my presets.
-- A deleted preset's labels keep their settings and its name, shown as not in my presets; the copy icon offers that name, taking them back.
+- A deleted preset's labels keep their settings and its name, shown as not in my presets; while another preset is left, the copy icon offers that name, taking them back with the label's settings; once none is left, Create preset offers it, making the preset from the built-in size, depth and margin, which the other labels following it take at their next edit.
 - Commands: `label.preset.save`, `label.preset.list`, `label.preset.rename`, `label.preset.delete`, `model.label` (`preset`)
 
 **Not yet**

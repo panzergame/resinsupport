@@ -1750,6 +1750,15 @@ fn print_presets_are_saved_picked_followed_and_deleted() {
     run(&mut s, "print.configure", json!({ "printer": { "mirror_x": true } }));
     let mirrored = |s: &Session, n: &str| s.presets().printer.find(n).map(|p| p.settings.mirror_x);
     assert_eq!((mirrored(&s, "Small"), mirrored(&s, "Big")), (Some(true), Some(false)), "edited live, the other not");
+    // Naming a preset's printer picks it: an edit then goes to that preset with its own profile,
+    // never Small's.
+    run(&mut s, "print.configure", json!({ "printer": { "name": "big" } }));
+    assert_eq!((s.print_config().printer.name.as_str(), s.print_config().printer.resolution_x), ("Big", 7680));
+    run(&mut s, "print.configure", json!({ "printer": { "mirror_x": false } }));
+    assert_eq!(s.presets().printer.find("Big").map(|p| p.settings.resolution_x), Some(7680));
+    run(&mut s, "print.configure", json!({ "printer": { "name": "Small", "display_x": 200 } }));
+    let small = s.presets().printer.find("Small").map(|p| (p.settings.resolution_x, p.settings.display_x));
+    assert_eq!(small, Some((3840, 200.0)), "picked, then edited");
     run(&mut s, "printer.preset.rename", json!({ "name": "small", "to": "Tiny" }));
     assert_eq!((s.print_config().printer.name.as_str(), names(&s)), ("Tiny", vec!["Big".to_string(), "Tiny".to_string()]));
     run(&mut s, "printer.preset.delete", json!({ "name": "Tiny" }));

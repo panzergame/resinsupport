@@ -73,12 +73,24 @@ pub(crate) fn configure(s: &mut Session, p: &Value) -> Result<Value> {
         Some(None) => next.presets.resin = None,
         None => {}
     }
+    // A name a printer preset has picks that preset, so the printer never follows a preset
+    // whose profile it does not have; another name is a printer of its own, editing none.
+    let mut printer_edits = groups.contains_key("printer");
+    if let Some(fields) = groups.get_mut("printer").and_then(Value::as_object_mut)
+        && let Some(name) = fields.get("name").and_then(Value::as_str)
+    {
+        match s.presets.printer.find(name) {
+            Some(preset) => {
+                next.printer = preset.settings.applied(&preset.name);
+                fields.remove("name");
+            }
+            None => printer_edits = false,
+        }
+    }
     next.configure(&Value::Object(groups.clone()))?;
     s.print_config = next;
 
-    // A name given is a printer of that name, not an edit of the preset it followed.
-    let renamed = groups.get("printer").and_then(Value::as_object).is_some_and(|o| o.contains_key("name"));
-    if groups.contains_key("printer") && !renamed {
+    if printer_edits {
         let follows = s.print_config.printer.name.clone();
         edited::<PrinterPresetKind>(s, Some(&follows), &PrinterSettings::of(&s.print_config.printer))?;
     }

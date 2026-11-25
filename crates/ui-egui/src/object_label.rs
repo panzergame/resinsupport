@@ -13,9 +13,10 @@
 //! renames the one followed on a double click (`label.preset.rename`) or deletes it, once
 //! confirmed (`label.preset.delete`). Editing a followed preset's settings here changes it and
 //! every model using it, as `model.label` does. A label following a preset no longer in the list
-//! shows its name as such, and Duplicate offers that name, to bring it back. With no label preset
-//! yet, Create preset is all the Preset section shows: it gives the label the built-in size,
-//! depth and margin, then saves them as the first preset.
+//! shows its name as such, and Duplicate offers that name, to bring it back with the label's
+//! settings. With no label preset at all, Create preset is all the Preset section shows: it gives
+//! the label the built-in size, depth and margin, then saves them as the first preset, under the
+//! missing name if the label follows one.
 
 use resin_engine::Model;
 use resin_engine::geom::{LABEL_DEPTH_RANGE, LABEL_MARGIN_RANGE, LABEL_SIZE_RANGE, Label, LabelSide, missing_chars};
@@ -371,7 +372,8 @@ mod tests {
         frame(&ctx, &mut app);
         assert!(shown(&ctx), "the card shows the missing preset");
 
-        // No preset left: Create preset offers the missing name, to bring the preset back.
+        // No preset left: Create preset offers the missing name, the preset made from the built-in
+        // size, depth and margin rather than the label's.
         frame(&ctx, &mut app);
         let create = row(&app).combo.unwrap();
         frame_with(&ctx, &mut app, click(create.center()));
