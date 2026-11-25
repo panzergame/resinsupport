@@ -1,11 +1,15 @@
-//! `print.configure`, `print.reset`, `print.settings`: the print configuration on the session;
-//! `print.slice`: the job sliced from the scene with it. None touches the scene, so these make no
-//! undo step.
+//! `print.configure`, `print.settings`: the print configuration on the session,
+//! and the presets it follows; `print.slice`: the job sliced from the scene with it. None touches
+//! the scene, so these make no undo step.
 
 use resin_slice::{Cancel, Progress};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
-use crate::{EngineError, Result, Session};
+use crate::presets::{Follow, edited};
+use crate::{EngineError, PrinterPresetKind, PrinterSettings, ResinPresetKind, Result, Session, SlicingPresetKind, SlicingSettings};
+
+/// The groups a slicing preset holds.
+const SLICING_GROUPS: [&str; 4] = ["layers", "exposure", "motion", "slicing"];
 
 fn settings_value(s: &Session) -> Result<Value> {
     serde_json::to_value(&s.print_config).map_err(|e| EngineError::Internal(e.to_string()))
@@ -15,14 +19,77 @@ pub(crate) fn settings(s: &mut Session, _: &Value) -> Result<Value> {
     settings_value(s)
 }
 
-pub(crate) fn configure(s: &mut Session, p: &Value) -> Result<Value> {
-    s.print_config.configure(p)?;
-    settings_value(s)
+/// A preset named in `presets.<key>`: `Some(None)` for null (follow none), `None` when left out.
+fn picked<'a>(presets: &'a Map<String, Value>, key: &str) -> Result<Option<Option<&'a str>>> {
+    match presets.get(key) {
+        None => Ok(None),
+        Some(Value::Null) if key != "printer" => Ok(Some(None)),
+        Some(Value::String(name)) => Ok(Some(Some(name))),
+        Some(_) if key == "printer" => Err(EngineError::BadParams("`presets.printer` must be a printer preset's name".into())),
+        Some(_) => Err(EngineError::BadParams(format!("`presets.{key}` must be a {key} preset's name or null"))),
+    }
 }
 
-pub(crate) fn reset(s: &mut Session, _: &Value) -> Result<Value> {
-    s.print_config.reset();
-    s.print_config.validate()?;
+fn unknown<K: Follow>(name: &str) -> EngineError {
+    EngineError::BadParams(format!("there is no {} preset named {name}", K::KIND))
+}
+
+/// The presets picked first (each kind's settings and its name), then the groups given; a group
+/// of a followed known preset edits the preset, as the card does.
+pub(crate) fn configure(s: &mut Session, p: &Value) -> Result<Value> {
+    let mut groups = match p {
+        Value::Null => Map::new(),
+        Value::Object(o) => o.clone(),
+        _ => return Err(EngineError::BadParams("parameters must be an object".into())),
+    };
+    let presets = match groups.remove("presets") {
+        None | Some(Value::Null) => Map::new(),
+        Some(Value::Object(o)) => o,
+        Some(_) => return Err(EngineError::BadParams("`presets` must be an object".into())),
+    };
+    if let Some(k) = presets.keys().find(|k| !["printer", "slicing", "resin"].contains(&k.as_str())) {
+        return Err(EngineError::BadParams(format!("unknown preset kind `presets.{k}`")));
+    }
+    let mut next = s.print_config.clone();
+    if let Some(Some(name)) = picked(&presets, "printer")? {
+        let preset = s.presets.printer.find(name).ok_or_else(|| unknown::<PrinterPresetKind>(name))?;
+        next.printer = preset.settings.applied(&preset.name);
+    }
+    match picked(&presets, "slicing")? {
+        Some(Some(name)) => {
+            let preset = s.presets.slicing.find(name).ok_or_else(|| unknown::<SlicingPresetKind>(name))?;
+            next.settings = preset.settings.applied(&next.settings);
+            next.presets.slicing = Some(preset.name.clone());
+        }
+        Some(None) => next.presets.slicing = None,
+        None => {}
+    }
+    match picked(&presets, "resin")? {
+        Some(Some(name)) => {
+            let preset = s.presets.resin.find(name).ok_or_else(|| unknown::<ResinPresetKind>(name))?;
+            next.settings.estimates = preset.settings;
+            next.presets.resin = Some(preset.name.clone());
+        }
+        Some(None) => next.presets.resin = None,
+        None => {}
+    }
+    next.configure(&Value::Object(groups.clone()))?;
+    s.print_config = next;
+
+    // A name given is a printer of that name, not an edit of the preset it followed.
+    let renamed = groups.get("printer").and_then(Value::as_object).is_some_and(|o| o.contains_key("name"));
+    if groups.contains_key("printer") && !renamed {
+        let follows = s.print_config.printer.name.clone();
+        edited::<PrinterPresetKind>(s, Some(&follows), &PrinterSettings::of(&s.print_config.printer))?;
+    }
+    if SLICING_GROUPS.iter().any(|g| groups.contains_key(*g)) {
+        let follows = s.print_config.presets.slicing.clone();
+        edited::<SlicingPresetKind>(s, follows.as_deref(), &SlicingSettings::of(&s.print_config.settings))?;
+    }
+    if groups.contains_key("estimates") {
+        let follows = s.print_config.presets.resin.clone();
+        edited::<ResinPresetKind>(s, follows.as_deref(), &s.print_config.settings.estimates.clone())?;
+    }
     settings_value(s)
 }
 

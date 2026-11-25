@@ -6,6 +6,7 @@ mod label_preset;
 mod model;
 mod preset;
 mod print_config;
+mod print_preset;
 mod support;
 mod support_settings;
 mod view;
@@ -15,7 +16,7 @@ use std::collections::BTreeSet;
 use resin_geom::Vec3;
 use serde_json::Value;
 
-use crate::{EngineError, LabelPresetKind, Result, Session};
+use crate::{EngineError, LabelPresetKind, PrinterPresetKind, ResinPresetKind, Result, Session, SlicingPresetKind};
 
 /// One command: what it is called, what it takes, and what it does.
 pub struct CommandSpec {
@@ -121,16 +122,45 @@ pub fn commands() -> &'static [CommandSpec] {
             "ids?: [integer] (default the selected models), visible: bool; a hidden model and its supports are not drawn, picked, selected, sliced or exported, and hiding takes them out of the selection",
         ),
         CommandSpec::new("print.configure", "Print Settings", print_config::configure).params(
-            "printer?: { name: string (at most 64 characters), resolution_x, resolution_y px, display_x, display_y mm, build_height mm, mirror_x, mirror_y, ctb_format: \"encrypted\" (CTB v5, Saturn 2 and later) | \"v2\" (plain CTB v2) }, layers?: { height mm, bottom_count, transition_count }, exposure?: { normal, bottom, light_off, bottom_light_off s, power, bottom_power 1-255 }, motion?: { lift_distance_fast, lift_distance_slow, retract_distance_slow mm, lift_speed_fast, lift_speed_slow, retract_speed_fast, retract_speed_slow mm/min, and each again with a bottom_ prefix for the bottom layers; the lift goes slow then fast, the retract comes back the whole lift, fast then slow over retract_distance_slow (at most the lift, shortened to fit a shorter lift unless given) }, slicing?: { anti_aliasing: 1 | 2 | 4 | 8 sub-samples per pixel side, exact: true to grey each pixel by the share of it covered instead, anti_aliasing_z: 1 | 2 | 4 | 8 planes cut through each layer and averaged, blur_radius: 1-16 px of box blur after the anti-aliasing, blur_passes: 0-4 (0 off), dither_z: true to dither the greys printing under dither_floor across layers (each lit at the floor on its share of them), dither_xy: true to start each pixel's dither from its own point so neighbours switch on apart, dither_floor: 1-100 % the lowest printed grey the resin cures (default 50; 100: lit or dark only), dither_max_angle: 0-90° from vertical, the flattest surface dithered (default 20; 90: everywhere; needs anti_aliasing_z of 2 or more), gamma 0-1 (greys become 255 · (grey / 255)^gamma; 0 lights the pixels at least half covered) }, estimates?: { resin_density g/ml, bottle_volume ml, bottle_cost }; each partial, the result validated as a whole",
+            "printer?: { name: string (at most 64 characters), resolution_x, resolution_y px, display_x, display_y mm, build_height mm, mirror_x, mirror_y, ctb_format: \"encrypted\" (CTB v5, Saturn 2 and later) | \"v2\" (plain CTB v2) }, layers?: { height mm (the regular layers'), bottom_height mm (the bottom layers'; the transition layers step from it to height), bottom_count, transition_count }, exposure?: { normal, bottom, light_off, bottom_light_off s, power, bottom_power 1-255 }, motion?: { lift_distance_fast, lift_distance_slow, retract_distance_slow mm, lift_speed_fast, lift_speed_slow, retract_speed_fast, retract_speed_slow mm/min, and each again with a bottom_ prefix for the bottom layers; the lift goes slow then fast, the retract comes back the whole lift, fast then slow over retract_distance_slow (at most the lift, shortened to fit a shorter lift unless given) }, slicing?: { anti_aliasing: 1 | 2 | 4 | 8 sub-samples per pixel side, exact: true to grey each pixel by the share of it covered instead, anti_aliasing_z: 1 | 2 | 4 | 8 planes cut through each layer and averaged, blur_radius: 1-16 px of box blur after the anti-aliasing, blur_passes: 0-4 (0 off), dither_z: true to dither the greys printing under dither_floor across layers (each lit at the floor on its share of them), dither_xy: true to start each pixel's dither from its own point so neighbours switch on apart, dither_floor: 1-100 % the lowest printed grey the resin cures (default 50; 100: lit or dark only), dither_max_angle: 0-90° from vertical, the flattest surface dithered (default 20; 90: everywhere; needs anti_aliasing_z of 2 or more), gamma 0-1 (greys become 255 · (grey / 255)^gamma; 0 lights the pixels at least half covered) }, estimates?: { resin_density g/ml, bottle_volume ml, bottle_cost }, presets?: { printer?: name (the printer takes the printer preset's profile and name), slicing?: name | null, resin?: name | null (the settings take the slicing preset's layers, exposure, motion and slicing groups, or the resin preset's estimates, and follow it; null follows none) }; each partial, the presets applied first, the result validated as a whole. A group given edits the preset its part follows, when known (the printer's: the one its name names, unless `printer.name` is given), so the preset is these settings from then on; the printer, slicing and resin presets are never an undo step",
         ),
-        CommandSpec::new("print.reset", "Restore Print Settings", print_config::reset),
         CommandSpec::new("print.settings", "List Print Settings", print_config::settings),
         CommandSpec::new("print.slice", "Slice", print_config::slice).params(
             "none; slices the scene with its reachable supports and the print settings, on the calling thread, and keeps the job. Returns layers, height mm, volume_ml, print_time_s, clipped (solids crossing the plate's edge or build height), unreachable_supports (left out), open_rows (rows of open or inside-out meshes)",
         ),
+        CommandSpec::new("printer.preset.delete", "Delete Printer Preset", preset::delete::<PrinterPresetKind>).params(
+            "name: string (ignoring case); the preset goes, and the print settings' printer (whose name is the preset's) keep their settings and its name, so saving a preset of that name again takes them back. Returns the `preset` deleted",
+        ),
+        CommandSpec::new("printer.preset.list", "List Printer Presets", preset::list::<PrinterPresetKind>).params("none; returns `presets`, each `name` and the profile's fields, sorted by name"),
+        CommandSpec::new("printer.preset.rename", "Rename Printer Preset", preset::rename::<PrinterPresetKind>).across_history().params(
+            "name: string (ignoring case), to: string (as for `printer.preset.save`; another preset's name refused, a change of case allowed); the preset takes the new name, and the print settings' printer (whose name is the preset's) follow it under that name. Returns `preset` and `relinked` (always empty: no model follows it)",
+        ),
+        CommandSpec::new("printer.preset.save", "Save Printer Preset", preset::save::<PrinterPresetKind>).across_history().params(
+            "name: string (1-64 characters, no spaces round it, unique ignoring case; at most 64 presets); a new preset of the print settings' printer profile (resolution, display, build height, mirrors, CTB format; its name is the preset's, so the printer takes it), which then follow it. Presets are the user's own, kept with the preferences, and never an undo step. Returns `target` (null) and `preset`",
+        ),
+        CommandSpec::new("resin.preset.delete", "Delete Resin Preset", preset::delete::<ResinPresetKind>).params(
+            "name: string (ignoring case); the preset goes, and the print settings keep their settings and its name, so saving a preset of that name again takes them back. Returns the `preset` deleted",
+        ),
+        CommandSpec::new("resin.preset.list", "List Resin Presets", preset::list::<ResinPresetKind>).params("none; returns `presets`, each `name` and `resin_density`, `bottle_volume`, `bottle_cost`, sorted by name"),
+        CommandSpec::new("resin.preset.rename", "Rename Resin Preset", preset::rename::<ResinPresetKind>).across_history().params(
+            "name: string (ignoring case), to: string (as for `resin.preset.save`; another preset's name refused, a change of case allowed); the preset takes the new name, and the print settings follow it under that name. Returns `preset` and `relinked` (always empty: no model follows it)",
+        ),
+        CommandSpec::new("resin.preset.save", "Save Resin Preset", preset::save::<ResinPresetKind>).across_history().params(
+            "name: string (1-64 characters, no spaces round it, unique ignoring case; at most 64 presets); a new preset of the print settings' estimates (resin density, bottle volume and cost), which then follow it. Presets are the user's own, kept with the preferences, and never an undo step. Returns `target` (null) and `preset`",
+        ),
         CommandSpec::new("scene.clear", "Clear Scene", model::clear),
         CommandSpec::new("scene.lift_height", "Lift Height", model::lift_height)
             .params("height: mm, 0 to 500: where every lifted model's lowest point sits"),
+        CommandSpec::new("slicing.preset.delete", "Delete Slicing Preset", preset::delete::<SlicingPresetKind>).params(
+            "name: string (ignoring case); the preset goes, and the print settings keep their settings and its name, so saving a preset of that name again takes them back. Returns the `preset` deleted",
+        ),
+        CommandSpec::new("slicing.preset.list", "List Slicing Presets", preset::list::<SlicingPresetKind>).params("none; returns `presets`, each `name` and `layers`, `exposure`, `motion`, `slicing`, sorted by name"),
+        CommandSpec::new("slicing.preset.rename", "Rename Slicing Preset", preset::rename::<SlicingPresetKind>).across_history().params(
+            "name: string (ignoring case), to: string (as for `slicing.preset.save`; another preset's name refused, a change of case allowed); the preset takes the new name, and the print settings follow it under that name. Returns `preset` and `relinked` (always empty: no model follows it)",
+        ),
+        CommandSpec::new("slicing.preset.save", "Save Slicing Preset", preset::save::<SlicingPresetKind>).across_history().params(
+            "name: string (1-64 characters, no spaces round it, unique ignoring case; at most 64 presets); a new preset of the print settings' layers, exposure, motion and slicing groups, which then follow it. Presets are the user's own, kept with the preferences, and never an undo step. Returns `target` (null) and `preset`",
+        ),
         CommandSpec::new("support.add", "Add Support", support::add)
             .params("model: integer, point: [x, y, z] on its surface, normal?: [x, y, z] outward (default down), parent?: integer (a branch: a straight tip to that support's head, sharing its body)"),
         CommandSpec::new("support.add_braces", "Add Braces", support::add_braces).params(

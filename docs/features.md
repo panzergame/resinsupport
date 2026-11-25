@@ -191,7 +191,7 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 
 ### Reuse label settings as presets
 **As a** maker, **I want** named presets of a label's size, depth and margin, **so that** every print I label looks the same without setting it up again.
-- On the label card: pick a preset (or None) in the drop-down; the copy icon beside it saves what is shown as a new preset (a copy of the one used, named in place); a double click on the drop-down renames the preset in place; the delete icon deletes it once confirmed; kept with my preferences across projects.
+- On the label card: pick a preset (or None) in the drop-down; with none saved yet, only Create preset shows, which gives the label the built-in size, depth and margin and saves them as the first preset; the copy icon beside the drop-down saves what is shown as a new preset (a copy of the one used, named in place); a double click on the drop-down renames the preset in place; the delete icon deletes it once confirmed; kept with my preferences across projects.
 - Changing a preset's settings on a model using it changes the preset and every model in the scene using it; the text and side stay each model's own.
 - Saving, renaming and deleting a preset are not undone by Undo, nor is what they did to my labels (a renamed preset stays renamed on every model using it); projects not open keep the old name, shown as not in my presets.
 - A deleted preset's labels keep their settings and its name, shown as not in my presets; the copy icon offers that name, taking them back.
@@ -205,9 +205,18 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 ## Slicing
 
 ### Set print settings
-**As a** maker, **I want** layer height, exposures and bottom layers on one card, **so that** I can tune a print to my resin.
-- Kept in the preferences, never an undo step; Restore puts back the defaults.
-- Commands: `print.configure`, `print.reset`, `print.settings`
+**As a** maker, **I want** layer heights, exposures and bottom layers on one card, **so that** I can tune a print to my resin.
+- The bottom layers have a height of their own on the Bottom Layers tab, the regular ones on the Regular Layers tab; the transition layers step from one to the other, as their exposure does.
+- Kept in the preferences, never an undo step.
+- Commands: `print.configure`, `print.settings`
+
+### Reuse printers, slicing settings and resins as presets
+**As a** maker, **I want** named presets of my printers, slicing settings and resins, **so that** I can switch printer or resin without typing every value again.
+- Each tab of the print settings card starts with its preset row: Printer on the Printer tab (the preset's name is the printer's, written into print files), Slicing on the Bottom Layers, Regular Layers and Slicing tabs (one preset for the three), Resin on the Resin tab (the estimates).
+- Each row is labelled Preset. Picked, duplicated, renamed (double click) and deleted as label presets are; with none saved yet, the tab shows only Create preset, which makes the first preset from the built-in settings: that is how settings go back to their defaults.
+- Editing a setting changes the preset followed.
+- Kept with my preferences across projects; never an undo step.
+- Commands: `printer.preset.*`, `slicing.preset.*`, `resin.preset.*`, `print.configure` (`presets`)
 
 ### Tune lift and retract
 **As a** maker, **I want** a slow then fast lift and a fast then slow retract, set separately for bottom and regular layers, **so that** peeling is gentle without slowing the whole print.

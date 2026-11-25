@@ -1,21 +1,25 @@
 //! The print settings card: the printer profile and how the resin is exposed and the plate moves,
-//! on five tabs (Printer, with the layer height; Bottom Layers; Regular Layers; Slicing, with the
-//! gamma's curve and the selected model's own slicing settings; Resin, for the estimates), and
-//! Restore defaults. The
-//! plate's travel shows each phase's value side by side, fast then slow. Every edit runs
+//! on five tabs (Printer; Bottom Layers and Regular Layers, each with its layers' height; Slicing,
+//! with the gamma's curve and the selected model's own slicing settings; Resin, for the
+//! estimates). Each tab starts with its Preset row ([`ui_kit::PresetRow`]): the Printer tab's
+//! printer presets (the printer's name is the preset's, so it has no None), the three layer and
+//! slicing tabs' one slicing preset row, the Resin tab's resin presets. While the user has no
+//! preset of the tab's kind, the row's Create preset is all the tab shows: the first preset is
+//! made from the kind's built-in settings, which is how a kind goes back to them. The plate's
+//! travel shows each phase's value side by side, fast then slow. Every edit runs
 //! `print.configure` at once; the configuration is not an undo step, and `ResinApp::run` keeps it
 //! in the preferences. Shown for as long as the Slice edit mode lasts, and only then: nothing
 //! else opens or closes it.
 
 use egui::{Rect, Sense, Stroke, pos2, vec2};
 use resin_engine::PrintConfig;
-use resin_engine::slice::{ANTI_ALIASING, CtbFormat, GROUPS, MAX_NAME_CHARS, Motion, SlicingOverride, field};
+use resin_engine::slice::{ANTI_ALIASING, CtbFormat, GROUPS, Motion, SlicingOverride, field};
 use serde_json::{Value, json};
 
 use crate::theme::Tokens;
 use crate::theme::metrics::*;
 use crate::ui_kit::Tip as _;
-use crate::ui_kit::{self, Action, Buttons, Card, Confirm};
+use crate::ui_kit::{self, Buttons, Card, PresetAction, PresetRow};
 use crate::{EditMode, ResinApp, i18n};
 
 /// The card's tabs: the catalog ids of their names, in order.
@@ -48,17 +52,89 @@ const EXACT: &str = "exact";
 const CTB_FORMAT_NAMES: [(&str, &str); 2] = [("encrypted", "printing.printer.ctb_format.encrypted"), ("v2", "printing.printer.ctb_format.v2")];
 
 pub(crate) const CARD_ID: &str = "print_settings";
-const CONFIRM_ID: &str = "print_settings_reset";
+
+/// A preset row of the card: its row id, which is also its kind's command area
+/// (`slicing.preset.save`), its tooltip, and the groups of the print configuration its presets
+/// hold. The slicing row is one row on three tabs.
+struct PresetKindRow {
+    row: &'static str,
+    tip: &'static str,
+    groups: &'static [&'static str],
+}
+
+const PRINTER_PRESETS: PresetKindRow = PresetKindRow { row: "printer", tip: "printing.preset.printer_tip", groups: &["printer"] };
+const SLICING_PRESETS: PresetKindRow =
+    PresetKindRow { row: "slicing", tip: "printing.preset.slicing_tip", groups: &["layers", "exposure", "motion", "slicing"] };
+const RESIN_PRESETS: PresetKindRow = PresetKindRow { row: "resin", tip: "printing.preset.resin_tip", groups: &["estimates"] };
+const PRESET_ROWS: [&PresetKindRow; 3] = [&PRINTER_PRESETS, &SLICING_PRESETS, &RESIN_PRESETS];
+
+impl PresetKindRow {
+    /// The names of the user's presets of this kind, and the one `c` follows.
+    fn names<'a>(&self, libraries: &resin_engine::PresetLibraries, c: &'a PrintConfig) -> (Vec<String>, Option<&'a str>) {
+        match self.row {
+            "printer" => (libraries.printer.presets().iter().map(|p| p.name.clone()).collect(), Some(c.printer.name.as_str())),
+            "slicing" => (libraries.slicing.presets().iter().map(|p| p.name.clone()).collect(), c.presets.slicing.as_deref()),
+            _ => (libraries.resin.presets().iter().map(|p| p.name.clone()).collect(), c.presets.resin.as_deref()),
+        }
+    }
+
+    /// The row for `c`'s presets of this kind; what the user did with it.
+    fn show(&self, ui: &mut egui::Ui, t: &Tokens, names: &[String], followed: Option<&str>, rows: &mut ui_kit::PresetRows) -> Option<PresetAction> {
+        let row =
+            PresetRow { row: self.row, label: i18n::tr("printing.preset"), tip: i18n::tr(self.tip), names, followed, none: self.row != "printer" };
+        row.show(ui, t, rows.state(self.row))
+    }
+
+    /// `print.configure`'s parameters putting this kind's groups back to their built-in values,
+    /// the printer's name aside (the first preset gives it).
+    fn defaults(&self) -> Value {
+        let built_in = serde_json::to_value(PrintConfig::default()).unwrap_or_default();
+        let mut out = serde_json::Map::new();
+        for group in self.groups {
+            let mut fields = built_in.get(*group).cloned().unwrap_or_default();
+            if let Some(o) = fields.as_object_mut() {
+                o.remove("name");
+            }
+            out.insert((*group).into(), fields);
+        }
+        Value::Object(out)
+    }
+
+    /// Run `action` as this kind's command: a pick through `print.configure`, the rest through
+    /// `<kind>.preset.*`.
+    fn run(&self, app: &mut ResinApp, action: PresetAction) {
+        let kind = self.row;
+        match action {
+            PresetAction::Pick(name) => configure(app, json!({ "presets": { kind: name } })),
+            PresetAction::Save(name) => {
+                app.run(&format!("{kind}.preset.save"), json!({ "name": name }));
+            }
+            PresetAction::Create(name) => {
+                if app.run("print.configure", self.defaults()).is_some() {
+                    app.run(&format!("{kind}.preset.save"), json!({ "name": name }));
+                }
+            }
+            PresetAction::Rename { from, to } => {
+                app.run(&format!("{kind}.preset.rename"), json!({ "name": from, "to": to }));
+            }
+            PresetAction::Delete(name) => {
+                app.run(&format!("{kind}.preset.delete"), json!({ "name": name }));
+            }
+        }
+    }
+}
 
 /// Run `print.configure` with `params`: what every field of the card does.
 pub(crate) fn configure(app: &mut ResinApp, params: Value) {
     app.run("print.configure", params);
 }
 
-/// The card while it is open, and Restore defaults' confirmation.
+/// The card while it is open.
 pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
     if app.mode != EditMode::Slice {
-        app.confirm_print_reset = false;
+        for r in PRESET_ROWS {
+            app.preset_rows.close(r.row);
+        }
         return;
     }
     let t = Tokens::for_dark(ctx.global_style().visuals.dark_mode);
@@ -66,9 +142,11 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
     let before = app.session.print_config().clone();
     let mut c = before.clone();
     let mut tab = app.print_tab.min(TABS.len() - 1);
-    let mut reset = false;
     let mut overrides = false;
     let one_model = crate::object_slicing::target(app).is_some();
+    let mut preset_rows = std::mem::take(&mut app.preset_rows);
+    let mut preset = None;
+    let libraries = app.session.presets().clone();
     let card = Card {
         id: egui::Id::new(CARD_ID),
         title: i18n::tr("printing.title"),
@@ -81,6 +159,16 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
     card.show(ctx, &t, |ui| {
         let tabs = TABS.map(i18n::tr);
         ui_kit::segmented(ui, &t, &mut tab, &tabs);
+        let kind = match tab {
+            PRINTER => &PRINTER_PRESETS,
+            BOTTOM | REGULAR | SLICING => &SLICING_PRESETS,
+            _ => &RESIN_PRESETS,
+        };
+        let (names, followed) = kind.names(&libraries, &before);
+        preset = kind.show(ui, &t, &names, followed, &mut preset_rows).map(|a| (kind, a));
+        if names.is_empty() {
+            return;
+        }
         match tab {
             PRINTER => printer_rows(ui, &t, &mut c),
             BOTTOM => {
@@ -103,37 +191,18 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
             }
             _ => rows(ui, &t, &mut c, RESIN_ROWS, &mut Marks::default()),
         }
-        if ui_kit::action_row(ui, &t, i18n::tr("ui.restore_defaults")).clicked() {
-            reset = true;
-        }
         ui_kit::hint(ui, &t, i18n::tr("printing.hint"));
     });
     app.print_tab = tab;
+    app.preset_rows = preset_rows;
     if overrides {
         app.object_slicing = true;
     }
     if let Some(edit) = changes(&before, &c) {
         configure(app, edit);
     }
-    if reset {
-        app.confirm_print_reset = true;
-    }
-    if app.confirm_print_reset {
-        let confirm = Confirm {
-            id: egui::Id::new(CONFIRM_ID),
-            icon: "undo",
-            title: i18n::tr("printing.reset_title"),
-            message: i18n::tr("printing.reset_confirm"),
-            ok: "printing.reset_ok",
-        };
-        match confirm.show(ctx, &t) {
-            Action::Ok => {
-                app.confirm_print_reset = false;
-                app.run("print.reset", json!({}));
-            }
-            Action::Cancel => app.confirm_print_reset = false,
-            Action::Reset | Action::Fold | Action::None => {}
-        }
+    if let Some((kind, action)) = preset {
+        kind.run(app, action);
     }
 }
 
@@ -207,11 +276,11 @@ const PRINTER_ROWS: &[Num] = &[
     num("printing.printer.display_x", "printer", "display_x", " mm", 3, 0.1),
     num("printing.printer.display_y", "printer", "display_y", " mm", 3, 0.1),
     num("printing.printer.build_height", "printer", "build_height", " mm", 2, 0.5),
-    num("printing.layers.height", "layers", "height", " mm", 3, 0.001).help("printing.all_layers.help"),
 ];
 
 /// The bottom layers' values; a row's name is its regular twin's, the tab says which.
 const BOTTOM_ROWS: &[Num] = &[
+    num("printing.layers.height", "layers", "bottom_height", " mm", 3, 0.001).help("printing.layers.bottom_height.help"),
     num("printing.layers.bottom_count", "layers", "bottom_count", "", 0, 0.1).help("printing.layers.bottom_count.help"),
     num("printing.layers.transition_count", "layers", "transition_count", "", 0, 0.1).help("printing.layers.transition_count.help"),
     num("printing.exposure.normal", "exposure", "bottom", " s", 2, 0.1),
@@ -220,6 +289,7 @@ const BOTTOM_ROWS: &[Num] = &[
 ];
 
 const REGULAR_ROWS: &[Num] = &[
+    num("printing.layers.height", "layers", "height", " mm", 3, 0.001).help("printing.layers.height.help"),
     num("printing.exposure.normal", "exposure", "normal", " s", 2, 0.05),
     num("printing.exposure.light_off", "exposure", "light_off", " s", 2, 0.05).help("printing.exposure.light_off.help"),
     num("printing.exposure.power", "exposure", "power", "", 0, 1.0).help("printing.exposure.power.help"),
@@ -428,9 +498,6 @@ fn plot_gamma(ui: &egui::Ui, t: &Tokens, plot: Rect, table: &[u8; 256]) {
 }
 
 fn printer_rows(ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig) {
-    ui_kit::row(ui, t, i18n::tr("printing.printer.name"), |ui| {
-        ui_kit::text_field(ui, t, &mut c.printer.name, "", MAX_NAME_CHARS).tip(i18n::tr("printing.printer.name.help"));
-    });
     rows(ui, t, c, PRINTER_ROWS, &mut Marks::default());
     let p = &mut c.printer;
     ui_kit::check_row(ui, t, i18n::tr("printing.printer.mirror_x"), i18n::tr("printing.printer.mirror.help"), &mut p.mirror_x);
@@ -584,29 +651,57 @@ mod tests {
         assert_eq!(changes(&c, &c), None);
     }
 
+    /// The preset rows run their kind's commands. With none yet, Create preset is all the tab
+    /// shows, and makes the first from the kind's built-in settings, which then follow it; the
+    /// slicing row is one row on three tabs; the printer's offers the printer's name.
     #[test]
-    fn restore_defaults_waits_for_its_confirmation_and_keeps_the_printer() {
+    fn the_preset_rows_save_and_follow_each_kind() {
         let mut app = ResinApp::build(Prefs::default(), &[]);
         app.mode = EditMode::Slice;
-        app.run("print.configure", json!({ "printer": { "name": "Mine" }, "exposure": { "bottom": 25 } }));
-        let edited = app.session.print_config().clone();
         let ctx = egui::Context::default();
+        let combo = |app: &ResinApp, row: &'static str| app.preset_rows.get(row).and_then(|s| s.combo).unwrap();
+        let type_name = |ctx: &egui::Context, app: &mut ResinApp, row: &'static str, name: &str| {
+            let at = combo(app, row).center();
+            frame(ctx, app, vec![egui::Event::PointerMoved(at)]);
+            let button =
+                |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            frame(ctx, app, vec![button(true), button(false)]);
+            frame(ctx, app, vec![]);
+            if !name.is_empty() {
+                frame(ctx, app, vec![egui::Event::Text(name.into())]);
+            }
+            frame(ctx, app, vec![key(egui::Key::Enter)]);
+        };
 
-        app.confirm_print_reset = true;
+        let height = |ctx: &egui::Context| ctx.memory(|m| m.area_rect(egui::Id::new(CARD_ID))).map_or(0.0, |r| r.height());
+        configure(&mut app, json!({ "exposure": { "normal": 2.2 }, "estimates": { "bottle_cost": 9 } }));
+        app.print_tab = BOTTOM;
         frame(&ctx, &mut app, vec![]);
         frame(&ctx, &mut app, vec![]);
-        assert_eq!(*app.session.print_config(), edited, "nothing until confirmed");
-        frame(&ctx, &mut app, vec![key(egui::Key::Escape)]);
-        assert!(!app.confirm_print_reset);
-        assert_eq!(*app.session.print_config(), edited);
-
-        app.confirm_print_reset = true;
-        frame(&ctx, &mut app, vec![]);
-        frame(&ctx, &mut app, vec![key(egui::Key::Enter)]);
-        assert!(!app.confirm_print_reset);
+        let empty = height(&ctx);
+        type_name(&ctx, &mut app, "slicing", "Fine");
         let c = app.session.print_config();
-        assert_eq!((&c.printer, c.settings), (&PrinterProfile { name: "Mine".into(), ..PrinterProfile::default() }, PrintSettings::default()));
-        assert_eq!(app.prefs.print_config, *c);
+        assert_eq!(c.presets.slicing.as_deref(), Some("Fine"), "saved and followed");
+        assert_eq!((c.settings.exposure.normal, c.settings.estimates.bottle_cost), (3.0, 9.0), "the kind's built-in settings, the rest kept");
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, vec![]);
+        assert!(height(&ctx) > empty + 10.0 * CONTROL_HEIGHT, "the settings show once there is a preset: {} then {}", empty, height(&ctx));
+        assert_eq!(app.prefs.presets.slicing.presets().len(), 1, "kept in the preferences");
+        app.print_tab = SLICING;
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, vec![]);
+        assert!(app.preset_rows.get("slicing").is_some_and(|s| !s.editing()), "the same row");
+
+        app.print_tab = PRINTER;
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, vec![]);
+        type_name(&ctx, &mut app, "printer", "");
+        let name = PrinterProfile::default().name;
+        assert_eq!(app.session.presets().printer.find(&name).map(|p| p.name.clone()), Some(name.clone()), "the printer's name offered");
+
+        app.mode = EditMode::Object;
+        frame(&ctx, &mut app, vec![]);
+        assert!(PRESET_ROWS.iter().all(|r| app.preset_rows.get(r.row).is_none()), "leaving the mode forgets the rows");
     }
 
     #[test]
@@ -658,14 +753,15 @@ mod tests {
     }
 
     #[test]
-    fn the_blur_radius_waits_for_a_pass_and_the_layer_height_is_on_the_printer_tab() {
+    fn the_blur_radius_waits_for_a_pass_and_each_layer_tab_has_its_layers_height() {
         let radius = SLICING_ROWS.iter().find(|r| r.key == "blur_radius").and_then(|r| r.when).unwrap();
         let mut c = PrintConfig::default();
         assert_eq!(c.settings.slicing.blur_passes, 0);
         assert!(!radius(&c));
         c.settings.slicing.blur_passes = 1;
         assert!(radius(&c));
-        assert!(PRINTER_ROWS.iter().any(|r| (r.group, r.key) == ("layers", "height")));
+        assert_eq!(BOTTOM_ROWS.first().map(|r| (r.group, r.key)), Some(("layers", "bottom_height")));
+        assert_eq!(REGULAR_ROWS.first().map(|r| (r.group, r.key)), Some(("layers", "height")));
     }
 
     #[test]
@@ -692,6 +788,10 @@ mod tests {
         {
             assert!(i18n::has(id), "{id}");
         }
+        for r in PRESET_ROWS {
+            assert!(i18n::has(r.tip), "{}", r.tip);
+        }
+        assert!(i18n::has("printing.preset"));
         for r in [PRINTER_ROWS, BOTTOM_ROWS, REGULAR_ROWS, SLICING_ROWS, RESIN_ROWS].into_iter().flatten() {
             assert!(i18n::has(r.label) && r.help.is_none_or(i18n::has), "{}", r.label);
         }

@@ -363,6 +363,27 @@ pub fn button(ui: &mut Ui, label: &str) -> Response {
     response
 }
 
+/// An icon then its label, centred on a button `width` wide and `CONTROL_HEIGHT` tall, in the
+/// form's secondary look: an action that makes something (Create preset). SolidCraft's
+/// `icon_label_button`, reduced: the icon `SPACE_14` square, `SPACE_6` before the label.
+pub fn icon_label_button(ui: &mut Ui, t: &Tokens, icon: &str, label: &str, width: f32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, CONTROL_HEIGHT), Sense::click());
+    mark(ui.layer_id(), "icon_label_button", rect, label);
+    let hot = response.hovered() || response.has_focus();
+    let painter = ui.painter();
+    painter.rect(rect, CONTROL_RADIUS, if hot { t.hover } else { t.control_fill }, Stroke::new(1.0, t.control_border), egui::StrokeKind::Inside);
+    let galley = painter.layout_no_wrap(label.into(), FontId::proportional(FONT_LABEL), t.form_ink);
+    let left = rect.center().x - (SPACE_14 + SPACE_6 + galley.size().x) / 2.0;
+    let icon_rect = Rect::from_min_size(pos2(left, rect.center().y - SPACE_14 / 2.0), vec2(SPACE_14, SPACE_14));
+    icons::paint(painter, icon_rect, icon, t.dark, 1.0);
+    painter.galley(pos2(icon_rect.right() + SPACE_6, rect.center().y - galley.size().y / 2.0), galley, t.form_ink);
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    response
+}
+
 /// An icon action, `CONTROL_HEIGHT` square, beside a row's control: filled when hovered, `tip` on
 /// hover, dimmed and inert when not `enabled`.
 pub fn icon_button(ui: &mut Ui, t: &Tokens, icon: &str, tip: &str, enabled: bool) -> Response {

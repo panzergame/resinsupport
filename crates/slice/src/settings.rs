@@ -125,11 +125,100 @@ impl PrinterProfile {
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Layers {
-    /// mm.
+    /// The regular layers' height, mm.
     pub height: f64,
+    /// The bottom layers' height, mm. Settings stored before it existed read it as `height`.
+    pub bottom_height: f64,
     pub bottom_count: u32,
-    /// Layers after the bottom ones whose exposure goes linearly from bottom to normal.
+    /// Layers after the bottom ones whose exposure and height go linearly from bottom to regular.
     pub transition_count: u32,
+}
+
+impl Layers {
+    /// Whether every layer is `height` high: the layer table is then `i · height`, worked out as
+    /// it always was, so a job sliced before the two heights is sliced the same.
+    fn uniform(&self) -> bool {
+        self.bottom_height == self.height
+    }
+
+    /// Layer `layer`'s height, mm: the bottom height, the regular one from the end of the
+    /// transition on, and in the transition a linear step between them, as the exposure steps
+    /// ([`PrintSettings::exposure_for`]).
+    pub fn layer_height(&self, layer: u32) -> f64 {
+        if self.uniform() {
+            return self.height;
+        }
+        let (b, t) = (self.bottom_count, self.transition_count);
+        if layer < b {
+            self.bottom_height
+        } else if layer < b.saturating_add(t) {
+            self.bottom_height + (self.height - self.bottom_height) * f64::from(layer - b + 1) / (f64::from(t) + 1.0)
+        } else {
+            self.height
+        }
+    }
+
+    /// Where layer `layer` starts, mm above the plate: the heights of the layers under it.
+    pub fn layer_bottom(&self, layer: u32) -> f64 {
+        if self.uniform() {
+            return f64::from(layer) * self.height;
+        }
+        let (b, t) = (self.bottom_count, self.transition_count);
+        let bottoms = f64::from(layer.min(b)) * self.bottom_height;
+        // Transition layer k (from 0) is bottom + step · (k + 1) high: m of them sum to
+        // m · bottom + step · m (m + 1) / 2.
+        let m = f64::from(layer.saturating_sub(b).min(t));
+        let step = (self.height - self.bottom_height) / (f64::from(t) + 1.0);
+        let transitions = m * self.bottom_height + step * m * (m + 1.0) / 2.0;
+        let regulars = f64::from(layer.saturating_sub(b.saturating_add(t))) * self.height;
+        bottoms + transitions + regulars
+    }
+
+    /// Layer `layer`'s plane `fraction` of the way up it (0 its bottom, 1 its top), mm.
+    pub fn plane(&self, layer: u32, fraction: f64) -> f64 {
+        if self.uniform() {
+            return (f64::from(layer) + fraction) * self.height;
+        }
+        self.layer_bottom(layer) + fraction * self.layer_height(layer)
+    }
+
+    /// Layer `layer`'s top, mm: what the printer moves the plate to.
+    pub fn layer_top(&self, layer: u32) -> f64 {
+        if self.uniform() {
+            return f64::from(layer.saturating_add(1)) * self.height;
+        }
+        self.layer_bottom(layer) + self.layer_height(layer)
+    }
+
+    /// How many layers fit in `build_height` mm, each one's top within it.
+    pub fn fit(&self, build_height: f64) -> u32 {
+        // The small allowance keeps an exact fit (250 mm of 0.05 mm layers) from rounding down.
+        if self.uniform() {
+            return (build_height / self.height + 1e-6).floor().clamp(0.0, f64::from(u32::MAX)) as u32;
+        }
+        self.first(|i| self.layer_top(i) > build_height + 1e-6 * self.height)
+    }
+
+    /// How many layers, of at most `fit`, have their plane `fraction` of the way up under `top`.
+    pub fn count_under(&self, top: f64, fraction: f64, fit: u32) -> u32 {
+        if self.uniform() {
+            return (top / self.height - fraction - 1e-9).ceil().clamp(0.0, f64::from(fit)) as u32;
+        }
+        self.first(|i| self.plane(i, fraction) >= top - 1e-9 * self.height).min(fit)
+    }
+
+    /// The first layer for which `past` holds, `past` false and then true as layers go up.
+    fn first(&self, past: impl Fn(u32) -> bool) -> u32 {
+        let thinnest = self.height.min(self.bottom_height).max(1e-9);
+        // Past every layer a build height of at most 1000 mm can hold.
+        let mut hi = (2000.0 / thinnest).ceil().min(f64::from(u32::MAX)) as u32;
+        let mut lo = 0;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if past(mid) { hi = mid } else { lo = mid + 1 }
+        }
+        lo
+    }
 }
 
 /// Seconds, and the light's PWM power (1 to 255).
@@ -472,7 +561,7 @@ impl Default for PrintSettings {
     fn default() -> Self {
         PrintSettings {
             // mslicer's 0.5 mm of bottom layers and 0.2 mm of transition, at 0.05 mm.
-            layers: Layers { height: 0.05, bottom_count: 10, transition_count: 4 },
+            layers: Layers { height: 0.05, bottom_height: 0.05, bottom_count: 10, transition_count: 4 },
             exposure: Exposure { normal: 3.0, bottom: 30.0, light_off: 1.0, bottom_light_off: 1.0, power: 255, bottom_power: 255 },
             // mslicer's single-phase 5 mm at 330 mm/min both ways: the second phases are off.
             motion: Motion {
@@ -577,6 +666,7 @@ impl PrintSettings {
         let (l, e, m, s, x) = (&self.layers, &self.exposure, &self.motion, &self.slicing, &self.estimates);
         Some(match (group, key) {
             ("layers", "height") => l.height,
+            ("layers", "bottom_height") => l.bottom_height,
             ("layers", "bottom_count") => l.bottom_count.into(),
             ("layers", "transition_count") => l.transition_count.into(),
             ("exposure", "normal") => e.normal,
@@ -618,6 +708,7 @@ impl PrintSettings {
         let (l, e, m) = (&mut self.layers, &mut self.exposure, &mut self.motion);
         match (group, key) {
             ("layers", "height") => l.height = x,
+            ("layers", "bottom_height") => l.bottom_height = x,
             ("layers", "bottom_count") => l.bottom_count = x as u32,
             ("layers", "transition_count") => l.transition_count = x as u32,
             ("exposure", "normal") => e.normal = x,
@@ -723,6 +814,7 @@ pub const FIELDS: &[Field] = &[
     real("printer", "display_y", 1.0, 1000.0),
     real("printer", "build_height", 1.0, 1000.0),
     real("layers", "height", 0.01, 0.3),
+    real("layers", "bottom_height", 0.01, 0.3),
     int("layers", "bottom_count", 0.0, 200.0),
     int("layers", "transition_count", 0.0, 200.0),
     real("exposure", "normal", 0.1, 300.0),
@@ -819,9 +911,8 @@ pub fn validate(printer: &PrinterProfile, settings: &PrintSettings) -> Result<()
         return Err(format!("a pixel must be at least {} µm wide: make the display larger or the resolution smaller", MIN_PIXEL_PITCH * 1000.0));
     }
     let l = &settings.layers;
-    // The small allowance keeps an exact fit (250 mm of 0.05 mm layers) from rounding down.
-    let fit = (printer.build_height / l.height + 1e-6).floor();
-    if f64::from(l.bottom_count) + f64::from(l.transition_count) > fit {
+    let fit = l.fit(printer.build_height);
+    if l.bottom_count.saturating_add(l.transition_count) > fit {
         return Err(format!(
             "the bottom and transition layers ({}) must fit in the build height ({fit} layers)",
             l.bottom_count + l.transition_count
@@ -841,6 +932,29 @@ pub fn validate(printer: &PrinterProfile, settings: &PrintSettings) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two bottom layers of 0.1 mm, one transition layer of 0.1 + (0.05 − 0.1) / 2 = 0.075 mm,
+    /// then 0.05 mm: they start at 0, 0.1, 0.2, 0.275, 0.325, … In 1 mm, the tops 0.325 + 0.05 k
+    /// fit while k ≤ 13: 4 + 13 = 17 layers.
+    #[test]
+    fn the_layer_table_stacks_the_bottom_transition_and_regular_heights() {
+        let l = Layers { height: 0.05, bottom_height: 0.1, bottom_count: 2, transition_count: 1 };
+        let heights: Vec<f64> = (0..5).map(|i| l.layer_height(i)).collect();
+        let bottoms: Vec<f64> = (0..5).map(|i| l.layer_bottom(i)).collect();
+        for (got, want) in heights.iter().zip([0.1, 0.1, 0.075, 0.05, 0.05]).chain(bottoms.iter().zip([0.0, 0.1, 0.2, 0.275, 0.325])) {
+            assert!((got - want).abs() < 1e-12, "{got} not {want}");
+        }
+        for i in 0..40 {
+            assert!((l.layer_top(i) - l.layer_bottom(i + 1)).abs() < 1e-12, "layer {i}");
+        }
+        assert_eq!(l.fit(1.0), 17);
+        // Planes half way up: layer 3's (0.275 to 0.325) is at 0.3, under a top of 0.31, not 0.3.
+        assert_eq!((l.count_under(0.31, 0.5, 100), l.count_under(0.3, 0.5, 100)), (4, 3));
+        assert_eq!(l.count_under(0.31, 0.5, 2), 2, "at most the fit");
+        // One height: the table is i · height, as it always was.
+        let one = Layers { bottom_height: 0.05, ..l };
+        assert_eq!((one.layer_bottom(7), one.layer_top(7), one.fit(250.0)), (7.0 * 0.05, 8.0 * 0.05, 5000));
+    }
 
     #[test]
     fn the_defaults_pass_and_every_field_is_reachable() {

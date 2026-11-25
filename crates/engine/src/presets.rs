@@ -2,7 +2,7 @@
 // Apache-2.0), crates/ui-egui/src/hole_presets.rs at 4bdffef0; see ATTRIBUTION.md.
 
 //! Presets: the user's own named sets of a card's settings, across projects. One library per kind
-//! ([`PresetKind`]: labels today), all of them in [`PresetLibraries`] on the session beside the
+//! ([`PresetKind`]: labels, and the print settings card's printer, slicing and resin), all of them in [`PresetLibraries`] on the session beside the
 //! support settings, outside the scene, so a change to a library is never an undo step.
 //!
 //! What follows a preset (a model's label) names it and keeps the values itself, so a project
@@ -25,6 +25,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 use crate::label_presets::LabelPresets;
+use crate::print_presets::{PrinterPresets, ResinPresets, SlicingPresets};
 use crate::{EngineError, Result, Session};
 
 /// The most presets of one kind.
@@ -229,11 +230,17 @@ pub(crate) fn edited<K: Follow>(s: &mut Session, follows: Option<&str>, settings
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct PresetLibraries {
     pub label: LabelPresets,
+    pub printer: PrinterPresets,
+    pub slicing: SlicingPresets,
+    pub resin: ResinPresets,
 }
 
 impl PresetLibraries {
     pub fn validate(&self) -> Result<()> {
-        self.label.validate()
+        self.label.validate()?;
+        self.printer.validate()?;
+        self.slicing.validate()?;
+        self.resin.validate()
     }
 
     /// The libraries read leniently, and what could not be read (`presets.label.3`), as
@@ -244,7 +251,10 @@ impl PresetLibraries {
             problems.push("presets".into());
         }
         let label = kind(v, &mut problems);
-        (PresetLibraries { label }, problems)
+        let printer = kind(v, &mut problems);
+        let slicing = kind(v, &mut problems);
+        let resin = kind(v, &mut problems);
+        (PresetLibraries { label, printer, slicing, resin }, problems)
     }
 }
 

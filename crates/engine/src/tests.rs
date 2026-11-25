@@ -981,6 +981,9 @@ fn fixture(dir: &std::path::Path) -> Fixture {
     assert_eq!(made["ids"].as_array().map(Vec::len), Some(1), "{made}");
     s.execute("model.label", &json!({ "id": slab })).unwrap();
     s.execute("label.preset.save", &json!({ "id": slab, "name": "Slab" })).unwrap();
+    for kind in ["printer", "slicing", "resin"] {
+        s.execute(&format!("{kind}.preset.save"), &json!({ "name": "Kept" })).unwrap();
+    }
     s.execute("model.select", &json!({ "ids": [a] })).unwrap();
     s.execute("support.select", &json!({ "ids": [tip] })).unwrap();
     // Something for `edit.paste` to paste.
@@ -1026,7 +1029,11 @@ fn sample(id: &str, f: &Fixture) -> Option<Option<Value>> {
         "print.configure" => {
             Some(json!({ "printer": { "name": "Other", "mirror_x": true }, "layers": { "height": 0.03 }, "slicing": { "anti_aliasing": 4 } }))
         }
-        "print.reset" | "print.settings" | "print.slice" => Some(json!({})),
+        "print.settings" | "print.slice" => Some(json!({})),
+        "printer.preset.delete" | "resin.preset.delete" | "slicing.preset.delete" => Some(json!({ "name": "kept" })),
+        "printer.preset.list" | "resin.preset.list" | "slicing.preset.list" => Some(json!({})),
+        "printer.preset.rename" | "resin.preset.rename" | "slicing.preset.rename" => Some(json!({ "name": "kept", "to": "Mine" })),
+        "printer.preset.save" | "resin.preset.save" | "slicing.preset.save" => Some(json!({ "name": "Other" })),
         "support.add" => Some(json!({ "model": b, "point": [35, 5, 0], "parent": tip })),
         "support.add_braces" => Some(json!({ "ids": f.braced, "pattern": "cross", "angle": 60 })),
         "support.add_line" => Some(json!({ "from": tip, "to": { "model": a, "point": [9, 9, 0] }, "spacing": 2 })),
@@ -1643,7 +1650,7 @@ fn support_settings_are_never_an_undo_step() {
 #[test]
 fn print_config_merges_validates_and_round_trips() {
     use crate::PrintConfig;
-    use resin_slice::{PrintSettings, PrinterProfile};
+    use resin_slice::PrinterProfile;
     let mut s = Session::new();
     let all = s.execute("print.settings", &json!({})).unwrap();
     assert_eq!(all["printer"]["name"], "ELEGOO SATURN 2");
@@ -1717,11 +1724,76 @@ fn print_config_merges_validates_and_round_trips() {
             .is_err()
     );
     assert_eq!(*s.print_config(), before);
+}
 
-    // Restore defaults: the print settings only; the printer stays.
-    s.execute("print.reset", &json!({})).unwrap();
-    assert_eq!(s.print_config().settings, PrintSettings::default());
-    assert_eq!(s.print_config().printer, before.printer);
+/// The print settings card's presets. Saved from the print settings, which then follow them (the
+/// printer by its name); picked through `print.configure`, each taking its own part and leaving
+/// the rest; edited live by the groups they hold, not by the others; renamed and deleted, the
+/// settings keeping their values and the name. None of it is an undo step.
+#[test]
+fn print_presets_are_saved_picked_followed_and_deleted() {
+    let mut s = Session::new();
+    let depth = s.undo_depth();
+    let run = |s: &mut Session, id: &str, p: Value| s.execute(id, &p).unwrap();
+    let names = |s: &Session| s.presets().printer.presets().iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+
+    // The printer: its name is the preset's.
+    run(&mut s, "print.configure", json!({ "printer": { "resolution_x": 3840 } }));
+    run(&mut s, "printer.preset.save", json!({ "name": "Small" }));
+    assert_eq!(s.print_config().printer.name, "Small");
+    // A name given is another printer: Small is left alone.
+    run(&mut s, "print.configure", json!({ "printer": { "name": "Big", "resolution_x": 7680 } }));
+    assert_eq!(s.presets().printer.find("small").map(|p| p.settings.resolution_x), Some(3840));
+    run(&mut s, "printer.preset.save", json!({ "name": "Big" }));
+    run(&mut s, "print.configure", json!({ "presets": { "printer": "small" } }));
+    assert_eq!((s.print_config().printer.name.as_str(), s.print_config().printer.resolution_x), ("Small", 3840));
+    run(&mut s, "print.configure", json!({ "printer": { "mirror_x": true } }));
+    let mirrored = |s: &Session, n: &str| s.presets().printer.find(n).map(|p| p.settings.mirror_x);
+    assert_eq!((mirrored(&s, "Small"), mirrored(&s, "Big")), (Some(true), Some(false)), "edited live, the other not");
+    run(&mut s, "printer.preset.rename", json!({ "name": "small", "to": "Tiny" }));
+    assert_eq!((s.print_config().printer.name.as_str(), names(&s)), ("Tiny", vec!["Big".to_string(), "Tiny".to_string()]));
+    run(&mut s, "printer.preset.delete", json!({ "name": "Tiny" }));
+    assert_eq!((s.print_config().printer.name.as_str(), s.print_config().printer.resolution_x), ("Tiny", 3840), "kept");
+    let before = s.print_config().clone();
+    assert!(s.execute("print.configure", &json!({ "presets": { "printer": "Tiny" } })).is_err());
+    assert!(s.execute("print.configure", &json!({ "presets": { "printer": null } })).is_err(), "a printer always has a name");
+    assert!(s.execute("print.configure", &json!({ "presets": { "nozzle": "x" } })).is_err());
+    assert_eq!(*s.print_config(), before);
+
+    // Slicing: the layers, exposure, motion and slicing groups; the estimates are not its.
+    run(&mut s, "print.configure", json!({ "layers": { "bottom_height": 0.1 } }));
+    run(&mut s, "slicing.preset.save", json!({ "name": "Fine" }));
+    assert_eq!(run(&mut s, "print.settings", json!({}))["presets"], json!({ "slicing": "Fine" }));
+    run(&mut s, "print.configure", json!({ "exposure": { "normal": 2.5 }, "estimates": { "bottle_cost": 30 } }));
+    let fine = |s: &Session| s.presets().slicing.find("Fine").map(|p| p.settings).unwrap();
+    assert_eq!((fine(&s).exposure.normal, fine(&s).layers.bottom_height), (2.5, 0.1));
+    run(&mut s, "print.configure", json!({ "presets": { "slicing": null }, "layers": { "height": 0.03 } }));
+    assert_eq!(fine(&s).layers.height, 0.05, "followed no more");
+    run(&mut s, "print.configure", json!({ "presets": { "slicing": "fine" } }));
+    let c = s.print_config();
+    assert_eq!((c.settings.layers.height, c.settings.estimates.bottle_cost), (0.05, 30.0), "the estimates stay");
+
+    // Resin: the estimates alone.
+    run(&mut s, "resin.preset.save", json!({ "name": "Grey" }));
+    run(&mut s, "print.configure", json!({ "estimates": { "bottle_cost": 45 } }));
+    assert_eq!(s.presets().resin.find("Grey").map(|p| p.settings.bottle_cost), Some(45.0));
+    assert_eq!(fine(&s).exposure.normal, 2.5);
+
+    assert_eq!(s.undo_depth(), depth, "never an undo step");
+}
+
+#[test]
+fn stored_layers_and_presets_followed_read_back() {
+    use crate::PrintConfig;
+    // Stored before the bottom layers had a height of their own: they take the regular one.
+    let (c, problems) = PrintConfig::from_stored(&json!({ "layers": { "height": 0.03 } }));
+    assert_eq!((c.settings.layers.bottom_height, problems), (0.03, vec![]));
+    let (c, _) = PrintConfig::from_stored(&json!({ "layers": { "height": 0.03, "bottom_height": 0.08 } }));
+    assert_eq!(c.settings.layers.bottom_height, 0.08);
+    let (c, problems) = PrintConfig::from_stored(&json!({ "presets": { "slicing": "Fine", "resin": 5 } }));
+    assert_eq!((c.presets.slicing.as_deref(), c.presets.resin.as_deref(), problems), (Some("Fine"), None, vec!["presets.resin".to_string()]));
+    let back = PrintConfig::from_stored(&serde_json::to_value(&c).unwrap());
+    assert_eq!(back, (c, vec![]));
 }
 
 #[test]
@@ -1823,7 +1895,6 @@ fn print_config_is_never_an_undo_step() {
     s.execute("edit.undo", &json!({})).unwrap();
     let (undo, redo, revision) = (s.undo_depth(), s.redo_depth(), s.scene.revision());
     s.execute("print.configure", &json!({ "layers": { "height": 0.025 } })).unwrap();
-    s.execute("print.reset", &json!({})).unwrap();
     s.execute("print.configure", &json!({ "exposure": { "normal": 4 } })).unwrap();
     assert_eq!((s.undo_depth(), s.redo_depth(), s.scene.revision()), (undo, redo, revision), "no step, redo kept, scene untouched");
     let config = s.print_config().clone();

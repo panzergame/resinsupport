@@ -13,10 +13,12 @@
 //! renames the one followed on a double click (`label.preset.rename`) or deletes it, once
 //! confirmed (`label.preset.delete`). Editing a followed preset's settings here changes it and
 //! every model using it, as `model.label` does. A label following a preset no longer in the list
-//! shows its name as such, and Duplicate offers that name, to bring it back.
+//! shows its name as such, and Duplicate offers that name, to bring it back. With no label preset
+//! yet, Create preset is all the Preset section shows: it gives the label the built-in size,
+//! depth and margin, then saves them as the first preset.
 
 use resin_engine::Model;
-use resin_engine::geom::{LABEL_DEPTH_RANGE, LABEL_MARGIN_RANGE, LABEL_SIZE_RANGE, LabelSide, missing_chars};
+use resin_engine::geom::{LABEL_DEPTH_RANGE, LABEL_MARGIN_RANGE, LABEL_SIZE_RANGE, Label, LabelSide, missing_chars};
 use serde_json::{Map, Value, json};
 
 use crate::theme::Tokens;
@@ -112,8 +114,12 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
                 tip: i18n::tr("tool.label.preset_tip"),
                 names: &names,
                 followed: label.preset.as_deref(),
+                none: true,
             };
             preset_action = row.show(ui, &t, rows.state(PRESET_ROW));
+            if names.is_empty() {
+                return;
+            }
             ui_kit::row(ui, &t, i18n::tr("tool.label.size"), |ui| {
                 ui_kit::number_field(ui, &mut size, LABEL_SIZE_RANGE, 0.1, " mm", 2).tip(i18n::tr("tool.label.size_tip"));
             });
@@ -152,6 +158,14 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
         }
         Some(PresetAction::Save(name)) => {
             app.run("label.preset.save", json!({ "id": id, "name": name }));
+            return;
+        }
+        Some(PresetAction::Create(name)) => {
+            let built_in = Label::default();
+            let defaults = json!({ "id": id, "size": built_in.size, "depth": built_in.depth, "margin": built_in.margin });
+            if app.run("model.label", defaults).is_some() {
+                app.run("label.preset.save", json!({ "id": id, "name": name }));
+            }
             return;
         }
         Some(PresetAction::Rename { from, to }) => {
@@ -314,10 +328,9 @@ mod tests {
         // The card's first frame only sizes it.
         frame(&ctx, &mut app);
         frame(&ctx, &mut app);
-        let combo = row(&app).combo.unwrap();
-        // Duplicate, with no preset followed: a new one, named as typed.
-        let duplicate = egui::pos2(combo.right() + SPACE_4 + CONTROL_HEIGHT / 2.0, combo.center().y);
-        frame_with(&ctx, &mut app, click(duplicate));
+        // No preset yet: Create preset, in the drop-down's place, names a new one as typed.
+        let create = row(&app).combo.unwrap();
+        frame_with(&ctx, &mut app, click(create.center()));
         assert!(row(&app).editing(), "the name field is open");
         frame(&ctx, &mut app);
         frame_with(&ctx, &mut app, vec![egui::Event::Text(" Cal ".into())]);
@@ -335,6 +348,7 @@ mod tests {
 
         // A double click renames it, and both models follow the new name.
         frame(&ctx, &mut app);
+        let combo = row(&app).combo.unwrap();
         frame_with(&ctx, &mut app, click(combo.center()));
         frame_with(&ctx, &mut app, click(combo.center()));
         assert!(row(&app).editing(), "a double click renames");
@@ -357,9 +371,10 @@ mod tests {
         frame(&ctx, &mut app);
         assert!(shown(&ctx), "the card shows the missing preset");
 
-        // Duplicate offers the missing name, to bring the preset back.
+        // No preset left: Create preset offers the missing name, to bring the preset back.
         frame(&ctx, &mut app);
-        frame_with(&ctx, &mut app, click(duplicate));
+        let create = row(&app).combo.unwrap();
+        frame_with(&ctx, &mut app, click(create.center()));
         assert!(row(&app).editing());
         app.mode = EditMode::Support;
         frame(&ctx, &mut app);

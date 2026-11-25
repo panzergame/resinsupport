@@ -9,6 +9,7 @@ mod label;
 mod label_presets;
 mod presets;
 mod print_config;
+mod print_presets;
 mod raft;
 mod route;
 mod session;
@@ -26,6 +27,10 @@ pub use label::{label_sites, label_triangles};
 pub use label_presets::{LabelPreset, LabelPresetKind, LabelPresets, LabelSettings};
 pub use presets::{Follow, MAX_PRESETS, Preset, PresetKind, PresetLibraries, Presets};
 pub use print_config::PrintConfig;
+pub use print_presets::{
+    PrintFollows, PrinterPresetKind, PrinterPresets, PrinterSettings, ResinPresetKind, ResinPresets, SlicingPresetKind, SlicingPresets,
+    SlicingSettings,
+};
 pub use raft::{raft_feet, raft_triangles};
 pub use resin_geom as geom;
 pub use resin_io as io;

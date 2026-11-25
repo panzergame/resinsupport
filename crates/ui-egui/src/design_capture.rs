@@ -413,6 +413,11 @@ fn screens() -> Vec<(String, Setup)> {
         }),
         ("slice".into(), slice_scene),
         ("slice-dropdown".into(), |d| slice_scene(d) && d.click("dropdown", None)),
+        ("slice-printer-presets".into(), |d| {
+            slice_scene(d)
+                && ["ELEGOO SATURN 2", "Saturn 4 Ultra"].iter().all(|name| d.app.run("printer.preset.save", json!({ "name": name })).is_some())
+                && d.click("dropdown", None)
+        }),
         ("slice-object".into(), |d| {
             slice_scene(d) && {
                 d.app.object_slicing = true;
@@ -425,13 +430,6 @@ fn screens() -> Vec<(String, Setup)> {
                 d.app.preview.flat = true;
                 d.settle(3);
                 layer_preview::active(&d.app)
-            }
-        }),
-        ("slice-reset".into(), |d| {
-            slice_scene(d) && {
-                d.app.confirm_print_reset = true;
-                d.settle(3);
-                true
             }
         }),
         ("open-confirm".into(), |d| {

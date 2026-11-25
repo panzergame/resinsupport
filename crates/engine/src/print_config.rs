@@ -7,14 +7,16 @@
 //!
 //! One JSON shape serves `print.configure`'s parameters, `print.settings`' answer and the stored
 //! preferences: `{ printer, layers, exposure, motion, slicing, estimates }`, each an object of
-//! fields. Ranges and cross-field rules are [`resin_slice::validate`]'s. Stored settings are read
+//! fields, and `presets`, the slicing and resin presets followed ([`PrintFollows`]). Ranges and cross-field rules are [`resin_slice::validate`]'s. Stored settings are read
 //! leniently ([`PrintConfig::from_stored`]): a field that does not read falls back to its default
 //! on its own.
 
+use resin_geom::check_preset_name;
 use resin_slice::{CtbFormat, GROUPS, PrintSettings, PrinterProfile, field};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
+use crate::print_presets::PrintFollows;
 use crate::{EngineError, Result};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -22,6 +24,8 @@ pub struct PrintConfig {
     pub printer: PrinterProfile,
     #[serde(flatten)]
     pub settings: PrintSettings,
+    #[serde(skip_serializing_if = "PrintFollows::is_empty")]
+    pub presets: PrintFollows,
 }
 
 /// Stored motion keys from before the two-phase lift and retract, and what each became: one phase
@@ -111,15 +115,11 @@ impl PrintConfig {
         Ok(())
     }
 
-    /// Put the print settings back to their built-in values; the printer profile stays.
-    pub(crate) fn reset(&mut self) {
-        self.settings = PrintSettings::default();
-    }
-
     /// A configuration read leniently from storage, and what could not be read
     /// (`exposure.normal`, `printer` for a whole group), which fell back to defaults. Unknown
     /// keys are ignored; the motion keys from before the two-phase lift and retract are read as
-    /// one phase each way. Fields that read but don't fit together fall back a group at a time:
+    /// one phase each way, and layers stored before the bottom layers had a height of their own
+    /// take the regular one, so they slice as they did. Fields that read but don't fit together fall back a group at a time:
     /// the layers, the motion, then the printer, then everything.
     pub fn from_stored(v: &Value) -> (PrintConfig, Vec<String>) {
         let mut c = PrintConfig::default();
@@ -152,6 +152,12 @@ impl PrintConfig {
                 Some(_) => problems.push(group.into()),
             }
         }
+        if let Some(layers) = o.get("layers").and_then(Value::as_object)
+            && !layers.contains_key("bottom_height")
+        {
+            c.settings.layers.bottom_height = c.settings.layers.height;
+        }
+        c.presets = stored_follows(o.get("presets"), &mut problems);
         if c.validate().is_ok() {
             return (c, problems);
         }
@@ -173,6 +179,25 @@ impl PrintConfig {
         problems.push("print_config".into());
         (PrintConfig::default(), problems)
     }
+}
+
+/// The presets followed, as stored: each name that reads, the others left out and named in
+/// `problems`.
+fn stored_follows(v: Option<&Value>, problems: &mut Vec<String>) -> PrintFollows {
+    let Some(v) = v.filter(|v| !v.is_null()) else { return PrintFollows::default() };
+    let Some(o) = v.as_object() else {
+        problems.push("presets".into());
+        return PrintFollows::default();
+    };
+    let mut name = |key: &str| match o.get(key) {
+        None | Some(Value::Null) => None,
+        Some(Value::String(n)) if check_preset_name(n).is_ok() => Some(n.clone()),
+        Some(_) => {
+            problems.push(format!("presets.{key}"));
+            None
+        }
+    };
+    PrintFollows { slicing: name("slicing"), resin: name("resin") }
 }
 
 /// Never fails: what doesn't read falls back to its default, with a warning in the log.

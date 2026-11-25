@@ -1,8 +1,11 @@
 //! A card's Preset row, for every kind of preset ([`resin_engine::PresetKind`]): a drop-down of
-//! the user's presets (and None), then Duplicate (the copy icon) and Delete (the delete icon).
-//! A double click on the drop-down renames the preset followed in place; Duplicate names a new
-//! preset in the same place, from what is shown. Enter or a click elsewhere commits a name that
-//! is free, Esc leaves it. Delete asks first.
+//! the user's presets (and None, for a kind that can follow none), then Duplicate (the copy icon)
+//! and Delete (the delete icon). While the user has no preset of the kind, Create preset (the
+//! plus icon) takes the row's place, naming the first one, which the card makes from the kind's
+//! built-in settings; a card shows nothing else of the kind's settings until then. A double click on the drop-down renames the preset
+//! followed in place; Duplicate and Create preset name a new preset in the same place, from what
+//! is shown. Enter or a click elsewhere commits a name that is free, Esc leaves it. Delete asks
+//! first.
 //!
 //! The row knows names only, never settings or commands: it returns a [`PresetAction`] for the
 //! card to run as its kind's command (`<area>.preset.save`, …). Its state is per row, not per
@@ -15,7 +18,7 @@ use egui::{Rect, Ui, vec2};
 use resin_engine::geom::{MAX_PRESET_NAME, same_preset_name};
 
 use super::fields::{dropdown_item, dropdown_menu, text_input};
-use super::{Action, Confirm, StatusTone, icon_button, row, status_line};
+use super::{Action, Confirm, StatusTone, icon_button, icon_label_button, row, status_line};
 use crate::i18n;
 use crate::theme::Tokens;
 use crate::theme::metrics::{CONTROL_HEIGHT, SPACE_4};
@@ -27,6 +30,8 @@ pub enum PresetAction {
     Pick(Option<String>),
     /// A new preset of what is shown, called this, followed from now on.
     Save(String),
+    /// The first preset of the kind, called this, of its built-in settings, followed from now on.
+    Create(String),
     Rename {
         from: String,
         to: String,
@@ -40,7 +45,7 @@ pub enum PresetAction {
 pub struct PresetRowState {
     editing: Option<Editing>,
     confirm_delete: Option<String>,
-    /// Where the drop-down was last drawn (tests click round it).
+    /// Where the drop-down, or Create preset, was last drawn (tests click round it).
     pub(crate) combo: Option<Rect>,
 }
 
@@ -48,6 +53,8 @@ pub struct PresetRowState {
 struct Editing {
     /// The preset being renamed; `None` names a new one.
     from: Option<String>,
+    /// Named from Create preset: the first of the kind.
+    create: bool,
     name: String,
     /// Just opened: focus the field and select its text.
     fresh: bool,
@@ -95,6 +102,9 @@ pub struct PresetRow<'a> {
     pub names: &'a [String],
     /// The name the card's target follows, whether or not it is in `names`.
     pub followed: Option<&'a str>,
+    /// Whether the drop-down offers None: false for a kind something always follows (the
+    /// printer, by its name).
+    pub none: bool,
 }
 
 impl PresetRow<'_> {
@@ -102,9 +112,18 @@ impl PresetRow<'_> {
         let known = self.followed.and_then(|f| self.names.iter().find(|n| same_preset_name(n, f)));
         let mut action = None;
         let mut taken = false;
+        let empty = self.names.is_empty();
         row(ui, t, self.label, |ui| {
             ui.spacing_mut().item_spacing.x = SPACE_4;
-            let width = (ui.available_width() - 2.0 * (CONTROL_HEIGHT + SPACE_4)).max(CONTROL_HEIGHT);
+            let width = if empty { ui.available_width() } else { (ui.available_width() - 2.0 * (CONTROL_HEIGHT + SPACE_4)).max(CONTROL_HEIGHT) };
+            if empty && state.editing.is_none() {
+                let create = icon_label_button(ui, t, "plus", i18n::tr("ui.preset.create"), width);
+                state.combo = Some(create.rect);
+                if create.on_hover_text(format!("{}\n{}", self.tip, i18n::tr("ui.preset.create_tip"))).clicked() {
+                    state.editing = Some(Editing { from: None, create: true, name: self.followed.unwrap_or_default().to_string(), fresh: true });
+                }
+                return;
+            }
             match state.editing.take() {
                 Some(mut editing) => {
                     let (done, is_taken) = self.name_field(ui, t, width, &mut editing, &mut action);
@@ -118,7 +137,7 @@ impl PresetRow<'_> {
                     state.combo = Some(combo.rect);
                     if let Some(name) = known.filter(|_| combo.double_clicked()) {
                         egui::Popup::close_id(ui.ctx(), combo.id.with("popup"));
-                        state.editing = Some(Editing { from: Some(name.clone()), name: name.clone(), fresh: true });
+                        state.editing = Some(Editing { from: Some(name.clone()), create: false, name: name.clone(), fresh: true });
                         action = None;
                     }
                 }
@@ -128,8 +147,11 @@ impl PresetRow<'_> {
                 (None, Some(missing)) => (i18n::tr("ui.preset.restore_tip"), missing.to_string()),
                 (None, None) => (i18n::tr("ui.preset.save_tip"), String::new()),
             };
+            if empty {
+                return;
+            }
             if icon_button(ui, t, "copy", duplicate_tip, true).clicked() {
-                state.editing = Some(Editing { from: None, name: suggested, fresh: true });
+                state.editing = Some(Editing { from: None, create: false, name: suggested, fresh: true });
             }
             if icon_button(ui, t, "delete", i18n::tr("ui.preset.delete_tip"), known.is_some()).clicked() {
                 state.confirm_delete = known.cloned();
@@ -171,7 +193,7 @@ impl PresetRow<'_> {
         let response = ui
             .allocate_ui_with_layout(vec2(width, CONTROL_HEIGHT), layout, |ui| {
                 dropdown_menu(ui, t, ("preset_row", self.row), &shown, |ui| {
-                    if dropdown_item(ui, self.followed.is_none(), i18n::tr("ui.preset.none")).clicked() {
+                    if self.none && dropdown_item(ui, self.followed.is_none(), i18n::tr("ui.preset.none")).clicked() {
                         *action = Some(PresetAction::Pick(None));
                     }
                     for name in self.names {
@@ -222,6 +244,7 @@ impl PresetRow<'_> {
         *action = match editing.from.clone() {
             Some(from) if from == name => None,
             Some(from) => Some(PresetAction::Rename { from, to: name }),
+            None if editing.create => Some(PresetAction::Create(name)),
             None => Some(PresetAction::Save(name)),
         };
         (true, false)
@@ -282,7 +305,7 @@ mod tests {
             let mut out = self.ctx.run_ui(raw, |ui| {
                 ui.set_max_width(300.0);
                 for (i, row) in ["a", "b"].into_iter().enumerate() {
-                    let shown = PresetRow { row, label: "Preset", tip: "tip", names, followed: followed[i].as_deref() };
+                    let shown = PresetRow { row, label: "Preset", tip: "tip", names, followed: followed[i].as_deref(), none: true };
                     got[i] = shown.show(ui, &t, rows.state(row));
                 }
             });
@@ -321,7 +344,8 @@ mod tests {
         two.frame(vec![]);
         two.rows.state("a").editing = Some(Editing {
             from: None,
-            name: PresetRow { row: "a", label: "", tip: "", names: &two.names, followed: None }.free_copy_name("Beta"),
+            create: false,
+            name: PresetRow { row: "a", label: "", tip: "", names: &two.names, followed: None, none: true }.free_copy_name("Beta"),
             fresh: true,
         });
         assert_eq!(
@@ -332,7 +356,7 @@ mod tests {
         let got = two.frame(vec![key(Key::Enter)]);
         assert_eq!(got[0], Some(PresetAction::Save("Beta copy 2".into())));
 
-        two.rows.state("a").editing = Some(Editing { from: None, name: "x".into(), fresh: true });
+        two.rows.state("a").editing = Some(Editing { from: None, create: false, name: "x".into(), fresh: true });
         two.frame(vec![]);
         let got = two.frame(vec![key(Key::Escape)]);
         assert_eq!((got[0].clone(), two.editing("a")), (None, false), "Esc: nothing saved");
@@ -342,11 +366,11 @@ mod tests {
     fn a_taken_name_is_not_committed() {
         let mut two = Two::new();
         two.frame(vec![]);
-        two.rows.state("a").editing = Some(Editing { from: Some("Alpha".into()), name: "beta".into(), fresh: true });
+        two.rows.state("a").editing = Some(Editing { from: Some("Alpha".into()), create: false, name: "beta".into(), fresh: true });
         two.frame(vec![]);
         let got = two.frame(vec![key(Key::Enter)]);
         assert_eq!((got[0].clone(), two.editing("a")), (None, true), "still typing");
-        two.rows.state("a").editing = Some(Editing { from: Some("Alpha".into()), name: "ALPHA".into(), fresh: true });
+        two.rows.state("a").editing = Some(Editing { from: Some("Alpha".into()), create: false, name: "ALPHA".into(), fresh: true });
         two.frame(vec![]);
         let got = two.frame(vec![key(Key::Enter)]);
         assert_eq!(got[0], Some(PresetAction::Rename { from: "Alpha".into(), to: "ALPHA".into() }), "its own name in another case");
@@ -360,6 +384,23 @@ mod tests {
         two.followed[1] = Some("a name no longer in the presets, long enough to overflow the row".into());
         two.frame(vec![]);
         assert_eq!(two.rows.get("b").and_then(|s| s.combo).map(|r| r.width()), Some(before.width()));
+    }
+
+    /// With no preset yet, Create preset stands in for the drop-down and names the first one
+    /// (made from the built-in settings, not saved from what is shown), offering a name followed
+    /// but not in the presets.
+    #[test]
+    fn with_no_preset_yet_create_preset_names_the_first() {
+        let mut two = Two::new();
+        two.names.clear();
+        two.followed = [None, Some("ELEGOO SATURN 2".into())];
+        two.frame(vec![]);
+        let at = two.combo("b");
+        two.frame(click(at));
+        assert!(two.editing("b") && !two.editing("a"));
+        two.frame(vec![]);
+        let got = two.frame(vec![key(Key::Enter)]);
+        assert_eq!(got[1], Some(PresetAction::Create("ELEGOO SATURN 2".into())), "the name followed, offered");
     }
 
     #[test]

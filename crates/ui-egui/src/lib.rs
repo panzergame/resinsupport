@@ -143,8 +143,6 @@ pub struct ResinApp {
     pub(crate) print_tab: usize,
     /// The background slice.
     pub(crate) slicer: slice_runner::SliceRunner,
-    /// The print settings' Restore defaults was clicked: its confirmation is open.
-    pub(crate) confirm_print_reset: bool,
     /// The selected model's own slicing settings card is open.
     pub(crate) object_slicing: bool,
     /// Every card's preset row: the name being typed, the delete being confirmed.
@@ -227,7 +225,6 @@ impl ResinApp {
             confirm_reset: false,
             print_tab: 0,
             slicer: Default::default(),
-            confirm_print_reset: false,
             object_slicing: false,
             preset_rows: Default::default(),
             models_card: Default::default(),

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError, RwLock};
 
 use crate::raster::{self, Segment, Segments1D};
-use crate::{JobStats, Layer, PrintSettings, PrinterProfile, Run, SlicedJob, Slicing, Stamp, validate};
+use crate::{JobStats, Layer, Layers, PrintSettings, PrinterProfile, Run, SlicedJob, Slicing, Stamp, validate};
 
 /// What a solid is, for the statistics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,19 +162,19 @@ pub fn slice_with(
     let (profile, settings) = (&input.profile, &input.settings);
     validate(profile, settings).map_err(SliceError::BadInput)?;
     let res = (profile.resolution_x, profile.resolution_y);
-    let h = settings.layers.height;
+    let table = &settings.layers;
     let pixels = u64::from(res.0) * u64::from(res.1);
 
     let mut clipped = 0;
     // The plate's settings first, so a job without a model of its own slices as one group.
-    let mut groups = vec![Group::new(profile, settings, settings.slicing)];
+    let mut groups = vec![Group::new(profile, settings.slicing)];
     for s in &input.solids {
         let slicing = s.slicing.unwrap_or(settings.slicing);
         let at = match groups.iter().position(|g| g.slicing == slicing) {
             Some(at) => at,
             None => {
                 validate(profile, &PrintSettings { slicing, ..*settings }).map_err(SliceError::BadInput)?;
-                groups.push(Group::new(profile, settings, slicing));
+                groups.push(Group::new(profile, slicing));
                 groups.len() - 1
             }
         };
@@ -186,12 +186,12 @@ pub fn slice_with(
             g.solids.push(Segments1D::new(placed.0, placed.1));
         }
     }
-    let fit = (profile.build_height / h + 1e-6).floor();
+    let fit = table.fit(profile.build_height);
     for g in &mut groups {
-        // Layer `i`'s plane `j` of `n` samples `(i + (j + 0.5) / n) · h`: a layer exists while
-        // its lowest plane is under the top.
+        // Layer `i`'s plane `j` of `n` samples `(j + 0.5) / n` of the way up it: a layer exists
+        // while its lowest plane is under the top.
         let lowest = 0.5 / f64::from(g.planes);
-        g.count = (g.top.min(profile.build_height) / h - lowest - 1e-9).ceil().clamp(0.0, fit) as usize;
+        g.count = table.count_under(g.top.min(profile.build_height), lowest, fit) as usize;
     }
     groups.retain(|g| g.count > 0);
     let count = groups.iter().map(|g| g.count).max().unwrap_or(0);
@@ -207,7 +207,7 @@ pub fn slice_with(
         // Each group through its own settings, then the brightest grey of any: where solids of
         // two groups meet, the one that lights a pixel more wins it.
         for g in groups.iter().filter(|g| i < g.count) {
-            let Some((r, o)) = g.layer(i, h, res, pixels, cancel) else { return };
+            let Some((r, o)) = g.layer(i, table, res, pixels, cancel) else { return };
             open = open.max(o);
             runs = Some(match runs {
                 Some(before) => raster::brightest(&before, &r),
@@ -222,7 +222,7 @@ pub fn slice_with(
         let motion = settings.layer_motion(i as u32);
         let layer = Layer {
             runs,
-            z: ((i + 1) as f64 * h) as f32,
+            z: table.layer_top(i as u32) as f32,
             exposure: motion.exposure as f32,
             light_off: motion.light_off as f32,
             lit: (grey as f64 / 255.0).round() as u64,
@@ -255,7 +255,7 @@ pub fn slice_with(
     for (i, slot) in slots.into_iter().enumerate() {
         let Sliced { layer, open, grey } = slot.ok_or(SliceError::Incomplete)?;
         let lit = grey as f64 / 255.0;
-        stats.volume_ml += lit * px * py * h / 1000.0;
+        stats.volume_ml += lit * px * py * table.layer_height(i as u32) / 1000.0;
         stats.print_time_s += settings.layer_motion(i as u32).seconds();
         stats.open_rows += open;
         layers.push(layer);
@@ -277,7 +277,10 @@ struct Group {
     passes: u8,
     gamma: Option<[u8; 256]>,
     dither: Option<raster::Dither>,
-    steep_grey: Option<f64>,
+    /// The flattest surface dithered (degrees from vertical) and the pixel's width, mm, when a
+    /// dither is on: the steepness threshold depends on each layer's height
+    /// ([`raster::steep_grey`]).
+    steep: Option<(f64, f64)>,
     place: Placement,
     solids: Vec<Segments1D>,
     /// mm.
@@ -287,7 +290,7 @@ struct Group {
 }
 
 impl Group {
-    fn new(profile: &PrinterProfile, settings: &PrintSettings, s: Slicing) -> Group {
+    fn new(profile: &PrinterProfile, s: Slicing) -> Group {
         let exact = s.exact;
         let aa = if exact { 1 } else { u32::from(s.anti_aliasing.max(1)) };
         let planes = s.anti_aliasing_z.max(1);
@@ -298,7 +301,7 @@ impl Group {
             floor: raster::coverage_floor(gamma.as_ref(), s.dither_floor_grey()),
         });
         let (px, py) = profile.pixel_pitch();
-        let steep_grey = dither.and_then(|_| raster::steep_grey(s.dither_max_angle, settings.layers.height, planes, (px + py) / 2.0));
+        let steep = dither.map(|_| (s.dither_max_angle, (px + py) / 2.0));
         Group {
             slicing: s,
             exact,
@@ -308,7 +311,7 @@ impl Group {
             passes: s.blur_passes,
             gamma,
             dither,
-            steep_grey,
+            steep,
             place: Placement::new(profile, aa),
             solids: Vec::new(),
             top: 0.0,
@@ -316,9 +319,9 @@ impl Group {
         }
     }
 
-    /// Layer `i` of this group's solids, `h` mm high, on a screen of `res` (`pixels`) pixels: its
-    /// runs and how many rows did not close. Nothing once cancelled.
-    fn layer(&self, i: usize, h: f64, res: (u32, u32), pixels: u64, cancel: &Cancel) -> Option<(Vec<Run>, u64)> {
+    /// Layer `i` of this group's solids, placed by `table`, on a screen of `res` (`pixels`)
+    /// pixels: its runs and how many rows did not close. Nothing once cancelled.
+    fn layer(&self, i: usize, table: &Layers, res: (u32, u32), pixels: u64, cancel: &Cancel) -> Option<(Vec<Run>, u64)> {
         let mut segments: Vec<Segment> = Vec::new();
         let mut cuts = Vec::with_capacity(usize::from(self.planes));
         let mut open = 0;
@@ -326,7 +329,7 @@ impl Group {
             if cancel.is_cancelled() {
                 return None;
             }
-            let z = ((i as f64 + (f64::from(j) + 0.5) / f64::from(self.planes)) * h) as f32;
+            let z = table.plane(i as u32, (f64::from(j) + 0.5) / f64::from(self.planes)) as f32;
             segments.clear();
             for s in &self.solids {
                 s.intersect_plane(z, &mut segments);
@@ -336,7 +339,8 @@ impl Group {
             cuts.push(runs);
         }
         let (radius, passes) = (self.radius, self.passes);
-        let steep = self.steep_grey.map(|t| {
+        let steep_grey = self.steep.and_then(|(angle, pitch)| raster::steep_grey(angle, table.layer_height(i as u32), self.planes, pitch));
+        let steep = steep_grey.map(|t| {
             let mask = raster::steep(&cuts, pixels, t);
             if passes > 0 { raster::dilate(&mask, res, u64::from(radius) * u64::from(passes), cancel) } else { mask }
         });
@@ -474,6 +478,25 @@ mod tests {
         assert!(job.stats.print_time_s > 0.0);
         assert_eq!(job.layers[0].exposure, 30.0);
         assert_eq!(job.layers[199].exposure, 3.0);
+    }
+
+    /// Bottom layers 0.1 mm, regular 0.05 mm, the 4 transition layers stepping between them by
+    /// (0.05 − 0.1) / 5: 0.09, 0.08, 0.07 and 0.06 mm. The 10 mm cube takes 10 bottom layers
+    /// (1 mm), the transition (0.3 mm), then 8.7 / 0.05 = 174 regular ones: 188 layers.
+    #[test]
+    fn the_bottom_layers_take_their_own_height_and_the_transition_steps_to_the_regular_one() {
+        let mut i = input(vec![cuboid([-5.0, -5.0, 0.0], [5.0, 5.0, 10.0])]);
+        i.settings.layers.bottom_height = 0.1;
+        let job = run(&i);
+        assert_eq!(job.layers.len(), 188);
+        let top = |n: usize| f64::from(job.layers[n].z);
+        for (n, want) in [(0, 0.1), (9, 1.0), (10, 1.09), (13, 1.3), (14, 1.35), (187, 10.0)] {
+            assert!((top(n) - want).abs() < 1e-5, "layer {n}: {} not {want}", top(n));
+        }
+        // 1 ml whatever the layers' heights.
+        assert!((job.stats.volume_ml - 1.0).abs() < 0.02, "{}", job.stats.volume_ml);
+        let uniform = run(&input(vec![cuboid([-5.0, -5.0, 0.0], [5.0, 5.0, 10.0])]));
+        assert!(job.stats.print_time_s < uniform.stats.print_time_s, "fewer layers, each lifted");
     }
 
     #[test]
