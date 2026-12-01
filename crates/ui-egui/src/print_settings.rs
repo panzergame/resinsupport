@@ -1,7 +1,7 @@
 //! The print settings card: the printer profile and how the resin is exposed and the plate moves,
 //! on five tabs (Printer; Bottom Layers and Regular Layers, each with its layers' height; Slicing,
-//! with the gamma's curve and the selected model's own slicing settings; Resin, for the
-//! estimates). Each tab starts with its Preset row ([`ui_kit::PresetRow`]): the Printer tab's
+//! with the gamma's curve and, row by row, the selected model's own value ([`Overrides`]); Resin,
+//! for the estimates). Each tab starts with its Preset row ([`ui_kit::PresetRow`]): the Printer tab's
 //! printer presets (the printer's name is the preset's, so it has no None), the three layer and
 //! slicing tabs' one slicing preset row, the Resin tab's resin presets. While the user has no
 //! preset of the tab's kind, the row's Create preset is all the tab shows: the first preset is
@@ -13,7 +13,7 @@
 
 use egui::{Rect, Sense, Stroke, pos2, vec2};
 use resin_engine::PrintConfig;
-use resin_engine::slice::{ANTI_ALIASING, CtbFormat, GROUPS, Motion, SlicingOverride, field};
+use resin_engine::slice::{ANTI_ALIASING, CtbFormat, Field, GROUPS, Motion, Slicing, SlicingOverride, field};
 use serde_json::{Value, json};
 
 use crate::theme::Tokens;
@@ -27,7 +27,7 @@ pub const TABS: [&str; 5] = ["printing.tab.printer", "printing.tab.bottom", "pri
 const PRINTER: usize = 0;
 const BOTTOM: usize = 1;
 const REGULAR: usize = 2;
-const SLICING: usize = 3;
+pub(crate) const SLICING: usize = 3;
 
 /// The anti-aliasing choices' names: the levels, as [`ANTI_ALIASING`], then exact coverage.
 const ANTI_ALIASING_NAMES: [(&str, &str); 5] = [
@@ -142,8 +142,12 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
     let before = app.session.print_config().clone();
     let mut c = before.clone();
     let mut tab = app.print_tab.min(TABS.len() - 1);
-    let mut overrides = false;
-    let one_model = crate::object_slicing::target(app).is_some();
+    let target = crate::object_slicing::target(app);
+    let model = target.and_then(|(id, index)| {
+        let m = app.session.scene.model(id)?;
+        Some((m.slicing, i18n::format("printing.object.title", &[("name", &crate::object_label::titled(m)), ("index", &index)])))
+    });
+    let mut overrides = Overrides::new(&before, model);
     let mut preset_rows = std::mem::take(&mut app.preset_rows);
     let mut preset = None;
     let libraries = app.session.presets().clone();
@@ -172,34 +176,37 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
         match tab {
             PRINTER => printer_rows(ui, &t, &mut c),
             BOTTOM => {
-                rows(ui, &t, &mut c, BOTTOM_ROWS, &mut Marks::default());
+                rows(ui, &t, &mut c, BOTTOM_ROWS);
                 pairs(ui, &t, &mut c, BOTTOM_MOTION);
             }
             REGULAR => {
-                rows(ui, &t, &mut c, REGULAR_ROWS, &mut Marks::default());
+                rows(ui, &t, &mut c, REGULAR_ROWS);
                 pairs(ui, &t, &mut c, REGULAR_MOTION);
             }
             SLICING => {
-                slicing_rows(ui, &t, &mut c, &mut Marks::default());
-                ui.add_enabled_ui(one_model, |ui| {
-                    let help = if one_model { i18n::tr("printing.object.open.help") } else { i18n::tr("reason.select_one_model") };
-                    let open = ui_kit::action_row(ui, &t, i18n::tr("printing.object.open"));
-                    if open.tip_always(help).clicked() {
-                        overrides = true;
+                slicing_rows(ui, &t, &mut c, &mut overrides);
+                if let Some(name) = overrides.name_with_own() {
+                    let clear = ui_kit::action_row(ui, &t, &i18n::format("printing.object.clear_all", &[("name", &name)]));
+                    if clear.tip(i18n::format("printing.object.clear_all.help", &[("name", &name)])).clicked() {
+                        overrides.cleared = resin_engine::slice::SLICING_KEYS.to_vec();
                     }
-                });
+                    ui_kit::hint(ui, &t, &i18n::format("printing.object.hint", &[("name", &name)]));
+                }
             }
-            _ => rows(ui, &t, &mut c, RESIN_ROWS, &mut Marks::default()),
+            _ => rows(ui, &t, &mut c, RESIN_ROWS),
         }
         ui_kit::hint(ui, &t, i18n::tr("printing.hint"));
     });
     app.print_tab = tab;
     app.preset_rows = preset_rows;
-    if overrides {
-        app.object_slicing = true;
-    }
     if let Some(edit) = changes(&before, &c) {
         configure(app, edit);
+    }
+    if let (Some((id, _)), Some(mut edit)) = (target, overrides.edits(&before.settings.slicing)) {
+        edit["ids"] = json!([id]);
+        // A dragged or typed value is one step: the app closes it once the gesture is over.
+        app.session.begin_step();
+        app.run("model.slicing", edit);
     }
     if let Some((kind, action)) = preset {
         kind.run(app, action);
@@ -248,22 +255,27 @@ impl Num {
     }
 
     /// A row with the setting's drag field, in its range.
-    fn row(&self, ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig, marks: &mut Marks) {
+    fn row(&self, ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig) {
         let Some(f) = field(self.group, self.key) else { return };
+        ui_kit::row(ui, t, i18n::tr(self.label), |ui| self.field(ui, f, c));
+    }
+
+    /// [`Num::row`] on the Slicing tab, beside the selected model's own value.
+    fn slicing_row(&self, ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig, overrides: &mut Overrides) {
+        let Some(f) = field(self.group, self.key) else { return };
+        overrides.row(ui, t, i18n::tr(self.label), &[f.key], c, |ui, c, _| self.field(ui, f, c));
+    }
+
+    /// The drag field of `f` in `c`, editable while `when` says so.
+    fn field(&self, ui: &mut egui::Ui, f: &Field, c: &mut PrintConfig) {
         let Some(mut v) = f.get(&c.printer, &c.settings) else { return };
         let enabled = self.when.is_none_or(|when| when(c));
-        let changed = marks.row(ui, t, &[self.key], |ui| {
-            ui_kit::row(ui, t, i18n::tr(self.label), |ui| {
-                let decimals = if f.integer { 0 } else { self.decimals };
-                let response =
-                    ui.add_enabled_ui(enabled, |ui| ui_kit::number_field(ui, &mut v, f.min..=f.max, self.speed, self.suffix, decimals)).inner;
-                let changed = response.changed();
-                if let Some(help) = self.help {
-                    response.tip_always(i18n::tr(help));
-                }
-                changed
-            })
-        });
+        let decimals = if f.integer { 0 } else { self.decimals };
+        let response = ui.add_enabled_ui(enabled, |ui| ui_kit::number_field(ui, &mut v, f.min..=f.max, self.speed, self.suffix, decimals)).inner;
+        let changed = response.changed();
+        if let Some(help) = self.help {
+            response.tip_always(i18n::tr(help));
+        }
         if changed {
             f.set(&mut c.printer, &mut c.settings, if f.integer { v.round() } else { v });
         }
@@ -455,33 +467,32 @@ fn dithers(c: &PrintConfig) -> bool {
     c.settings.slicing.dither_z || c.settings.slicing.dither_xy
 }
 
-fn rows(ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig, rows: &[Num], marks: &mut Marks) {
+fn rows(ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig, rows: &[Num]) {
     for r in rows {
-        if (r.group, r.key) == ("slicing", "dither_floor") {
-            let s = &mut c.settings.slicing;
-            marks.row(ui, t, &["dither_z"], |ui| {
-                ui_kit::check_row(ui, t, i18n::tr("printing.dither_z"), i18n::tr("printing.dither_z.help"), &mut s.dither_z);
-            });
-            marks.row(ui, t, &["dither_xy"], |ui| {
-                ui_kit::check_row(ui, t, i18n::tr("printing.dither_xy"), i18n::tr("printing.dither_xy.help"), &mut s.dither_xy);
-            });
-        }
-        r.row(ui, t, c, marks);
-        if (r.group, r.key) == ("slicing", "gamma") {
-            // Under the gamma row, in step with its control column.
-            marks.row(ui, t, &[], |ui| gamma_curve(ui, t, &c.settings.slicing.gamma_table()));
-        }
+        r.row(ui, t, c);
     }
+}
+
+/// The dither switches, before the dither rows: setting key, label, tooltip.
+const DITHER_SWITCHES: [(&str, &str, &str); 2] =
+    [("dither_z", "printing.dither_z", "printing.dither_z.help"), ("dither_xy", "printing.dither_xy", "printing.dither_xy.help")];
+
+/// A dither switch of `c`: its box, captioned with its state.
+fn dither_switch(ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig, key: &str, help: &'static str) {
+    let s = &mut c.settings.slicing;
+    let value = if key == "dither_z" { &mut s.dither_z } else { &mut s.dither_xy };
+    ui_kit::state_checkbox(ui, t, value, i18n::tr("printing.state.on"), i18n::tr("printing.state.off")).tip_always(i18n::tr(help));
 }
 
 /// The plot's height, px.
 const CURVE_HEIGHT: f32 = 88.0;
 
-/// Under the gamma row, in its control column: each grey in (along) and what it becomes (up),
-/// over the diagonal that leaves them as they are.
+/// Under the gamma row, in step with its fields (the model icon's column left free): each grey in
+/// (along) and what it becomes (up), over the diagonal that leaves them as they are.
 fn gamma_curve(ui: &mut egui::Ui, t: &Tokens, table: &[u8; 256]) {
     ui_kit::sized_row(ui, t, "", CURVE_HEIGHT, |ui| {
-        let (plot, response) = ui.allocate_exact_size(vec2(ui.available_width(), CURVE_HEIGHT), Sense::hover());
+        let width = (ui.available_width() - CONTROL_HEIGHT - ui.spacing().item_spacing.x).max(0.0);
+        let (plot, response) = ui.allocate_exact_size(vec2(width, CURVE_HEIGHT), Sense::hover());
         plot_gamma(ui, t, plot, table);
         response.tip(i18n::tr("printing.gamma.curve.help"));
     });
@@ -498,7 +509,7 @@ fn plot_gamma(ui: &egui::Ui, t: &Tokens, plot: Rect, table: &[u8; 256]) {
 }
 
 fn printer_rows(ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig) {
-    rows(ui, t, c, PRINTER_ROWS, &mut Marks::default());
+    rows(ui, t, c, PRINTER_ROWS);
     let p = &mut c.printer;
     ui_kit::check_row(ui, t, i18n::tr("printing.printer.mirror_x"), i18n::tr("printing.printer.mirror.help"), &mut p.mirror_x);
     ui_kit::check_row(ui, t, i18n::tr("printing.printer.mirror_y"), i18n::tr("printing.printer.mirror.help"), &mut p.mirror_y);
@@ -513,61 +524,153 @@ fn printer_rows(ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig) {
     ui_kit::hint(ui, t, &i18n::format("printing.printer.pixel", &[("x", &microns(x)), ("y", &microns(y))]));
 }
 
-/// The Slicing tab's settings, the plate's or (with `marks` on a model's own settings) a model's.
-pub(crate) fn slicing_rows(ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig, marks: &mut Marks) {
-    let s = &mut c.settings.slicing;
-    let mut aa = if s.exact { EXACT.to_owned() } else { s.anti_aliasing.to_string() };
-    marks.row(ui, t, &["anti_aliasing", "exact"], |ui| {
-        ui_kit::choice_row(ui, t, i18n::tr("printing.anti_aliasing"), "anti_aliasing", &mut aa, &ANTI_ALIASING_NAMES);
+/// The Slicing tab's settings, each beside the selected model's own value.
+fn slicing_rows(ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig, overrides: &mut Overrides) {
+    overrides.row(ui, t, i18n::tr("printing.anti_aliasing"), &["anti_aliasing", "exact"], c, |ui, c, column| {
+        let s = &mut c.settings.slicing;
+        let current = if s.exact { EXACT.to_owned() } else { s.anti_aliasing.to_string() };
+        match choice(ui, t, ("anti_aliasing", column), &current, &ANTI_ALIASING_NAMES).1 {
+            Some(EXACT) => s.exact = true,
+            Some(picked) => {
+                if let Some(level) = ANTI_ALIASING.iter().find(|a| a.to_string() == picked) {
+                    (s.exact, s.anti_aliasing) = (false, *level);
+                }
+            }
+            None => {}
+        }
     });
-    if aa == EXACT {
-        s.exact = true;
-    } else if let Some(level) = ANTI_ALIASING.iter().find(|a| a.to_string() == aa) {
-        (s.exact, s.anti_aliasing) = (false, *level);
-    }
-    let mut z = s.anti_aliasing_z.to_string();
-    let help = i18n::tr("printing.anti_aliasing_z.help");
-    marks.row(ui, t, &["anti_aliasing_z"], |ui| {
-        ui_kit::choice_row_help(ui, t, i18n::tr("printing.anti_aliasing_z"), Some(help), "anti_aliasing_z", &mut z, &ANTI_ALIASING_Z_NAMES);
+    overrides.row(ui, t, i18n::tr("printing.anti_aliasing_z"), &["anti_aliasing_z"], c, |ui, c, column| {
+        let s = &mut c.settings.slicing;
+        let (response, picked) = choice(ui, t, ("anti_aliasing_z", column), &s.anti_aliasing_z.to_string(), &ANTI_ALIASING_Z_NAMES);
+        response.tip_always(i18n::tr("printing.anti_aliasing_z.help"));
+        if let Some(level) = picked.and_then(|p| ANTI_ALIASING.iter().find(|a| a.to_string() == p)) {
+            s.anti_aliasing_z = *level;
+        }
     });
-    if let Some(level) = ANTI_ALIASING.iter().find(|a| a.to_string() == z) {
-        s.anti_aliasing_z = *level;
+    for r in SLICING_ROWS {
+        if r.key == "dither_floor" {
+            for (key, label, help) in DITHER_SWITCHES {
+                overrides.row(ui, t, i18n::tr(label), &[key], c, |ui, c, _| dither_switch(ui, t, c, key, help));
+            }
+        }
+        r.slicing_row(ui, t, c, overrides);
+        if r.key == "gamma" {
+            // The model's curve while it has a gamma of its own.
+            let slicing = if overrides.owns("gamma") { &overrides.object.settings.slicing } else { &c.settings.slicing };
+            gamma_curve(ui, t, &slicing.gamma_table());
+        }
     }
-    rows(ui, t, c, SLICING_ROWS, marks);
 }
 
-/// What the Slicing tab's rows show of a model's own settings: with `own`, each row leaves room
-/// on its right for a button back to the plate's value, and a row the model sets for itself is
-/// highlighted with that button shown. `cleared` collects the keys whose button was clicked.
-#[derive(Default)]
-pub(crate) struct Marks<'a> {
-    pub(crate) own: Option<&'a SlicingOverride>,
+/// A drop-down of `options` (stored value, catalog id of its name) showing `value`; the stored
+/// value picked, if one was.
+fn choice(
+    ui: &mut egui::Ui,
+    t: &Tokens,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    value: &str,
+    options: &[(&'static str, &'static str)],
+) -> (egui::Response, Option<&'static str>) {
+    let names: Vec<&str> = options.iter().map(|(_, name)| i18n::tr(name)).collect();
+    let mut index = options.iter().position(|(v, _)| *v == value).unwrap_or(usize::MAX);
+    let response = ui_kit::dropdown(ui, t, id, &mut index, &names);
+    let picked = if response.changed() { options.get(index).map(|(v, _)| *v) } else { None };
+    (response, picked)
+}
+
+/// Which of a Slicing row's values a control draws, for the ids of its widgets.
+type Column = &'static str;
+
+/// The Slicing tab beside the one selected model's own settings. A row the model follows the
+/// Slicing tab on shows its value and the model icon, which gives the model the tab's value as its
+/// own; a row the model sets shows the tab's value dimmed, the model's beside it and the arrow
+/// back, over a highlight. While not exactly one model is selected the icons are dimmed.
+pub(crate) struct Overrides {
+    /// The model's own settings and its name, with one model selected.
+    model: Option<(SlicingOverride, String)>,
+    /// The configuration with the model's own settings in: what its column shows and edits.
+    pub(crate) object: PrintConfig,
+    /// The settings given the Slicing tab's value as the model's own.
+    adopted: Vec<&'static str>,
+    /// The settings given back to the Slicing tab.
     pub(crate) cleared: Vec<&'static str>,
 }
 
-impl Marks<'_> {
-    /// `add`'s row, for the settings `keys`.
-    fn row<R>(&mut self, ui: &mut egui::Ui, t: &Tokens, keys: &[&'static str], add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-        let Some(own) = self.own else { return add(ui) };
-        let set = keys.iter().any(|k| own.has(k));
+impl Overrides {
+    pub(crate) fn new(plate: &PrintConfig, model: Option<(SlicingOverride, String)>) -> Overrides {
+        let mut object = plate.clone();
+        if let Some((own, _)) = &model {
+            object.settings.slicing = own.apply(&plate.settings.slicing);
+        }
+        Overrides { model, object, adopted: Vec::new(), cleared: Vec::new() }
+    }
+
+    /// Whether the model has its own `key`.
+    fn owns(&self, key: &str) -> bool {
+        self.model.as_ref().is_some_and(|(own, _)| own.has(key))
+    }
+
+    /// The model's name, while it has settings of its own.
+    pub(crate) fn name_with_own(&self) -> Option<String> {
+        self.model.as_ref().filter(|(own, _)| !own.is_empty()).map(|(_, name)| name.clone())
+    }
+
+    /// `model.slicing`'s `set` and `clear` for what was done this frame, from the Slicing tab's
+    /// settings before it (`plate`); `None` when nothing was.
+    pub(crate) fn edits(&self, plate: &Slicing) -> Option<Value> {
+        let (own, _) = self.model.as_ref()?;
+        let mut set = crate::object_slicing::changes(&own.apply(plate), &self.object.settings.slicing);
+        if let Ok(Value::Object(values)) = serde_json::to_value(plate) {
+            for k in &self.adopted {
+                if let Some(v) = values.get(*k) {
+                    set.insert((*k).to_owned(), v.clone());
+                }
+            }
+        }
+        (!set.is_empty() || !self.cleared.is_empty()).then(|| json!({ "set": set, "clear": self.cleared }))
+    }
+
+    /// The row `label` of the settings `keys`: `control` draws them from the configuration it is
+    /// given, the Slicing tab's `c` or the model's.
+    fn row(
+        &mut self,
+        ui: &mut egui::Ui,
+        t: &Tokens,
+        label: &str,
+        keys: &[&'static str],
+        c: &mut PrintConfig,
+        mut control: impl FnMut(&mut egui::Ui, &mut PrintConfig, Column),
+    ) {
+        let Overrides { model, object, adopted, cleared } = self;
+        let own = model.as_ref().is_some_and(|(o, _)| keys.iter().any(|k| o.has(k)));
         // The highlight goes under the row, which is only measured once it is laid out.
         let under = ui.painter().add(egui::Shape::Noop);
-        let laid = ui.horizontal(|ui| {
-            let width = (ui.available_width() - CONTROL_HEIGHT - SPACE_4).max(0.0);
-            let inner = ui.allocate_ui_with_layout(vec2(width, CONTROL_HEIGHT), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_width(width);
-                add(ui)
+        let laid = ui.scope(|ui| {
+            ui_kit::row(ui, t, label, |ui| {
+                let gap = ui.spacing().item_spacing.x;
+                let fields = (ui.available_width() - CONTROL_HEIGHT - gap).max(0.0);
+                if own {
+                    let width = ((fields - gap) / 2.0).max(0.0);
+                    column(ui, width, |ui| {
+                        ui.add_enabled_ui(false, |ui| control(ui, c, "preset"));
+                    });
+                    column(ui, width, |ui| control(ui, object, "model"));
+                    if ui_kit::icon_button(ui, t, "undo", i18n::tr("printing.object.use_plate"), true).clicked() {
+                        cleared.extend_from_slice(keys);
+                    }
+                } else {
+                    column(ui, fields, |ui| control(ui, c, "preset"));
+                    let (tip, enabled) = match model {
+                        Some((_, name)) => (i18n::format("printing.object.override", &[("name", name)]), true),
+                        None => (i18n::tr("reason.select_one_model").to_owned(), false),
+                    };
+                    if ui_kit::icon_button(ui, t, "object_override", &tip, enabled).clicked() {
+                        adopted.extend_from_slice(keys);
+                    }
+                }
             });
-            let back = if set {
-                ui_kit::icon_button(ui, t, "undo", i18n::tr("printing.object.use_plate"), true).clicked()
-            } else {
-                ui.allocate_exact_size(vec2(CONTROL_HEIGHT, CONTROL_HEIGHT), Sense::hover());
-                false
-            };
-            (inner.inner, back)
         });
-        let (inner, back) = laid.inner;
-        if set {
+        if own {
             let rect = laid.response.rect.expand2(vec2(SPACE_4, SPACE_2));
             let bar = Rect::from_min_size(rect.min, vec2(SPACE_3, rect.height()));
             ui.painter().set(
@@ -575,11 +678,15 @@ impl Marks<'_> {
                 egui::Shape::Vec(vec![egui::Shape::rect_filled(rect, RADIUS_SM, t.selected_bg), egui::Shape::rect_filled(bar, RADIUS_SM, t.accent)]),
             );
         }
-        if back {
-            self.cleared.extend_from_slice(keys);
-        }
-        inner
     }
+}
+
+/// `add`'s control in `width` of a row's control column.
+fn column(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui)) {
+    ui.allocate_ui_with_layout(vec2(width, CONTROL_HEIGHT), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_width(width);
+        add(ui);
+    });
 }
 
 #[cfg(test)]

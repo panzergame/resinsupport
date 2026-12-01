@@ -1,7 +1,7 @@
 // Ported from SolidCraft (MIT OR Apache-2.0), crates/ui-kit/src/checks.rs (`box_at`,
 // `paint_check_glyph`, `paint_box`, `checkbox`, `checkbox_indeterminate`) at a34756830; see
 // ATTRIBUTION.md. Reduced: no icon variant, bevelled themes, wrapping labels or preferences search.
-// `check_row` and `mixed_check_row` are ResinSupport's.
+// `check_row`, `mixed_check_row` and `state_checkbox` are ResinSupport's.
 
 //! The only checkbox: one box and one tick for inline boxes, rows and menu entries.
 
@@ -54,6 +54,20 @@ pub fn checkbox(ui: &mut Ui, t: &Tokens, label: &str, value: &mut bool) -> Respo
 /// [`checkbox`] for a value of several things that may differ: `mixed` shows a bar, and a click
 /// ticks it.
 pub fn checkbox_indeterminate(ui: &mut Ui, t: &Tokens, label: &str, value: &mut bool, mixed: bool) -> Response {
+    checkbox_captioned(ui, t, label, value, mixed, false)
+}
+
+/// A checkbox in a row's control column whose caption is its state (`on` or `off`), since the
+/// row's label says what it ticks: named by that label, not by its caption.
+pub fn state_checkbox(ui: &mut Ui, t: &Tokens, value: &mut bool, on: &str, off: &str) -> Response {
+    let caption = if *value { on } else { off };
+    let response = checkbox_captioned(ui, t, caption, value, false, true);
+    super::layout::named_by_row(&response.ctx, response.id);
+    response
+}
+
+/// The checkbox, its caption `label`; `by_row` leaves its name to the row.
+fn checkbox_captioned(ui: &mut Ui, t: &Tokens, label: &str, value: &mut bool, mixed: bool, by_row: bool) -> Response {
     let font = FontId::proportional(FONT_LABEL);
     let gap = if label.is_empty() { 0.0 } else { SPACE_6 };
     let text = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), t.form_ink).size();
@@ -70,7 +84,7 @@ pub fn checkbox_indeterminate(ui: &mut Ui, t: &Tokens, label: &str, value: &mut 
     let text_rect = Rect::from_min_max(pos2((square.right() + gap).min(rect.right()), rect.top()), rect.max);
     paint_text(ui, text_rect, label, font, t.form_ink);
     response.widget_info(|| {
-        let mut info = egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *value, label);
+        let mut info = egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *value, if by_row { "" } else { label });
         if mixed && !response.changed() {
             info.selected = None;
         }

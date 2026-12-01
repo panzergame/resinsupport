@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Object override</title>
+  <path d="M1 28.60L19.70 39.40L19.70 61L1 50.20Z" fill="#328bd3"/>
+  <path d="M38.41 28.60L19.70 39.40L19.70 61L38.41 50.20Z" fill="#236ead"/>
+  <path d="M19.70 17.80L38.41 28.60L19.70 39.40L1 28.60Z" fill="#b9ddf8"/>
+  <path d="M19.70 17.80L38.41 28.60L38.41 50.20L19.70 61L1 50.20L1 28.60Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M1 28.60L19.70 39.40L38.41 28.60" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M19.70 39.40L19.70 61" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M50 4L50 24M58.66 9L41.34 19M41.34 9L58.66 19" fill="none" stroke="#c06f00" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

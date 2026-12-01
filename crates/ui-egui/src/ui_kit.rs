@@ -25,7 +25,7 @@ mod section;
 mod status;
 mod tip;
 
-pub use checks::{check_row, checkbox, checkbox_indeterminate, mixed_check_row};
+pub use checks::{check_row, checkbox, checkbox_indeterminate, mixed_check_row, state_checkbox};
 pub use choice::segmented;
 pub use confirm::Confirm;
 pub use fields::{

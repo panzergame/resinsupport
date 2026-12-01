@@ -143,8 +143,6 @@ pub struct ResinApp {
     pub(crate) print_tab: usize,
     /// The background slice.
     pub(crate) slicer: slice_runner::SliceRunner,
-    /// The selected model's own slicing settings card is open.
-    pub(crate) object_slicing: bool,
     /// Every card's preset row: the name being typed, the delete being confirmed.
     pub(crate) preset_rows: ui_kit::PresetRows,
     /// The Models card: folded or not, the name being typed.
@@ -225,7 +223,6 @@ impl ResinApp {
             confirm_reset: false,
             print_tab: 0,
             slicer: Default::default(),
-            object_slicing: false,
             preset_rows: Default::default(),
             models_card: Default::default(),
             preview: Default::default(),
@@ -988,7 +985,6 @@ impl ResinApp {
         object_settings::panel(self, &ctx);
         support_settings::panel(self, &ctx);
         print_settings::panel(self, &ctx);
-        object_slicing::panel(self, &ctx);
         layer_preview::card(self, &ctx);
         preferences::window(self, &ctx);
         self.confirm_open(&ctx, &tokens);

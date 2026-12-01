@@ -12,7 +12,7 @@ use egui::{Color32, Event, LayerId, Pos2, Rect, pos2, vec2};
 use serde_json::{Value, json};
 
 use crate::prefs::{PAGES, Prefs};
-use crate::{EditMode, ResinApp, layer_preview, object_label, support_brace, support_line};
+use crate::{EditMode, ResinApp, layer_preview, object_label, print_settings, support_brace, support_line};
 
 thread_local! {
     static MARKS: RefCell<Option<Vec<Value>>> = const { RefCell::new(None) };
@@ -40,6 +40,13 @@ pub(crate) fn mark(layer: LayerId, kind: &'static str, rect: Rect, label: &str) 
             marks.push(json!({ "layer": layer_key(layer), "kind": kind, "rect": rect_json(rect), "label": label }));
         }
     });
+}
+
+/// The marks of what `draw` drew, for a test to find a control by.
+pub(crate) fn recording(draw: impl FnOnce()) -> Vec<Value> {
+    MARKS.with(|m| *m.borrow_mut() = Some(Vec::new()));
+    draw();
+    MARKS.with(|m| m.borrow_mut().take()).unwrap_or_default()
 }
 
 fn stroke(width: f32, c: Color32) -> Value {
@@ -420,9 +427,14 @@ fn screens() -> Vec<(String, Setup)> {
         }),
         ("slice-object".into(), |d| {
             slice_scene(d) && {
-                d.app.object_slicing = true;
-                d.settle(3);
-                true
+                d.app.print_tab = print_settings::SLICING;
+                // Without a slicing preset the tab shows only its Create preset.
+                d.app.run("slicing.preset.save", json!({ "name": "Grey resin 0.05 mm" })).is_some()
+                    && d.app.run("model.slicing", json!({ "set": { "anti_aliasing": 4, "blur_passes": 3, "dither_z": true } })).is_some()
+                    && {
+                        d.settle(3);
+                        true
+                    }
             }
         }),
         ("slice-layer".into(), |d| {

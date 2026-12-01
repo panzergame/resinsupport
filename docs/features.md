@@ -236,7 +236,7 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 
 ### Calibrate with per-model settings
 **As a** maker tuning a new resin, **I want** each model on the plate to have its own exposure and other slicing settings, **so that** I can compare several settings in one print.
-- Any Slicing tab setting can be overridden for one model and its supports (Object Overrides, highlighted where they differ).
+- Any Slicing tab setting can be overridden for one selected model and its supports: each row's model icon gives the model its own value, shown beside the preset's (dimmed) on a highlighted row, with an arrow back to the preset's value.
 - Each model is sliced on its own and the layers combined by the brightest grey; saved in projects and copies.
 - Resin estimates on a tab of their own.
 - Command: `model.slicing`
