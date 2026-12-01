@@ -2200,9 +2200,14 @@ fn exporting_writes_the_job_as_ctb() {
     assert_eq!(file.header.encryption_key, resin_io::ctb::DEFAULT_KEY);
     assert_eq!(file.machine_name, s.print_config().printer.name);
     assert!(file.large_preview.is_some() && file.small_preview.is_some());
-    // Current: written from the kept job, key as asked.
+    // Current: written from the kept job, key as asked; the encrypted format, as UVtools writes
+    // it, puts its own key in place of 0.
+    s.execute("file.export_ctb", &json!({ "path": out, "encryption_key": 5 })).unwrap();
+    assert_eq!(resin_io::read_ctb(&std::fs::read(&out).unwrap()).unwrap().header.encryption_key, 5);
     s.execute("file.export_ctb", &json!({ "path": out, "encryption_key": 0 })).unwrap();
-    assert_eq!(resin_io::read_ctb(&std::fs::read(&out).unwrap()).unwrap().header.encryption_key, 0);
+    assert_eq!(resin_io::read_ctb(&std::fs::read(&out).unwrap()).unwrap().header.encryption_key, resin_io::ctb::ENCRYPTED_UNSET_KEY);
+    s.execute("file.export_ctb", &json!({ "path": out, "encryption_key": 0, "format": "v2" })).unwrap();
+    assert_eq!(resin_io::read_ctb(&std::fs::read(&out).unwrap()).unwrap().header.encryption_key, 0, "v2 keeps the layers unciphered");
     // The format as asked, else the printer's; changing it leaves the job current.
     s.execute("file.export_ctb", &json!({ "path": out, "format": "v2" })).unwrap();
     assert_eq!(resin_io::read_ctb(&std::fs::read(&out).unwrap()).unwrap().format, resin_io::CtbFormat::V2);

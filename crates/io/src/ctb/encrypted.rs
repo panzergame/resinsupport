@@ -1,30 +1,30 @@
-// The encrypted CTB layout (header, settings, signature, layer pointers and definitions, resin
-// parameters), the settings and signature cipher with its key and IV, and the disclaimer are
-// ported from mslicer (GPL-3.0), `format/ctb_format/src/v5/mod.rs`, `v5/file.rs`
-// (`File::serialize`, `deserialize`), `v5/layer.rs`, `v5/resin.rs` and `shared/mod.rs`
-// (`DISCLAIMER`) at 355aca2 (https://github.com/connorslade/mslicer), which credits UVtools for
-// them; see ATTRIBUTION.md. The two-phase fields are filled from UVtools' model of them
-// (`UVtools.Core/FileFormats/FileFormat.cs` at 5fdcc53), from its field definitions with no
-// UVtools code.
+// Ported from UVtools (AGPL-3.0, https://github.com/sn4k3/UVtools) at 940a9db:
+// `UVtools.Core/FileFormats/CTBEncryptedFile.cs` (`FileHeader`, `SlicerSettings`, `ResinParameters`,
+// `LayerPointer`, `LayerDef`, `OnBeforeEncode`, `EncodeInternally`, `DecodeInternally`, the
+// disclaimer, the settings' AES key and IV, the layer key used when none is given) and
+// `UVtools.Core/Layers/Layer.cs` (`IsUsingGlobalParameters`, for `PerLayerSettings`). This file is
+// therefore AGPL-3.0, not GPL-3.0; the licence text is in licenses/LICENSE-AGPL-UVtools, and see
+// ATTRIBUTION.md. Left out: UVtools' tilting-vat motion (Saturn 4 Ultra, Mars 5 Ultra) and its
+// repair of layers Chitubox encrypted too short, which this reader refuses.
 
 //! Chitubox's encrypted CTB, version 5: what an Elegoo Saturn 2 reads.
 //!
 //! A 48-byte header points at the settings, 288 bytes encrypted with AES-256-CBC under a key
 //! every such file shares, and at a signature, the SHA-256 of the settings' checksum, encrypted
-//! the same way. Then come the machine name, the disclaimer, the resin parameters, both previews,
-//! the layer pointers and the signature between two markers, then each layer: its definition,
-//! which carries its own lift and retract, and its data. The layer data is v2's (the RLE and the
-//! XOR key stream, the key in the settings); a layer may also have a span of it AES-encrypted,
-//! which this writer never uses and the reader undoes.
+//! the same way. The sections follow in UVtools' order: both previews, the machine name, the
+//! disclaimer, the resin parameters, the layer pointers, then each layer (its definition, which
+//! carries its own lift and retract, and its data), and last the signature between two markers.
+//! The layer data is v2's (the RLE and the XOR key stream, the key in the settings); a layer may
+//! also have a span of it AES-encrypted, which this writer never uses and the reader undoes.
 
 use aes::Aes256;
 use aes::cipher::block_padding::NoPadding;
 use aes::cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit};
-use resin_slice::{Cancel, CtbFormat, Progress, SlicedJob};
+use resin_slice::{Cancel, CtbFormat, PrintSettings, Progress, SlicedJob};
 use sha2::{Digest, Sha256};
 
 use super::{
-    CtbFile, CtbLayer, CtbOptions, Header, MAX_LAYERS, MAX_NAME_BYTES, MAX_RESOLUTION, PAGE, Phases, PrintParams, Reader, SlicerInfo, aa_flag,
+    AA_FLAG_ON, CtbFile, CtbLayer, CtbOptions, Header, MAX_LAYERS, MAX_NAME_BYTES, MAX_RESOLUTION, PAGE, Phases, PrintParams, Reader, SlicerInfo,
     aa_level, cost, crypt, decode_layer, encode_layer, encode_preview, put_f32, put_u32, read_preview, section, write_preview,
 };
 use crate::IoError;
@@ -37,25 +37,33 @@ pub const SIGNATURE_SIZE: usize = 32;
 pub const LAYER_POINTER_SIZE: usize = 16;
 pub const LAYER_DEF_SIZE: usize = 0x58;
 pub const RESIN_SIZE: usize = 40;
+/// The layer key written when the caller asks for none: UVtools never leaves this format's layers
+/// unciphered.
+pub const UNSET_KEY: u32 = 0xEFBE_ADDE;
 
 const KEY: [u8; 32] = [
     0xD0, 0x5B, 0x8E, 0x33, 0x71, 0xDE, 0x3D, 0x1A, 0xE5, 0x4F, 0x22, 0xDD, 0xDF, 0x5B, 0xFD, 0x94, 0xAB, 0x5D, 0x64, 0x3A, 0x9D, 0x7E, 0xBF, 0xAF,
     0x42, 0x03, 0xF3, 0x10, 0xD8, 0x52, 0x2A, 0xEA,
 ];
 const IV: [u8; 16] = [0x0F, 0x01, 0x0A, 0x05, 0x05, 0x0B, 0x06, 0x07, 0x08, 0x06, 0x0A, 0x0C, 0x0C, 0x0D, 0x09, 0x0F];
-/// mslicer's: the signature only has to match it.
-const CHECKSUM: u64 = 0;
+/// The signature only has to match it.
+const CHECKSUM: u64 = 0xCAFE_BABE;
 const BEFORE_SIGNATURE: u32 = 0x4220_52FA;
 const AFTER_SIGNATURE: u32 = 0x6D42_32B3;
-/// The layers carry their own settings, which the printer follows (mslicer's value).
-const PER_LAYER_SETTINGS: u8 = 0x40;
-/// Readers find it where the settings point; mslicer writes it as Chitubox does.
+const PER_LAYER_SETTINGS_ALLOW: u8 = 0x40;
+const PER_LAYER_SETTINGS_DISALLOW: u8 = 0;
+/// Readers find it where the settings point.
 const DISCLAIMER: &str = "Layout and record format for the ctb and cbddlp file types are the copyrighted programs or codes of CBD Technology (China) Inc..The Customer or User shall not in any manner reproduce, distribute, modify, decompile, disassemble, decrypt, extract, reverse engineer, lease, assign, or sublicense the said programs or codes.";
-const RESIN_TYPE: &str = "Normal";
-const RESIN_NAME: &str = "Standard";
+const DISCLAIMER_SIZE: u32 = 320;
+/// UVtools writes no resin type or name unless the file names a material, and ours names none.
+const RESIN_TYPE: &str = "";
+const RESIN_NAME: &str = "";
 const MAX_SETTINGS_SIZE: u32 = 4096;
 /// Version 4 shares version 5's layout up to the resin parameters, which this reader ignores.
 const READABLE_VERSIONS: [u32; 2] = [4, 5];
+/// `Layer.IsUsingGlobalParameters`' tolerances: seconds, mm and mm/min alike, then Z.
+const TOLERANCE: f32 = 0.01;
+const Z_TOLERANCE: f32 = 0.001;
 
 /// The settings, decrypted. Seconds, mm, mm/min; offsets from the file's start.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -85,16 +93,19 @@ struct Settings {
     light_pwm: u16,
     bottom_light_pwm: u16,
     encryption_key: u32,
+    /// The waits after the lift (written three times) and after the cure.
+    rest_after_lift: f32,
+    rest_before_lift: f32,
     machine_name_offset: u32,
     machine_name_size: u32,
     aa_flag: u8,
     per_layer_settings: u8,
     modified_minutes: u32,
     aa_level: u32,
-    /// The wait before each exposure, after the retract.
+    /// The wait before each exposure, after the retract; UVtools writes it twice.
     rest_after_retract: f32,
+    rest_after_retract_2: f32,
     transition_layers: u32,
-    bottom_rest_after_retract: f32,
     last_layer_index: u32,
     disclaimer_offset: u32,
     disclaimer_size: u32,
@@ -132,11 +143,9 @@ impl Settings {
         out.extend_from_slice(&self.light_pwm.to_le_bytes());
         out.extend_from_slice(&self.bottom_light_pwm.to_le_bytes());
         put_u32(out, self.encryption_key);
-        for v in [b.lift_height_2, b.lift_speed_2, r.lift_height_2, r.lift_speed_2, r.retract_height_2, r.retract_speed_2] {
+        for v in [b.lift_height_2, b.lift_speed_2, r.lift_height_2, r.lift_speed_2, r.retract_height_2, r.retract_speed_2, self.rest_after_lift] {
             put_f32(out, v);
         }
-        // The wait after the lift.
-        put_f32(out, 0.0);
         put_u32(out, self.machine_name_offset);
         put_u32(out, self.machine_name_size);
         out.push(self.aa_flag);
@@ -145,8 +154,7 @@ impl Settings {
         put_u32(out, self.modified_minutes);
         put_u32(out, self.aa_level);
         put_f32(out, self.rest_after_retract);
-        // The second wait after the lift.
-        put_f32(out, 0.0);
+        put_f32(out, self.rest_after_lift);
         put_u32(out, self.transition_layers);
         put_f32(out, b.retract_speed);
         put_f32(out, b.retract_speed_2);
@@ -154,10 +162,9 @@ impl Settings {
         put_f32(out, 4.0);
         put_u32(out, 0);
         put_f32(out, 4.0);
-        put_f32(out, self.bottom_rest_after_retract);
-        // The third wait after the lift, the wait before it.
-        put_f32(out, 0.0);
-        put_f32(out, 0.0);
+        put_f32(out, self.rest_after_retract_2);
+        put_f32(out, self.rest_after_lift);
+        put_f32(out, self.rest_before_lift);
         put_f32(out, b.retract_height_2);
         put_u32(out, 0);
         put_u32(out, 0);
@@ -187,7 +194,7 @@ impl Settings {
         let (light_pwm, bottom_light_pwm, encryption_key) = (r.u16()?, r.u16()?, r.u32()?);
         (bottom.lift_height_2, bottom.lift_speed_2) = (r.f32()?, r.f32()?);
         (regular.lift_height_2, regular.lift_speed_2, regular.retract_height_2, regular.retract_speed_2) = (r.f32()?, r.f32()?, r.f32()?, r.f32()?);
-        r.skip(4)?;
+        let rest_after_lift = r.f32()?;
         let (machine_name_offset, machine_name_size, aa_flag) = (r.u32()?, r.u32()?, r.u8()?);
         r.skip(2)?;
         let (per_layer_settings, modified_minutes, aa_level, rest_after_retract) = (r.u8()?, r.u32()?, r.u32()?, r.f32()?);
@@ -195,8 +202,9 @@ impl Settings {
         let transition_layers = r.u32()?;
         (bottom.retract_speed, bottom.retract_speed_2) = (r.f32()?, r.f32()?);
         r.skip(16)?;
-        let bottom_rest_after_retract = r.f32()?;
-        r.skip(8)?;
+        let rest_after_retract_2 = r.f32()?;
+        r.skip(4)?;
+        let rest_before_lift = r.f32()?;
         bottom.retract_height_2 = r.f32()?;
         r.skip(12)?;
         let last_layer_index = r.u32()?;
@@ -230,6 +238,8 @@ impl Settings {
             light_pwm,
             bottom_light_pwm,
             encryption_key,
+            rest_after_lift,
+            rest_before_lift,
             machine_name_offset,
             machine_name_size,
             aa_flag,
@@ -237,8 +247,8 @@ impl Settings {
             modified_minutes,
             aa_level,
             rest_after_retract,
+            rest_after_retract_2,
             transition_layers,
-            bottom_rest_after_retract,
             last_layer_index,
             disclaimer_offset,
             disclaimer_size,
@@ -262,6 +272,8 @@ struct LayerDef {
     encrypted_offset: u32,
     encrypted_size: u32,
     phases: Phases,
+    rest_before_lift: f32,
+    rest_after_lift: f32,
     rest_after_retract: f32,
     light_pwm: f32,
 }
@@ -276,14 +288,21 @@ impl LayerDef {
         for v in [self.data_offset, self.page, self.data_size, 0, self.encrypted_offset, self.encrypted_size] {
             put_u32(out, v);
         }
-        for v in [p.lift_height, p.lift_speed, p.lift_height_2, p.lift_speed_2, p.retract_speed, p.retract_height_2, p.retract_speed_2] {
+        for v in [
+            p.lift_height,
+            p.lift_speed,
+            p.lift_height_2,
+            p.lift_speed_2,
+            p.retract_speed,
+            p.retract_height_2,
+            p.retract_speed_2,
+            self.rest_before_lift,
+            self.rest_after_lift,
+            self.rest_after_retract,
+            self.light_pwm,
+        ] {
             put_f32(out, v);
         }
-        // The waits before and after the lift.
-        put_f32(out, 0.0);
-        put_f32(out, 0.0);
-        put_f32(out, self.rest_after_retract);
-        put_f32(out, self.light_pwm);
         put_u32(out, 0);
     }
 
@@ -301,8 +320,7 @@ impl LayerDef {
             retract_height_2: r.f32()?,
             retract_speed_2: r.f32()?,
         };
-        r.skip(8)?;
-        let (rest_after_retract, light_pwm) = (r.f32()?, r.f32()?);
+        let (rest_before_lift, rest_after_lift, rest_after_retract, light_pwm) = (r.f32()?, r.f32()?, r.f32()?, r.f32()?);
         Ok(LayerDef {
             table_size,
             z,
@@ -314,6 +332,8 @@ impl LayerDef {
             encrypted_offset,
             encrypted_size,
             phases,
+            rest_before_lift,
+            rest_after_lift,
             rest_after_retract,
             light_pwm,
         })
@@ -345,13 +365,45 @@ fn signature(checksum: u64) -> Result<Vec<u8>, IoError> {
 }
 
 fn offset(v: usize) -> Result<u32, IoError> {
-    u32::try_from(v).map_err(|_| IoError::TooLarge("the previews, settings and layer pointers pass 4 GiB".into()))
+    u32::try_from(v).map_err(|_| IoError::TooLarge("the file passes 4 GiB before its signature".into()))
 }
 
 fn patch_u32(out: &mut [u8], at: usize, v: u32) {
     if let Some(dst) = out.get_mut(at..at + 4) {
         dst.copy_from_slice(&v.to_le_bytes());
     }
+}
+
+fn phases_match(a: &Phases, b: &Phases) -> bool {
+    let close = |x: f32, y: f32| (x - y).abs() <= TOLERANCE;
+    close(a.lift_height, b.lift_height)
+        && close(a.lift_speed, b.lift_speed)
+        && close(a.lift_height_2, b.lift_height_2)
+        && close(a.lift_speed_2, b.lift_speed_2)
+        && close(a.retract_speed, b.retract_speed)
+        && close(a.retract_height_2, b.retract_height_2)
+        && close(a.retract_speed_2, b.retract_speed_2)
+}
+
+/// Whether some layer strays from the settings of its kind, bottom or regular: then the printer
+/// must follow each layer's definition. A transition layer's exposure may step, as in UVtools.
+fn uses_per_layer_settings(job: &SlicedJob) -> bool {
+    let s: &PrintSettings = &job.settings;
+    let (e, m) = (&s.exposure, &s.motion);
+    let (bottom_count, transition_end) = (s.layers.bottom_count, s.layers.bottom_count.saturating_add(s.layers.transition_count));
+    let (bottom_phases, regular_phases) = (Phases::from_travel(&m.bottom()), Phases::from_travel(&m.regular()));
+    let height = s.layers.height as f32;
+    (0u32..).zip(&job.layers).any(|(i, layer)| {
+        let bottom = i < bottom_count;
+        let (exposure, light_off, phases) =
+            if bottom { (e.bottom, e.bottom_light_off, &bottom_phases) } else { (e.normal, e.light_off, &regular_phases) };
+        let motion = Phases::from_travel(&s.layer_motion(i).travel);
+        let transition = !bottom && i < transition_end;
+        (layer.z - height * (i as f32 + 1.0)).abs() > Z_TOLERANCE
+            || (layer.light_off - light_off as f32).abs() > TOLERANCE
+            || (!transition && (layer.exposure - exposure as f32).abs() > TOLERANCE)
+            || !phases_match(&motion, phases)
+    })
 }
 
 /// `job` as an encrypted CTB file.
@@ -367,34 +419,27 @@ pub(super) fn write(
     if count == 0 {
         return Err(IoError::Format("the job has no layers".into()));
     }
+    let key = if opts.encryption_key == 0 { UNSET_KEY } else { opts.encryption_key };
     let pixels = u64::from(p.resolution_x) * u64::from(p.resolution_y);
     let large = encode_preview(&previews.large)?;
     let small = encode_preview(&previews.small)?;
 
     // The header and the settings are written last, once every offset is known.
     let mut out = vec![0; HEADER_SIZE + SETTINGS_SIZE];
-    let name_at = out.len();
-    out.extend_from_slice(p.name.as_bytes());
-    out.push(0);
-    let disclaimer_at = out.len();
-    out.extend_from_slice(DISCLAIMER.as_bytes());
-    let resin_at = out.len();
-    write_resin(&mut out, &p.name, s.estimates.resin_density as f32)?;
     let large_at = out.len();
     write_preview(&mut out, &previews.large, &large);
     let small_at = out.len();
     write_preview(&mut out, &previews.small, &small);
+    let name_at = out.len();
+    out.extend_from_slice(p.name.as_bytes());
+    let disclaimer_at = out.len();
+    out.extend_from_slice(DISCLAIMER.as_bytes());
+    let resin_at = out.len();
+    write_resin(&mut out, &p.name, s.estimates.resin_density as f32)?;
     let pointers_at = out.len();
     out.resize(pointers_at + LAYER_POINTER_SIZE * job.layers.len(), 0);
-    put_u32(&mut out, BEFORE_SIGNATURE);
-    put_u32(&mut out, 0);
-    let signature_at = out.len();
-    out.extend_from_slice(&signature(CHECKSUM)?);
-    put_u32(&mut out, AFTER_SIGNATURE);
-    offset(out.len())?;
 
     let volume = job.stats.volume_ml;
-    let aa = aa_level(s);
     let settings = Settings {
         checksum: CHECKSUM,
         layer_pointers_offset: offset(pointers_at)?,
@@ -403,7 +448,7 @@ pub(super) fn write(
         layer_height: s.layers.height as f32,
         exposure: e.normal as f32,
         bottom_exposure: e.bottom as f32,
-        // The waits are the rests after the retract, as mslicer writes them.
+        // The waits before cure stand for the light-off delays, which UVtools zeroes beside them.
         light_off_delay: 0.0,
         bottom_layers: s.layers.bottom_count,
         resolution_x: p.resolution_x,
@@ -422,19 +467,21 @@ pub(super) fn write(
         bottom_light_off_delay: 0.0,
         light_pwm: e.power.into(),
         bottom_light_pwm: e.bottom_power.into(),
-        encryption_key: opts.encryption_key,
+        encryption_key: key,
+        rest_after_lift: 0.0,
+        rest_before_lift: 0.0,
         machine_name_offset: offset(name_at)?,
-        machine_name_size: offset(p.name.len() + 1)?,
-        aa_flag: aa_flag(aa),
-        per_layer_settings: PER_LAYER_SETTINGS,
+        machine_name_size: offset(p.name.len())?,
+        aa_flag: AA_FLAG_ON,
+        per_layer_settings: if uses_per_layer_settings(job) { PER_LAYER_SETTINGS_ALLOW } else { PER_LAYER_SETTINGS_DISALLOW },
         modified_minutes: opts.modified_minutes,
-        aa_level: aa,
+        aa_level: aa_level(s).clamp(1, 16),
         rest_after_retract: e.light_off as f32,
+        rest_after_retract_2: e.light_off as f32,
         transition_layers: s.layers.transition_count,
-        bottom_rest_after_retract: e.bottom_light_off as f32,
         last_layer_index: count - 1,
         disclaimer_offset: offset(disclaimer_at)?,
-        disclaimer_size: offset(DISCLAIMER.len())?,
+        disclaimer_size: DISCLAIMER_SIZE,
         resin_offset: offset(resin_at)?,
     };
 
@@ -445,7 +492,7 @@ pub(super) fn write(
             return Err(IoError::Cancelled);
         }
         let mut data = encode_layer(&layer.runs, pixels).map_err(|why| IoError::Format(format!("layer {i}: {why}")))?;
-        crypt(&mut data, opts.encryption_key, i);
+        crypt(&mut data, key, i);
         let def_at = out.len() as u64;
         let data_at = def_at + LAYER_DEF_SIZE as u64;
         let page = |at: u64| u32::try_from(at / PAGE).map_err(|_| IoError::TooLarge("the file is too large".into()));
@@ -461,6 +508,8 @@ pub(super) fn write(
             encrypted_offset: 0,
             encrypted_size: 0,
             phases: Phases::from_travel(&motion.travel),
+            rest_before_lift: 0.0,
+            rest_after_lift: 0.0,
             rest_after_retract: layer.light_off,
             light_pwm: f32::from(if i < s.layers.bottom_count { e.bottom_power } else { e.power }),
         };
@@ -475,6 +524,12 @@ pub(super) fn write(
         progress.advance();
     }
 
+    put_u32(&mut out, BEFORE_SIGNATURE);
+    put_u32(&mut out, 0);
+    let signature_at = offset(out.len())?;
+    out.extend_from_slice(&signature(CHECKSUM)?);
+    put_u32(&mut out, AFTER_SIGNATURE);
+
     let mut plain = Vec::with_capacity(SETTINGS_SIZE);
     settings.write(&mut plain);
     encrypt(&mut plain)?;
@@ -482,7 +537,7 @@ pub(super) fn write(
         dst.copy_from_slice(&plain);
     }
     let mut header = Vec::with_capacity(HEADER_SIZE);
-    for v in [MAGIC, SETTINGS_SIZE as u32, HEADER_SIZE as u32, 0, VERSION, SIGNATURE_SIZE as u32, offset(signature_at)?, 0, 0x0001_0001, 0, 0x2A, 0] {
+    for v in [MAGIC, SETTINGS_SIZE as u32, HEADER_SIZE as u32, 0, VERSION, SIGNATURE_SIZE as u32, signature_at, 0, 0x0001_0001, 0, 0x2A, 0] {
         put_u32(&mut header, v);
     }
     if let Some(dst) = out.get_mut(..HEADER_SIZE) {
@@ -491,18 +546,16 @@ pub(super) fn write(
     Ok(out)
 }
 
-/// The resin parameters: no colour, `density` g/ml, then the resin's type and name and the machine
-/// name. mslicer puts the machine name first; this order keeps the addresses right for readers that
-/// follow them and suits UVtools 7.1.2, which reads the three in turn.
+/// The resin parameters: no colour, the addresses and lengths of the resin's type and name and
+/// the machine name, `density` g/ml, then the three strings in that order.
 fn write_resin(out: &mut Vec<u8>, machine: &str, density: f32) -> Result<(), IoError> {
-    let at = out.len();
-    let type_at = at + RESIN_SIZE;
-    let resin_at = type_at + RESIN_TYPE.len();
-    let name_at = resin_at + RESIN_NAME.len();
+    let end = out.len() + RESIN_SIZE + RESIN_TYPE.len() + RESIN_NAME.len() + machine.len();
+    let machine_at = end - machine.len();
+    let name_at = machine_at - RESIN_NAME.len();
+    let type_at = name_at - RESIN_TYPE.len();
     put_u32(out, 0);
     put_u32(out, 0);
-    put_u32(out, offset(name_at)?);
-    for v in [RESIN_TYPE.len(), type_at, RESIN_NAME.len(), resin_at, machine.len()] {
+    for v in [machine_at, RESIN_TYPE.len(), type_at, RESIN_NAME.len(), name_at, machine.len()] {
         put_u32(out, offset(v)?);
     }
     put_f32(out, density);
@@ -533,6 +586,11 @@ pub(super) fn read(bytes: &[u8]) -> Result<CtbFile, IoError> {
     let st = Settings::read(&mut Reader { data: &plain })?;
     if signature_size as usize != SIGNATURE_SIZE || section(bytes, signature_offset.into(), signature_size.into())? != signature(st.checksum)? {
         return Err(IoError::Format("the signature does not match the settings".into()));
+    }
+    // Versions 4 and 5 close the signature with a marker; a file cut there is cut short.
+    let after = Reader::at(bytes, u64::from(signature_offset) + SIGNATURE_SIZE as u64, 4)?.u32()?;
+    if after != AFTER_SIGNATURE {
+        return Err(IoError::Format("the signature is not followed by its end marker".into()));
     }
     let (rx, ry) = (st.resolution_x, st.resolution_y);
     if !(1..=MAX_RESOLUTION).contains(&rx) || !(1..=MAX_RESOLUTION).contains(&ry) {
@@ -576,6 +634,8 @@ pub(super) fn read(bytes: &[u8]) -> Result<CtbFile, IoError> {
         let runs = decode_layer(&data, pixels).map_err(|why| IoError::Format(format!("layer {i}: {why}")))?;
         layers.push(CtbLayer { z: def.z, exposure: def.exposure, light_off: def.rest_after_retract, phases: def.phases, runs });
     }
+    // The settings keep one wait before cure; the bottom layers' is their first definition's.
+    let bottom_rest_after_retract = if st.bottom_layers > 0 { layers.first().map_or(0.0, |l| l.light_off) } else { 0.0 };
 
     let header = Header {
         magic,
@@ -635,7 +695,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<CtbFile, IoError> {
         slicer,
         bottom_phases: st.bottom,
         phases: st.regular,
-        bottom_rest_after_retract: st.bottom_rest_after_retract,
+        bottom_rest_after_retract,
         rest_after_retract: st.rest_after_retract,
         machine_name,
         large_preview,
@@ -659,7 +719,7 @@ mod tests {
         v.clear();
         write_resin(&mut v, "", 1.0).unwrap();
         assert_eq!(v.len(), RESIN_SIZE + RESIN_TYPE.len() + RESIN_NAME.len());
-        assert_eq!(DISCLAIMER.len(), 320);
+        assert_eq!(DISCLAIMER.len(), DISCLAIMER_SIZE as usize);
     }
 
     #[test]
@@ -673,6 +733,8 @@ mod tests {
         assert_eq!(text(at(8), at(28)), "PRINTER");
         assert_eq!(at(16), 5 + RESIN_SIZE, "the type first, right after the fixed part");
         assert_eq!((at(24), at(8)), (at(16) + RESIN_TYPE.len(), at(24) + RESIN_NAME.len()), "then the name, then the machine");
+        assert_eq!(f32::from_le_bytes(v[5 + 32..5 + 36].try_into().unwrap()), 1.1);
+        assert_eq!(v.len(), 5 + RESIN_SIZE + "PRINTER".len());
     }
 
     #[test]
@@ -719,6 +781,8 @@ mod tests {
             light_pwm: 200,
             bottom_light_pwm: 201,
             encryption_key: 0xDEAD_BEEF,
+            rest_after_lift: 0.75,
+            rest_before_lift: 0.875,
             machine_name_offset: 16,
             machine_name_size: 17,
             aa_flag: 0x0F,
@@ -726,8 +790,8 @@ mod tests {
             modified_minutes: 18,
             aa_level: 4,
             rest_after_retract: 1.25,
+            rest_after_retract_2: 2.5,
             transition_layers: 19,
-            bottom_rest_after_retract: 2.5,
             last_layer_index: 11,
             disclaimer_offset: 20,
             disclaimer_size: 21,
@@ -736,6 +800,11 @@ mod tests {
         let mut v = Vec::new();
         st.write(&mut v);
         assert_eq!(Settings::read(&mut Reader { data: &v }).unwrap(), st);
+        // UVtools' fields 39 and 48 (waits after the lift), 47 and 56 (waits before cure), 57 (the
+        // third wait after the lift) and 58 (the wait after cure), at their byte offsets.
+        let f32_at = |at: usize| f32::from_le_bytes(v[at..at + 4].try_into().unwrap());
+        assert_eq!((f32_at(156), f32_at(184), f32_at(220), f32_at(224)), (0.75, 0.75, 0.75, 0.875));
+        assert_eq!((f32_at(180), f32_at(216)), (1.25, 2.5));
     }
 
     #[test]
@@ -759,6 +828,8 @@ mod tests {
                 retract_height_2: 6.0,
                 retract_speed_2: 7.0,
             },
+            rest_before_lift: 0.25,
+            rest_after_lift: 0.75,
             rest_after_retract: 1.5,
             light_pwm: 255.0,
         };
@@ -786,6 +857,7 @@ mod tests {
             0x05, 0xA3, 0x72, 0x41, 0x6A, 0xDC, 0x7B, 0x35, 0xCD, 0x50, 0x8A, 0xB1, 0x0A, 0xC3, 0x6B, 0xC4, 0x51, 0xE6, 0x40, 0xED, 0x11, 0x76, 0x02,
             0x20, 0xBE, 0x73, 0xBF, 0x8D, 0x96, 0x2C, 0xAE, 0xD6,
         ];
-        assert_eq!(signature(0xCAFE_BABE).unwrap(), uvtools);
+        assert_eq!(CHECKSUM, 0xCAFE_BABE);
+        assert_eq!(signature(CHECKSUM).unwrap(), uvtools);
     }
 }

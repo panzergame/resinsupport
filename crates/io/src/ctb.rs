@@ -23,7 +23,7 @@ use resin_slice::{Cancel, PrintSettings, Progress, Run, SlicedJob, Travel};
 use crate::IoError;
 
 mod encrypted;
-pub use encrypted::{MAGIC as ENCRYPTED_MAGIC, VERSION as ENCRYPTED_VERSION};
+pub use encrypted::{MAGIC as ENCRYPTED_MAGIC, UNSET_KEY as ENCRYPTED_UNSET_KEY, VERSION as ENCRYPTED_VERSION};
 
 pub const MAGIC: u32 = 0x12FD_0086;
 pub const VERSION: u32 = 2;
@@ -1550,23 +1550,107 @@ mod tests {
         let job = tiny();
         let bytes = write_ctb(&job, &tiny_previews(), &encrypted()).unwrap();
         let f = read_ctb(&bytes).unwrap();
-        // The header: settings 288 bytes at 48, the signature 32 bytes where it says.
+        // UVtools' order (`CTBEncryptedFile.EncodeInternally`): header, settings, previews,
+        // machine name, disclaimer, resin parameters, layer pointers, layers, then the signature.
         assert_eq!((u32_at(&bytes, 4), u32_at(&bytes, 8), u32_at(&bytes, 20)), (288, 48, 32));
-        let name_at = 48 + 288;
-        assert_eq!(f.slicer.machine_name_offset, name_at);
-        assert_eq!(&bytes[name_at as usize..][..job.profile.name.len() + 1], [job.profile.name.as_bytes(), &[0]].concat());
+        let (large, small) = (tiny_previews().large, tiny_previews().small);
+        let preview_size = |p: &Preview| (PREVIEW_HEADER_SIZE + encode_preview(p).unwrap().len()) as u32;
+        assert_eq!(f.header.large_preview_offset, 48 + 288);
+        assert_eq!(f.header.small_preview_offset, f.header.large_preview_offset + preview_size(&large));
+        let name_at = f.header.small_preview_offset + preview_size(&small);
+        let name = job.profile.name.as_bytes();
+        assert_eq!((f.slicer.machine_name_offset, f.slicer.machine_name_size), (name_at, name.len() as u32), "no NUL, as UVtools writes it");
+        let disclaimer_at = name_at as usize + name.len();
+        assert!(bytes[disclaimer_at..].starts_with(b"Layout and record format"));
+        let resin_at = disclaimer_at + 320;
         let table = f.header.layer_table_offset as usize;
-        let signature_at = u32_at(&bytes, 24) as usize;
-        assert_eq!(signature_at, table + 3 * 16 + 8);
-        assert_eq!((u32_at(&bytes, signature_at - 8), u32_at(&bytes, signature_at + 32)), (0x4220_52FA, 0x6D42_32B3));
+        assert_eq!(table, resin_at + encrypted::RESIN_SIZE + name.len(), "the resin parameters end with the machine name");
         // Each pointer is to a definition, its data right after it.
-        let mut at = signature_at + 36;
+        let mut at = table + 3 * 16;
         for i in 0..3 {
             assert_eq!((u32_at(&bytes, table + 16 * i), u32_at(&bytes, table + 16 * i + 8)), (at as u32, 0x58), "layer {i}");
             assert_eq!(u32_at(&bytes, at + 16), at as u32 + 0x58, "layer {i}");
             at += 0x58 + u32_at(&bytes, at + 24) as usize;
         }
-        assert_eq!(at, bytes.len());
+        // The signature last, between its markers.
+        let signature_at = u32_at(&bytes, 24) as usize;
+        assert_eq!(signature_at, at + 8);
+        assert_eq!((u32_at(&bytes, at), u32_at(&bytes, at + 4), u32_at(&bytes, signature_at + 32)), (0x4220_52FA, 0, 0x6D42_32B3));
+        assert_eq!(signature_at + 36, bytes.len());
+    }
+
+    #[test]
+    fn an_encrypted_file_has_a_key_and_says_what_uvtools_says() {
+        let job = tiny();
+        // Key 0 would leave the layers unciphered; UVtools writes its own key in its place.
+        let opts = CtbOptions { encryption_key: 0, ..encrypted() };
+        let f = read_ctb(&write_ctb(&job, &tiny_previews(), &opts).unwrap()).unwrap();
+        assert_eq!(f.header.encryption_key, encrypted::UNSET_KEY);
+        assert_eq!(f.layers.iter().map(|l| l.runs.clone()).collect::<Vec<_>>(), job.layers.iter().map(|l| normalised(&l.runs)).collect::<Vec<_>>());
+        let f = read_ctb(&write_ctb(&job, &tiny_previews(), &CtbOptions { encryption_key: 5, ..encrypted() }).unwrap()).unwrap();
+        assert_eq!(f.header.encryption_key, 5);
+        // The anti-aliasing flag is always on, the level within 1 to 16.
+        let mut job = tiny();
+        job.settings.slicing.gamma = 0.0;
+        let f = read_ctb(&write_ctb(&job, &tiny_previews(), &encrypted()).unwrap()).unwrap();
+        assert_eq!((f.slicer.aa_flag, f.slicer.aa_level), (0x0F, 1));
+        // One wait before cure in the settings, written twice; the bottom one is in the layers.
+        let mut job = tiny();
+        (job.settings.exposure.light_off, job.settings.exposure.bottom_light_off) = (1.5, 4.0);
+        for (i, layer) in (0u32..).zip(&mut job.layers) {
+            layer.light_off = job.settings.layer_motion(i).light_off as f32;
+        }
+        let bytes = write_ctb(&job, &tiny_previews(), &encrypted()).unwrap();
+        let f = read_ctb(&bytes).unwrap();
+        assert_eq!((f.rest_after_retract, f.bottom_rest_after_retract, f.layers[0].light_off), (1.5, 4.0, 4.0));
+        let mut plain = bytes[encrypted::HEADER_SIZE..encrypted::HEADER_SIZE + encrypted::SETTINGS_SIZE].to_vec();
+        encrypted::decrypt(&mut plain).unwrap();
+        let f32_at = |at: usize| f32::from_le_bytes(plain[at..at + 4].try_into().unwrap());
+        assert_eq!((f32_at(180), f32_at(216), f32_at(48), f32_at(116)), (1.5, 1.5, 0.0, 0.0), "the waits, not the light-off delays");
+    }
+
+    #[test]
+    fn per_layer_settings_are_on_only_when_a_layer_strays() {
+        let per_layer = |job: &SlicedJob| read_ctb(&write_ctb(job, &tiny_previews(), &encrypted()).unwrap()).unwrap().slicer.per_layer_settings;
+        // The layers timed as the slicer would for `bottom` bottom and `transition` transition
+        // layers.
+        let timed = |mut job: SlicedJob, bottom: u32, transition: u32| {
+            (job.settings.layers.bottom_count, job.settings.layers.transition_count) = (bottom, transition);
+            for (i, layer) in (0u32..).zip(&mut job.layers) {
+                (layer.exposure, layer.light_off) = (job.settings.exposure_for(i), job.settings.layer_motion(i).light_off as f32);
+            }
+            job
+        };
+        // Each layer follows the settings of its kind, bottom or regular.
+        assert_eq!(per_layer(&timed(two_phase(tiny()), 1, 0)), 0);
+        assert_eq!(per_layer(&timed(two_phase(tiny()), 3, 0)), 0);
+        // A transition layer's exposure may step; the same layer exposed alike but moving between
+        // the bottom and regular motion may not.
+        let mut alike = tiny();
+        let m = &mut alike.settings.motion;
+        (m.bottom_lift_distance_fast, m.bottom_lift_distance_slow, m.bottom_lift_speed_fast, m.bottom_lift_speed_slow) =
+            (m.lift_distance_fast, m.lift_distance_slow, m.lift_speed_fast, m.lift_speed_slow);
+        (m.bottom_retract_distance_slow, m.bottom_retract_speed_fast, m.bottom_retract_speed_slow) =
+            (m.retract_distance_slow, m.retract_speed_fast, m.retract_speed_slow);
+        alike.settings.exposure.bottom_light_off = alike.settings.exposure.light_off;
+        let alike = timed(alike, 1, 1);
+        assert_ne!(alike.layers[1].exposure, alike.settings.exposure.normal as f32, "the transition layer's exposure steps");
+        assert_eq!(per_layer(&alike), 0);
+        assert_eq!(per_layer(&timed(two_phase(tiny()), 1, 1)), 0x40);
+        // One layer exposed apart from the rest.
+        let mut job = timed(tiny(), 3, 0);
+        job.layers[2].exposure += 1.0;
+        assert_eq!(per_layer(&job), 0x40);
+    }
+
+    #[test]
+    fn an_encrypted_file_cut_inside_its_end_marker_is_refused() {
+        let good = write_ctb(&tiny(), &tiny_previews(), &encrypted()).unwrap();
+        let mut bad = good.clone();
+        let last = bad.len() - 1;
+        bad[last] ^= 1;
+        assert!(read_ctb(&bad).is_err());
+        assert!(read_ctb(&good[..good.len() - 4]).is_err());
     }
 
     #[test]
