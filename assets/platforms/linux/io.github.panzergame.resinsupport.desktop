@@ -1,0 +1,15 @@
+# Adapted from SolidCraft's desktop entry (MIT OR Apache-2.0) at cd1d2449b, itself from PhotoCraft's (Apache-2.0).
+[Desktop Entry]
+Type=Application
+Name=ResinSupport
+GenericName=Resin 3D Print Preparation
+Comment=Place, support and slice models for resin printers
+Exec=resinsupport %F
+TryExec=resinsupport
+Icon=io.github.panzergame.resinsupport
+Terminal=false
+StartupNotify=true
+StartupWMClass=io.github.panzergame.resinsupport
+Categories=Graphics;3DGraphics;Engineering;
+Keywords=resin;msla;sla;3d;print;slicer;supports;stl;ctb;
+MimeType=model/stl;

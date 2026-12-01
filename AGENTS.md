@@ -37,4 +37,5 @@ ResinSupport is a pure-Rust, multiplatform app that prepares STL models for resi
 | A bug only on some OS, GPU, driver or scaling | `.agents/skills/resinsupport-repro-first/SKILL.md` |
 | A change end to end, nobody watching | `.agents/skills/resinsupport-full-stop/SKILL.md` |
 | A commit message, a pull request | `.agents/skills/resinsupport-file-pr/SKILL.md` |
+| A release, a package, the app icon, the release workflow | `.agents/skills/resinsupport-packaging/SKILL.md` |
 | Camera maths (keep in step with SolidCraft) | `crates/render/src/camera.rs` |

@@ -1,0 +1,111 @@
+#!/bin/sh
+# ResinSupport AppImage entry point (packaging/linux/AppRun; installed by package.sh).
+# Adapted from SolidCraft's packaging/linux/AppRun (MIT OR Apache-2.0) at cd1d2449b, itself
+# adapted from PhotoCraft's (storytold/photocraft, Apache-2.0); see ATTRIBUTION.md.
+#
+# On Wayland the compositor resolves a window's dock icon by taking the window's app_id
+# (io.github.panzergame.resinsupport) and looking up an installed .desktop file. An AppImage
+# installs nothing, so every run would otherwise show a generic icon. Best-effort desktop
+# integration: on first run (and whenever the AppImage's path changes) install the .desktop entry
+# and the hicolor icons into $XDG_DATA_HOME, point Icon= at the installed PNG (panels that skip the
+# theme cache still show it), then launch. Only an entry this script generated (marked
+# X-ResinSupport-Generated) is ever replaced: rewriting the entry during a launch makes GNOME Shell
+# lose the window it is about to map, so a user-edited entry survives. Every failure here must
+# leave the launch untouched. Opt out with RESINSUPPORT_NO_DESKTOP_INTEGRATION=1, or for good with
+# an empty file $XDG_DATA_HOME/resinsupport/no-desktop-integration. Nothing is installed either
+# when appimaged already made an entry for this AppImage, or when a launcher that manages
+# AppImages (Gear Lever, AppImageLauncher) started it: it sets DESKTOPINTEGRATION and owns the entry.
+
+set -u
+
+APPDIR="$(dirname "$(readlink -f "$0")")"
+DESK_ID=io.github.panzergame.resinsupport
+DESK_MARKER="X-ResinSupport-Generated=true"
+
+# Remove the entry this script wrote earlier (it points Exec at a quoted path).
+drop_ours() {
+  mine="$1/$DESK_ID.desktop"
+  if [ -f "$mine" ] && grep -q '^Exec="' "$mine"; then
+    rm -f "$mine"
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$1" >/dev/null 2>&1
+  fi
+}
+
+integrate() {
+  case "${RESINSUPPORT_NO_DESKTOP_INTEGRATION:-}" in
+    1 | true | yes) return 0 ;;
+  esac
+  # The AppImage runtime exports $APPIMAGE; without it (an extracted AppDir) there is no path to
+  # register.
+  appimage="${APPIMAGE:-}"
+  [ -n "$appimage" ] && [ -f "$appimage" ] || return 0
+  appimage="$(readlink -f "$appimage")" || return 0
+  # Exec= is parsed by the desktop: a path holding a quote, backquote, dollar, backslash, percent
+  # or a line break would need escaping (or could add lines), so skip integration.
+  case "$appimage" in
+    *[\"\`\$\\%]* | *'
+'*) return 0 ;;
+  esac
+  home="${HOME:-}"
+  [ -n "$home" ] || return 0
+  data="${XDG_DATA_HOME:-$home/.local/share}"
+  [ -e "$data/resinsupport/no-desktop-integration" ] && return 0
+  src_desktop="$APPDIR/usr/share/applications/$DESK_ID.desktop"
+  [ -f "$src_desktop" ] || return 0
+
+  apps="$data/applications"
+  if [ -n "${DESKTOPINTEGRATION:-}" ]; then
+    drop_ours "$apps"
+    return 0
+  fi
+  for other in "$apps"/appimagekit_*.desktop; do
+    if [ -f "$other" ] && grep -qF "$appimage" "$other" 2>/dev/null; then
+      drop_ours "$apps"
+      return 0
+    fi
+  done
+
+  src_icons="$APPDIR/usr/share/icons/hicolor"
+  icons="$data/icons/hicolor"
+  if [ -d "$src_icons" ]; then
+    (cd "$src_icons" && find . -type f) | while IFS= read -r rel; do
+      mkdir -p "$icons/$(dirname "$rel")" 2>/dev/null || continue
+      if ! cmp -s "$src_icons/$rel" "$icons/$rel"; then
+        cp "$src_icons/$rel" "$icons/$rel" 2>/dev/null || true
+      fi
+    done
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+      gtk-update-icon-cache -q -t -f "$icons" 2>/dev/null || true
+    fi
+  fi
+
+  # Rewrite Exec to this AppImage (the binary is not on the host PATH), drop TryExec (which would
+  # hide the entry), and point Icon at the installed PNG when there is one.
+  mkdir -p "$apps" 2>/dev/null || return 0
+  target="$apps/$DESK_ID.desktop"
+  if [ ! -f "$target" ] || grep -q "^$DESK_MARKER\$" "$target" 2>/dev/null; then
+    tmp="$apps/.$DESK_ID.tmp.$$"
+    esc="$(printf '%s' "$appimage" | sed 's/[\\&|]/\\&/g')"
+    icon_png="$icons/256x256/apps/$DESK_ID.png"
+    if [ -f "$icon_png" ]; then
+      icon_esc="$(printf '%s' "$icon_png" | sed 's/[\\&|]/\\&/g')"
+      icon_sed="s|^Icon=.*|Icon=$icon_esc|"
+    else
+      icon_sed='s|^Icon=.*|Icon='"$DESK_ID"'|'
+    fi
+    if { sed -e "s|^Exec=.*|Exec=\"$esc\" %F|" -e '/^TryExec=/d' -e "$icon_sed" "$src_desktop" 2>/dev/null; printf '%s\n' "$DESK_MARKER"; } >"$tmp"; then
+      if cmp -s "$tmp" "$target"; then
+        rm -f "$tmp"
+      elif mv -f "$tmp" "$target" 2>/dev/null; then
+        command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" >/dev/null 2>&1
+      else
+        rm -f "$tmp"
+      fi
+    else
+      rm -f "$tmp"
+    fi
+  fi
+}
+
+integrate
+exec "$APPDIR/usr/bin/resinsupport" "$@"

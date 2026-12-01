@@ -1,0 +1,60 @@
+# Quick static checks for the release pipeline (seconds, no Rust build): workflow syntax, the
+# packaging shell and PowerShell scripts, and the platform metadata. Adapted from SolidCraft's
+# .github/workflows/packaging-lint.yml (MIT OR Apache-2.0) at cd1d2449b; see ATTRIBUTION.md.
+name: Packaging lint
+
+on:
+  push:
+    branches: [master]
+    paths: [".github/**", "packaging/**", "assets/platforms/**", "assets/icons/app/**"]
+  pull_request:
+    paths: [".github/**", "packaging/**", "assets/platforms/**", "assets/icons/app/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packaging-lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    env:
+      ACTIONLINT_VERSION: 1.7.12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck desktop-file-utils appstream libxml2-utils
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP" actionlint
+      - name: actionlint
+        run: '"$RUNNER_TEMP/actionlint" -color'
+      - name: shellcheck
+        run: shellcheck packaging/*.sh packaging/*/*.sh packaging/linux/AppRun
+      - name: PowerShell
+        shell: pwsh
+        run: |
+          foreach ($f in Get-ChildItem packaging/windows/*.ps1) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errors) | Out-Null
+            if ($errors) { $errors | ForEach-Object { Write-Output "::error file=$($f.Name)::$_" }; exit 1 }
+            Write-Output "ok $($f.Name)"
+          }
+      - name: Desktop entry, AppStream, plist, icons
+        run: |
+          id=io.github.panzergame.resinsupport
+          grep -qx "APP_ID=$id" packaging/env.sh
+          grep -qF "\"$id\"" apps/resinsupport/src/main.rs
+          xmllint --noout assets/platforms/macos/Info.plist.in assets/platforms/linux/*.xml.in
+          grep -q "<string>$id</string>" assets/platforms/macos/Info.plist.in
+          desktop-file-validate "assets/platforms/linux/$id.desktop"
+          grep -qx "StartupWMClass=$id" "assets/platforms/linux/$id.desktop"
+          sed -e 's/@VERSION@/0.0.0/' -e 's/@DATE@/2026-01-01/' "assets/platforms/linux/$id.metainfo.xml.in" >"$RUNNER_TEMP/$id.metainfo.xml"
+          appstreamcli validate --no-net --explain "$RUNNER_TEMP/$id.metainfo.xml"
+          for s in 16 24 32 48 64 128 256 512; do test -s "assets/icons/app/linux/hicolor/${s}x${s}/apps/$id.png"; done
+          test -s assets/icons/app/windows/resinsupport.ico
+          test -s assets/icons/app/macos/resinsupport.icns

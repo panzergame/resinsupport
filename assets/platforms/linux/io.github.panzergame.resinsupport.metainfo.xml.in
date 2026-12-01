@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata. Template: packaging/linux/package.sh substitutes @VERSION@ and @DATE@ from
+     Cargo.toml and the build date. Adapted from SolidCraft's (MIT OR Apache-2.0) at cd1d2449b. -->
+<component type="desktop-application">
+  <id>io.github.panzergame.resinsupport</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>ResinSupport</name>
+  <summary>Prepare models for resin 3D printers</summary>
+  <developer id="io.github.panzergame">
+    <name>ResinSupport contributors</name>
+  </developer>
+  <description>
+    <p>
+      ResinSupport prepares STL models for resin (MSLA) printers: place them on the plate, add
+      supports, and slice them into a printer file.
+    </p>
+    <ul>
+      <li>STL import, arranging and lifting models on the build plate</li>
+      <li>Support tips placed by hand</li>
+      <li>Slicing to Chitubox CTB files for many bundled printers</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.panzergame.resinsupport.desktop</launchable>
+  <icon type="stock">io.github.panzergame.resinsupport</icon>
+  <url type="homepage">https://github.com/panzergame/resinsupport</url>
+  <url type="bugtracker">https://github.com/panzergame/resinsupport/issues</url>
+  <categories>
+    <category>Graphics</category>
+    <category>3DGraphics</category>
+    <category>Engineering</category>
+  </categories>
+  <keywords>
+    <keyword>resin</keyword>
+    <keyword>slicer</keyword>
+    <keyword>supports</keyword>
+  </keywords>
+  <requires>
+    <display_length compare="ge">760</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <provides>
+    <binary>resinsupport</binary>
+    <mediatype>model/stl</mediatype>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

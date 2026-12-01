@@ -31,3 +31,4 @@ The layout and much of the wording are adapted from SolidCraft's `.agents/skills
 | [`resinsupport-repro-first`](resinsupport-repro-first/SKILL.md) | fixes a bug seen only on some machines: an OS, graphics backend or driver, display scaling |
 | [`resinsupport-full-stop`](resinsupport-full-stop/SKILL.md) | takes a change end to end with nobody watching: prove it, review it, leave it ready to commit or file |
 | [`resinsupport-file-pr`](resinsupport-file-pr/SKILL.md) | writes a commit message or opens a pull request: the title, the body, the lines it needs, screenshots |
+| [`resinsupport-packaging`](resinsupport-packaging/SKILL.md) | prepares or ships a release, or changes a package, the app icon, the app id or the workflows |

@@ -4,6 +4,18 @@ Prepare STL models for resin printers: view, place, support and slice. Pure Rust
 
 Step 1 (this): a 3D viewer with SolidCraft-style navigation, an origin grid and STL import.
 
+## Download
+
+| Platform | File |
+|---|---|
+| Linux x86_64 | [resinsupport-linux-x86_64.AppImage](https://github.com/panzergame/resinsupport/releases/latest/download/resinsupport-linux-x86_64.AppImage) |
+| Windows x64 | [resinsupport-windows-x64.exe](https://github.com/panzergame/resinsupport/releases/latest/download/resinsupport-windows-x64.exe) |
+| macOS (Apple silicon and Intel) | [resinsupport-macos-universal.dmg](https://github.com/panzergame/resinsupport/releases/latest/download/resinsupport-macos-universal.dmg) |
+
+The packages are not signed: on macOS, right-click > Open the first time. Releasing: `docs/releasing.md`.
+
+## Building
+
 ```sh
 cargo run -p resinsupport -- part.stl   # files on the command line are imported; --help lists the options
 cargo xtask ci                           # what every change must pass
