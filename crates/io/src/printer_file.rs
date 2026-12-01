@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use resin_slice::{Cancel, CtbFormat, FILE_FORMATS, FileFormat, Progress, SlicedJob};
 
 use crate::IoError;
-use crate::ctb;
+use crate::{ctb, goo};
 
 /// An RGB image, 8 bits a channel, row-major.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -107,7 +107,7 @@ const SPECS: &[FormatSpec] = &[
     // UVtools lists every CTB version for it but writes version 4 whatever it is given.
     FormatSpec { id: "gktwo.ctb", previews: ctb::PREVIEWS, versions: &[4], write: Some(write_gktwo), read: Some(read_gktwo) },
     // V3.0 (`GooFile`) and V5.0 to V5.2 (`GooV5File`).
-    unwritten("goo", &[30, 50, 51, 52]),
+    FormatSpec { id: "goo", previews: goo::PREVIEWS, versions: &[30, 50, 51, 52], write: Some(write_goo), read: Some(read_goo) },
     unwritten("jxs", &[]),
     unwritten("lgs", &[]),
     unwritten("lgs120", &[]),
@@ -250,6 +250,22 @@ fn write_photon(job: &SlicedJob, previews: &Previews, opts: &WriteOptions, progr
         None | Some(ctb::CBDDLP_VERSION) => ctb::write_cbddlp(job, previews, progress, cancel),
         Some(v) => Err(not_written("CBDDLP", v)),
     }
+}
+
+/// GOO V3.0 without a version, as UVtools writes it then (`GooFile`); V5 in two panels.
+fn write_goo(job: &SlicedJob, previews: &Previews, opts: &WriteOptions, progress: &Progress, cancel: &Cancel) -> Result<Vec<u8>, IoError> {
+    let goo_opts = goo::GooOptions { version: opts.version.unwrap_or(30), created_minutes: opts.modified_minutes, ..goo::GooOptions::default() };
+    goo::write_goo(job, previews, &goo_opts, progress, cancel)
+}
+
+fn read_goo(bytes: &[u8]) -> Result<FileSummary, IoError> {
+    let f = goo::read_goo(bytes)?;
+    Ok(FileSummary {
+        version: f.version(),
+        resolution: (f.header.resolution_x.into(), f.header.resolution_y.into()),
+        layers: f.layers.len(),
+        previews: [&f.small_preview, &f.big_preview].iter().map(|p| (p.width, p.height)).collect(),
+    })
 }
 
 /// `bytes` read as CTB of any kind, refused unless their magic is one of `magics`.
@@ -404,8 +420,8 @@ mod tests {
             );
         }
         let opts = WriteOptions::default();
-        assert!(matches!(write(&job, &previews, format("goo"), &opts, &progress, &cancel), Err(IoError::Format(_))), "no writer yet");
-        assert!(matches!(read(&[0; 64], format("goo")), Err(IoError::Format(_))), "no reader yet");
+        assert!(matches!(write(&job, &previews, format("cxdlp"), &opts, &progress, &cancel), Err(IoError::Format(_))), "no writer yet");
+        assert!(matches!(read(&[0; 64], format("cxdlp")), Err(IoError::Format(_))), "no reader yet");
         let unknown = WriteOptions { version: Some(6), ..opts };
         assert!(matches!(write(&job, &previews, FileFormat::CTB, &unknown, &progress, &cancel), Err(IoError::Format(_))), "CTB has no v6");
         let one = Previews(previews.0[..1].to_vec());

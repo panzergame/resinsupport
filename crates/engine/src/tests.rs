@@ -2295,10 +2295,13 @@ fn exporting_writes_the_file_the_printer_reads() {
     s.execute("print.configure", &json!({ "printer": { "ctb_format": "encrypted" } })).unwrap();
     assert_eq!(s.print_config().printer.file_version, None);
     s.execute("print.configure", &json!({ "printer": { "ctb_format": "v2" } })).unwrap();
-    // The bundled Photon and GKtwo get their own files.
-    for (printer, file, format, version) in
-        [("Anycubic Photon", "plate.photon", "photon", 2), ("UniFormation GKtwo", "plate.gktwo.ctb", "gktwo.ctb", 4)]
-    {
+    // The bundled Photon, GKtwo, Saturn 3 (GOO V3.0) and Jupiter 2 (GOO V5.1) get their own files.
+    for (printer, file, format, version) in [
+        ("Anycubic Photon", "plate.photon", "photon", 2),
+        ("UniFormation GKtwo", "plate.gktwo.ctb", "gktwo.ctb", 4),
+        ("Elegoo Saturn 3", "plate.goo", "goo", 30),
+        ("Elegoo Jupiter 2", "jupiter.goo", "goo", 51),
+    ] {
         s.execute("print.configure", &json!({ "presets": { "printer": printer } })).unwrap();
         let path = dir.join(file);
         assert!(refused(s, json!({ "path": dir.join("plate.ctb") })), "{printer}: a .ctb is not its file");
@@ -2309,14 +2312,14 @@ fn exporting_writes_the_file_the_printer_reads() {
     s.execute("print.configure", &json!({ "printer": { "name": "Mine", "file_format": "ctb", "ctb_format": "v2" } })).unwrap();
     // A printer that reads a file nothing writes yet is refused with its format's name; another
     // format's version is dropped with the format.
-    s.execute("print.configure", &json!({ "printer": { "file_format": "goo" } })).unwrap();
+    s.execute("print.configure", &json!({ "printer": { "file_format": "cxdlp" } })).unwrap();
     assert_eq!(s.print_config().printer.file_version, None);
-    match s.execute("file.export_print", &json!({ "path": dir.join("plate.goo") })) {
-        Err(EngineError::BadParams(why)) => assert!(why.contains(".goo"), "{why}"),
+    match s.execute("file.export_print", &json!({ "path": dir.join("plate.cxdlp") })) {
+        Err(EngineError::BadParams(why)) => assert!(why.contains(".cxdlp"), "{why}"),
         other => panic!("{other:?}"),
     }
-    assert!(!dir.join("plate.goo").exists());
-    s.execute("print.configure", &json!({ "printer": { "file_version": 51 } })).unwrap();
+    assert!(!dir.join("plate.cxdlp").exists());
+    s.execute("print.configure", &json!({ "printer": { "file_version": 3 } })).unwrap();
     // Asked for by name, CTB is still written for it.
     std::fs::remove_file(&out).unwrap();
     assert_eq!(s.execute("file.export_print", &json!({ "path": out, "format": "ctb" })).unwrap()["format"], "ctb");

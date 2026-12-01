@@ -282,7 +282,7 @@
   "printing.printer.display_x": "Screen width",
   "printing.printer.display_y": "Screen height",
   "printing.printer.file_format": "File format",
-  "printing.printer.file_format.help": "The kind of file the printer reads. CTB, GKtwo's CTB and the Photon's file can be exported yet",
+  "printing.printer.file_format.help": "The kind of file the printer reads. CTB, GKtwo's CTB, the Photon's file and GOO can be exported yet",
   "printing.printer.mirror.help": "Flip the layer images on this axis, for printers whose screen shows them flipped",
   "printing.printer.mirror_x": "Mirror X",
   "printing.printer.mirror_y": "Mirror Y",

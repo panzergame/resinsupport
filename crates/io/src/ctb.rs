@@ -310,7 +310,7 @@ fn cost(job: &SlicedJob) -> f64 {
 /// readers there is some. Exact coverage has no sub-sample count, so it says 8 as UVtools does for
 /// PrusaSlicer's greys (`UVtools.Core/FileFormats/SL1File.cs` at `5fdcc53`, `AntiAliasing`), and a
 /// gamma of 0 leaves no grey to tell of.
-fn aa_level(s: &PrintSettings) -> u32 {
+pub(crate) fn aa_level(s: &PrintSettings) -> u32 {
     if s.slicing.gamma <= 0.0 {
         1
     } else if s.slicing.exact {

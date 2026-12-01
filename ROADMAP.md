@@ -71,9 +71,14 @@ Left from SolidCraft's navigation for later: navigation cube and clickable gizmo
 - [ ] Plain CTB v3, v4 and v5 printed on a printer that reads each (an Elegoo Mars 2 or Saturn: v3 or v4)
 - [ ] The UniFormation GKtwo prints a `.gktwo.ctb`
 - [ ] The Anycubic Photon prints a `.photon`
+- [x] GOO V3.0 and V5 (`io::goo`, ported from UVtools' `GooFile.cs` and `GooV5File.cs`): the 9 bundled Elegoo and Phrozen GOO printers in V3.0, the Jupiter 2 in V5.1 (two panels, 8 grey levels, the MD5 at the end); read back by UVtools 7.1.2 as written
+- [ ] An Elegoo printer prints a `.goo` V3.0 (a Saturn 3, Saturn 4 or Mars 4)
+- [ ] The Jupiter 2 prints a `.goo` V5.1, its panels joined where they should be
+- Unconfirmed: V5's panel count. Every machine gets 2, as UVtools gives every one (`PartitionCount`); a printer setting comes once a machine needs another
+- Unconfirmed: the Phrozen Sonic Mini 8K S. Its profile says `goo`, written as V3.0; UVtools also knows `.prz` for it, GOO without the difference chunks
 - [ ] The printer formats UVtools writes, one change each (the plan: CTB v3 to v5, Photon and GKtwo; GOO; Anycubic; the zip containers; CXDLP; SVGX and CWS; the rest; then the tilting vat), each round-tripped, read back bounded and checked with UVtools
 - Unconfirmed: the magic of plain v4 and v5 files. Written as Chitubox writes them (`0x12FD0106`); UVtools' converter keeps `0x12FD0086` for the two printers it gives v4 (Elegoo Mars 2, Mars 2 Pro), and reads both
-- Later: the tilting-vat motion UVtools writes for the Saturn 4 Ultra and Mars 5 Ultra (a printer profile flag); the waits before cure, after cure and after lift in the encrypted format's fields; `.goo`; layer images in a zip; per-layer settings; importing CTB files into the scene
+- Later: the tilting-vat motion UVtools writes for the Saturn 4 Ultra and Mars 5 Ultra (a printer profile flag); the waits before cure, after cure and after lift in the encrypted format's fields; layer images in a zip; per-layer settings; importing CTB files into the scene
 
 ## Languages
 - French, then others: one catalog each (`.agents/skills/resinsupport-ui-text/SKILL.md`)

@@ -442,13 +442,13 @@ mod tests {
         assert!(dir.join("bare.ctb").exists() && !bare.exists());
 
         // A printer whose file nothing writes yet: the summary says why, and nothing is written.
-        app.run("print.configure", json!({ "printer": { "name": "Mine", "file_format": "goo" } })).unwrap();
+        app.run("print.configure", json!({ "printer": { "name": "Mine", "file_format": "cxdlp" } })).unwrap();
         assert_eq!(app.export_refusal(), Some("reason.format_not_written"));
         start(&mut app, dir.join("cube"));
         finish(&mut app, &ctx);
         assert!(summary(&app).is_some_and(|s| s.outcome.is_err()));
         close(&mut app);
-        assert!(!dir.join("cube.goo").exists());
+        assert!(!dir.join("cube.cxdlp").exists());
         app.run("print.configure", json!({ "printer": { "file_format": "ctb" } })).unwrap();
 
         // Cancelled while slicing: nothing is written.
