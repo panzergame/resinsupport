@@ -624,7 +624,7 @@ mod tests {
         let mut s = resin_engine::Session::new();
         s.execute(
             "print.configure",
-            &serde_json::json!({ "printer": { "name": "Mine", "mirror_y": true }, "layers": { "height": 0.025 }, "exposure": { "normal": 2.4 } }),
+            &serde_json::json!({ "printer": { "name": "Mine", "mirror_y": true, "file_version": 4 }, "layers": { "height": 0.025 }, "exposure": { "normal": 2.4 } }),
         )
         .unwrap();
         let p = Prefs { print_config: s.print_config().clone(), ..Prefs::default() };

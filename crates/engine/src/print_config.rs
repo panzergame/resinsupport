@@ -54,7 +54,7 @@ impl PrintConfig {
 
     /// The rules the commands and the stored preferences share.
     pub fn validate(&self) -> Result<()> {
-        resin_slice::validate(&self.printer, &self.settings).map_err(EngineError::BadParams)
+        crate::print_presets::validate_printer(&self.printer, &self.settings).map_err(EngineError::BadParams)
     }
 
     /// Set field `group.key` to `v`, checking its type and range (not the other fields).
@@ -70,6 +70,12 @@ impl PrintConfig {
             ("printer", "file_format") => {
                 self.printer.file_format =
                     v.as_str().and_then(FileFormat::from_id).ok_or_else(|| bad("a file format's id (`ctb`, `goo`, `rgb.cws`, …)"))?;
+            }
+            ("printer", "file_version") => {
+                self.printer.file_version = match v {
+                    Value::Null => None,
+                    _ => Some(v.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| bad("null or a version number"))?),
+                };
             }
             ("slicing", "exact") => self.settings.slicing.exact = v.as_bool().ok_or_else(|| bad("true or false"))?,
             ("slicing", "dither_z") => self.settings.slicing.dither_z = v.as_bool().ok_or_else(|| bad("true or false"))?,
@@ -113,6 +119,11 @@ impl PrintConfig {
                 }
                 Some(_) => return Err(EngineError::BadParams(format!("`{group}` must be an object of settings"))),
             }
+        }
+        let printer_has = |key: &str| o.get("printer").and_then(Value::as_object).is_some_and(|m| m.contains_key(key));
+        // Another format's version would mean nothing to it.
+        if printer_has("file_format") && !printer_has("file_version") {
+            next.printer.file_version = None;
         }
         let named = |key: &str| o.get("motion").and_then(Value::as_object).is_some_and(|m| m.contains_key(key));
         for (key, bottom) in [("retract_distance_slow", false), ("bottom_retract_distance_slow", true)] {
@@ -168,6 +179,14 @@ impl PrintConfig {
             c.settings.layers.bottom_height = c.settings.layers.height;
         }
         c.presets = stored_follows(o.get("presets"), &mut problems);
+        // Stored before printers had a file version: a bundled printer's is its preset's.
+        let stored_version = o.get("printer").and_then(Value::as_object).is_some_and(|p| p.contains_key("file_version"));
+        if !stored_version
+            && let Some(b) = c.bundled_printer()
+            && b.settings.file_format == c.printer.file_format
+        {
+            c.printer.file_version = b.settings.file_version;
+        }
         // A printer stored under a bundled printer's name with other values is a printer of its
         // own: renamed, so it never seems to follow the bundled one, and keeps what it prints.
         if c.bundled_printer().is_some_and(|b| b.settings != PrinterSettings::of(&c.printer)) {

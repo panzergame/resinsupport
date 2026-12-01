@@ -1,13 +1,15 @@
-//! L3: reading model files; reading and writing project files; writing printer files. Every file is hostile input: errors are values, never panics.
+//! L3: reading model files; reading and writing project files; writing printer files ([`printer_file`]). Every file is hostile input: errors are values, never panics.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 pub mod ctb;
+pub mod printer_file;
 pub mod project;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod safe_write;
 pub mod stl;
 
 pub use ctb::{CtbFile, CtbFormat, CtbOptions, read_ctb, write_ctb, write_ctb_with};
+pub use printer_file::{FileSummary, FormatSpec, Preview, Previews, WriteOptions};
 #[cfg(not(target_arch = "wasm32"))]
 pub use project::read_project_file;
 pub use project::{BracePattern, Project, ProjectBrace, ProjectModel, ProjectSupport, read_project, write_project};

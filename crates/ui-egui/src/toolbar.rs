@@ -50,7 +50,7 @@ enum Cmd {
     Perspective,
     SliceNow,
     CancelSlice,
-    ExportCtb,
+    ExportPrint,
     Preview3d,
     PreviewLayer,
 }
@@ -81,7 +81,7 @@ impl Cmd {
             Cmd::Perspective => "ribbon.perspective",
             Cmd::SliceNow => "ribbon.slice_now",
             Cmd::CancelSlice => "ribbon.cancel_slice",
-            Cmd::ExportCtb => "ribbon.export_ctb",
+            Cmd::ExportPrint => "ribbon.export_print",
             Cmd::Preview3d => "ribbon.preview_3d",
             Cmd::PreviewLayer => "ribbon.preview_layer",
         }
@@ -100,7 +100,7 @@ impl Cmd {
             Cmd::Perspective => "perspective",
             Cmd::SliceNow => "play",
             Cmd::CancelSlice => "stop",
-            Cmd::ExportCtb => "export",
+            Cmd::ExportPrint => "export",
             Cmd::Preview3d => "box",
             Cmd::PreviewLayer => "section",
         }
@@ -135,9 +135,9 @@ impl Cmd {
             Cmd::SliceNow => state(None, None, false),
             Cmd::CancelSlice => state(None, (!app.slicer.is_running()).then_some("reason.not_slicing"), false),
             #[cfg(not(target_arch = "wasm32"))]
-            Cmd::ExportCtb => state(Some("Ctrl+E"), need_shown.or(app.export_refusal()), false),
+            Cmd::ExportPrint => state(Some("Ctrl+E"), need_shown.or(app.export_refusal()), false),
             #[cfg(target_arch = "wasm32")]
-            Cmd::ExportCtb => state(None, Some("reason.export_desktop"), false),
+            Cmd::ExportPrint => state(None, Some("reason.export_desktop"), false),
             Cmd::Preview3d => state(None, None, !layer_preview::active(app) || !app.preview.flat),
             Cmd::PreviewLayer => {
                 let active = layer_preview::active(app);
@@ -170,9 +170,9 @@ impl Cmd {
             Cmd::SliceNow => app.slice_now(),
             Cmd::CancelSlice => app.cancel_slice(),
             #[cfg(not(target_arch = "wasm32"))]
-            Cmd::ExportCtb => app.export_dialog(),
+            Cmd::ExportPrint => app.export_dialog(),
             #[cfg(target_arch = "wasm32")]
-            Cmd::ExportCtb => {}
+            Cmd::ExportPrint => {}
             Cmd::Preview3d => app.preview.flat = false,
             Cmd::PreviewLayer => app.preview.flat = true,
         }
@@ -197,7 +197,7 @@ fn groups(mode: EditMode) -> &'static [Group] {
         ],
         EditMode::Support => &[Group { name: "group.supports", cmds: &[Cmd::PlaceTips, Cmd::DeleteTips], views: false }, VIEW],
         EditMode::Slice => &[
-            Group { name: "group.slice", cmds: &[Cmd::SliceNow, Cmd::CancelSlice, Cmd::ExportCtb], views: false },
+            Group { name: "group.slice", cmds: &[Cmd::SliceNow, Cmd::CancelSlice, Cmd::ExportPrint], views: false },
             Group { name: "group.preview", cmds: &[Cmd::Preview3d, Cmd::PreviewLayer], views: false },
             VIEW,
         ],
@@ -334,7 +334,7 @@ fn file_menu(app: &mut ResinApp, ui: &mut Ui, t: &Tokens) {
                 app.save_project(true);
             }
             let exportable = has_shown && app.export_refusal().is_none();
-            if MenuItem::new(i18n::tr("menu.export_ctb")).shortcut(&shortcut(ui, &crate::EXPORT_CTB)).enabled(exportable).show(ui, t).clicked() {
+            if MenuItem::new(i18n::tr("menu.export_print")).shortcut(&shortcut(ui, &crate::EXPORT_PRINT)).enabled(exportable).show(ui, t).clicked() {
                 app.export_dialog();
             }
             ui_kit::menu_separator(ui, t);

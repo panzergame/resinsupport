@@ -35,6 +35,11 @@ pub struct PrinterProfile {
     /// only file there was.
     #[serde(default)]
     pub file_format: FileFormat,
+    /// The version of `file_format` the printer reads, as UVtools numbers it (CTB 3, GOO 51 for
+    /// V5.1, Anycubic 516); none for the format's default. Not a slicing input. Settings stored
+    /// before it existed read none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_version: Option<u32>,
 }
 
 /// Which CTB file [`PrinterProfile`]'s printer reads.
@@ -180,6 +185,7 @@ impl Default for PrinterProfile {
             mirror_y: false,
             ctb_format: CtbFormat::Encrypted,
             file_format: FileFormat::CTB,
+            file_version: None,
         }
     }
 }
@@ -915,7 +921,7 @@ const fn int(group: &'static str, key: &'static str, min: f64, max: f64) -> Fiel
 const ANY: f64 = f64::MAX;
 
 /// Every number setting. Text, switches and choices (`printer.name`, `printer.mirror_x`,
-/// `printer.mirror_y`, `printer.ctb_format`, `printer.file_format`, `slicing.exact`, `slicing.dither_z`, `slicing.dither_xy`) are not here.
+/// `printer.mirror_y`, `printer.ctb_format`, `printer.file_format`, `printer.file_version`, `slicing.exact`, `slicing.dither_z`, `slicing.dither_xy`) are not here.
 pub const FIELDS: &[Field] = &[
     int("printer", "resolution_x", 1.0, 32768.0),
     int("printer", "resolution_y", 1.0, 32768.0),

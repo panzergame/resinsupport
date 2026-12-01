@@ -421,15 +421,16 @@ pub(super) fn write(
     }
     let key = if opts.encryption_key == 0 { UNSET_KEY } else { opts.encryption_key };
     let pixels = u64::from(p.resolution_x) * u64::from(p.resolution_y);
-    let large = encode_preview(&previews.large)?;
-    let small = encode_preview(&previews.small)?;
+    let (large_preview, small_preview) = super::large_and_small(previews)?;
+    let large = encode_preview(large_preview)?;
+    let small = encode_preview(small_preview)?;
 
     // The header and the settings are written last, once every offset is known.
     let mut out = vec![0; HEADER_SIZE + SETTINGS_SIZE];
     let large_at = out.len();
-    write_preview(&mut out, &previews.large, &large);
+    write_preview(&mut out, large_preview, &large);
     let small_at = out.len();
-    write_preview(&mut out, &previews.small, &small);
+    write_preview(&mut out, small_preview, &small);
     let name_at = out.len();
     out.extend_from_slice(p.name.as_bytes());
     let disclaimer_at = out.len();

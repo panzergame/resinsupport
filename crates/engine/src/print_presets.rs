@@ -29,6 +29,9 @@ pub struct PrinterSettings {
     /// Presets stored before it existed read CTB, as stored printers do.
     #[serde(default)]
     pub file_format: FileFormat,
+    /// Presets stored before it existed read none, the format's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_version: Option<u32>,
 }
 
 impl PrinterSettings {
@@ -43,6 +46,7 @@ impl PrinterSettings {
             mirror_y: p.mirror_y,
             ctb_format: p.ctb_format,
             file_format: p.file_format,
+            file_version: p.file_version,
         }
     }
 
@@ -59,6 +63,7 @@ impl PrinterSettings {
             mirror_y: self.mirror_y,
             ctb_format: self.ctb_format,
             file_format: self.file_format,
+            file_version: self.file_version,
         }
     }
 }
@@ -92,6 +97,8 @@ pub(crate) struct CatalogPrinter {
     pub mirror: [bool; 2],
     /// UVtools' name for the file the printer reads.
     pub format: &'static str,
+    /// The file's version, when the printer's profile names one (`FILEVERSION_`).
+    pub version: Option<u32>,
 }
 
 impl CatalogPrinter {
@@ -99,14 +106,42 @@ impl CatalogPrinter {
     fn preset(&self) -> Option<Preset<PrinterSettings>> {
         let (file_format, ctb_format) = match self.format {
             "encrypted.ctb" => (FileFormat::CTB, CtbFormat::Encrypted),
-            // UVtools' CTB is version 2 to 4: the plain CTB written is version 2.
+            // UVtools gives plain CTB printers version 3 or 4, or none: version 2 is written until
+            // those are.
             "ctb" => (FileFormat::CTB, CtbFormat::V2),
             other => (FileFormat::from_id(other)?, CtbFormat::default()),
         };
         let ([resolution_x, resolution_y], [display_x, display_y, build_height], [mirror_x, mirror_y]) = (self.resolution, self.size, self.mirror);
-        let settings =
-            PrinterSettings { resolution_x, resolution_y, display_x, display_y, build_height, mirror_x, mirror_y, ctb_format, file_format };
+        let settings = PrinterSettings {
+            resolution_x,
+            resolution_y,
+            display_x,
+            display_y,
+            build_height,
+            mirror_x,
+            mirror_y,
+            ctb_format,
+            file_format,
+            file_version: self.version,
+        };
         Some(Preset { name: self.name.into(), settings })
+    }
+}
+
+/// [`validate`], and a file version the printer's format comes in.
+pub(crate) fn validate_printer(p: &PrinterProfile, s: &PrintSettings) -> Result<(), String> {
+    validate(p, s)?;
+    let versions = resin_io::printer_file::spec(p.file_format).versions;
+    match p.file_version {
+        Some(v) if !versions.contains(&v) => Err(match versions {
+            [] => format!("`printer.file_version` must be null: {} files have no versions", p.file_format.name()),
+            _ => format!(
+                "`printer.file_version` must be null or one of {}, the versions of {} files",
+                versions.iter().map(u32::to_string).collect::<Vec<_>>().join(", "),
+                p.file_format.name()
+            ),
+        }),
+        _ => Ok(()),
     }
 }
 
@@ -119,7 +154,7 @@ impl PresetKind for PrinterPresetKind {
     type Settings = PrinterSettings;
 
     fn check(s: &PrinterSettings) -> Result<(), String> {
-        validate(&s.applied("x"), &PrintSettings::default())
+        validate_printer(&s.applied("x"), &PrintSettings::default())
     }
 
     /// [`crate::printer_catalog`]'s printers; one that would not be a preset is left out
@@ -196,7 +231,12 @@ mod tests {
         let printer = PrinterProfile { name: "Mine".into(), mirror_x: true, ..PrinterProfile::default() };
         let p = PrinterSettings::of(&printer);
         assert_eq!(p.applied("Mine"), printer);
-        assert!(PrinterPresetKind::check(&PrinterSettings { resolution_x: 0, ..p }).is_err());
+        assert!(PrinterPresetKind::check(&PrinterSettings { resolution_x: 0, ..p.clone() }).is_err());
+        assert!(PrinterPresetKind::check(&PrinterSettings { file_version: Some(5), ..p.clone() }).is_ok());
+        assert!(PrinterPresetKind::check(&PrinterSettings { file_version: Some(6), ..p.clone() }).is_err(), "no CTB v6");
+        let goo = PrinterSettings { file_format: FileFormat::from_id("goo").unwrap(), ..p };
+        assert!(PrinterPresetKind::check(&PrinterSettings { file_version: Some(51), ..goo.clone() }).is_ok());
+        assert!(PrinterPresetKind::check(&PrinterSettings { file_version: Some(5), ..goo }).is_err(), "a CTB version");
         assert!(ResinPresetKind::check(&Estimates { resin_density: -1.0, ..settings.estimates }).is_err());
     }
 
@@ -211,6 +251,13 @@ mod tests {
         assert_eq!(saturn.map(|s| (s.resolution_x, s.file_format, s.ctb_format)), Some((7680, FileFormat::CTB, CtbFormat::Encrypted)));
         let mars = find("Elegoo Mars").map(|p| (p.settings.file_format, p.settings.ctb_format));
         assert_eq!(mars, Some((FileFormat::CTB, CtbFormat::V2)), "UVtools' plain CTB");
+        let version = |name: &str| find(name).map(|p| p.settings.file_version);
+        assert_eq!(version("Elegoo Saturn"), Some(Some(3)), "recorded, though v2 is written until v3 is");
+        assert_eq!(version("Elegoo Mars 2"), Some(Some(4)));
+        assert_eq!(version("Elegoo Mars"), Some(None), "its profile names none: UVtools' CTB default");
+        assert_eq!(version("Elegoo Jupiter 2"), Some(Some(51)), "GOO V5.1");
+        assert_eq!(version("Anycubic Photon Mono M5s"), Some(Some(518)));
+        assert_eq!(version("Elegoo Saturn 3"), Some(None), "the format's default");
         assert_eq!(find("Elegoo Saturn 3").map(|p| p.settings.file_format.id()), Some("goo"));
         assert_eq!(find("Prusa SL1").map(|p| p.settings.file_format.id()), Some("sl1"));
         assert_eq!(find("Nova3D Whale").map(|p| p.settings.file_format.id()), Some("rgb.cws"));

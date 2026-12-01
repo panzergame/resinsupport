@@ -447,10 +447,10 @@ impl ResinApp {
 
     /// Why the printer's job cannot be exported, if it cannot: the reason's message id.
     pub(crate) fn export_refusal(&self) -> Option<&'static str> {
-        (self.session.print_config().printer.file_format != resin_engine::slice::FileFormat::CTB).then_some("reason.printer_not_ctb")
+        (!resin_engine::io::printer_file::is_written(self.session.print_config().printer.file_format)).then_some("reason.format_not_written")
     }
 
-    /// Ask where to export the scene as CTB, then export it.
+    /// Ask where to export the scene as the file the printer reads, then export it.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn export_dialog(&mut self) {
         if let Some(reason) = self.export_refusal() {
@@ -458,15 +458,18 @@ impl ResinApp {
             return;
         }
         let Some(first) = self.session.scene.models().first() else { return };
+        let format = self.session.print_config().printer.file_format;
+        // A filter matches the last extension only: `gktwo.ctb` files are listed as `ctb` ones.
+        let last = format.id().rsplit('.').next().unwrap_or(format.id());
         let mut dialog = rfd::FileDialog::new()
-            .add_filter(i18n::tr("menu.ctb_filter"), &["ctb", "CTB"])
+            .add_filter(i18n::format("menu.print_filter", &[("format", &format.name())]), &[last.to_owned(), last.to_uppercase()])
             .set_title(i18n::tr("menu.export_title"))
-            .set_file_name(format!("{}.{}", first.name, resin_engine::io::ctb::EXTENSION));
+            .set_file_name(format!("{}.{}", first.name, format.id()));
         if let Some(dir) = self.session.file().and_then(|p| std::path::Path::new(p).parent()) {
             dialog = dialog.set_directory(dir);
         }
         let Some(path) = dialog.save_file() else { return };
-        export::start(self, export::with_ctb_extension(path));
+        export::start(self, path);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -697,7 +700,7 @@ impl ResinApp {
             if ctx.input_mut(|i| i.consume_shortcut(&OPEN)) {
                 self.open_dialog();
             }
-            if ctx.input_mut(|i| i.consume_shortcut(&EXPORT_CTB)) {
+            if ctx.input_mut(|i| i.consume_shortcut(&EXPORT_PRINT)) {
                 self.export_dialog();
             }
             // Ctrl+Shift+S first: Ctrl+S would match it too, egui ignoring an extra Shift.
@@ -915,7 +918,7 @@ const SELECT_ALL: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Mod
 const REDO_SHIFT_Z: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers { shift: true, ..egui::Modifiers::COMMAND }, egui::Key::Z);
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const EXPORT_CTB: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::E);
+pub(crate) const EXPORT_PRINT: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::E);
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const IMPORT: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::I);
 #[cfg(not(target_arch = "wasm32"))]

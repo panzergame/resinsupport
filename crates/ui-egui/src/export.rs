@@ -1,5 +1,5 @@
-//! Exporting a CTB file from the window (File ▸ Export CTB…, Slice ▸ Export CTB, Ctrl+E). The
-//! previews are drawn from the scene first; the scene is sliced when the kept job no longer
+//! Exporting the file the printer reads from the window (File ▸ Export Print File…, Slice ▸
+//! Export Print File, Ctrl+E). The previews the format holds are drawn from the scene first; the scene is sliced when the kept job no longer
 //! matches it; the file is written on a worker thread. Until the summary that follows is closed,
 //! the window shows nothing else: the 2D view of the layer being written (then the last one)
 //! under a card with the progress and Cancel, then the summary, so nothing can change the scene
@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 
 use egui::{Align2, Sense, vec2};
 use resin_engine::io::IoError;
-use resin_engine::io::ctb::{self, CtbOptions, LARGE_PREVIEW, Previews, SMALL_PREVIEW};
-use resin_engine::slice::{Cancel, Progress, SlicedJob, Stamp};
+use resin_engine::io::ctb;
+use resin_engine::io::printer_file::{self, Previews, WriteOptions};
+use resin_engine::slice::{Cancel, FileFormat, Progress, SlicedJob, Stamp};
 
 use crate::layer_image::LayerImage;
 use crate::theme::Tokens;
@@ -27,6 +28,8 @@ const DECODE_EVERY: f64 = 0.2;
 
 pub struct Export {
     path: PathBuf,
+    /// The printer's, when the export started.
+    format: FileFormat,
     /// Drawn by the renderer when the export started; without one, the plain previews.
     previews: Option<Previews>,
     phase: Phase,
@@ -62,28 +65,19 @@ struct Summary {
     writing: Duration,
 }
 
-/// `path`, with `.ctb` added unless it has it: file dialogs leave it to the name typed.
-pub fn with_ctb_extension(path: PathBuf) -> PathBuf {
-    if ctb::is_ctb_path(&path) {
-        return path;
-    }
-    let mut s = path.into_os_string();
-    s.push(".");
-    s.push(ctb::EXTENSION);
-    s.into()
-}
-
 /// Export the scene to `path`: nothing else happens in the window until its summary is closed.
 pub(crate) fn start(app: &mut ResinApp, path: PathBuf) {
     if app.export.is_some() || app.session.scene.models().iter().all(|m| m.hidden) {
         return;
     }
     let started = Instant::now();
+    let format = app.session.print_config().printer.file_format;
+    let path = printer_file::with_extension(path, format);
     // An open tool would cancel back to placements the export does not see.
     app.cancel_pending();
-    let previews = render_previews(app);
+    let previews = render_previews(app, format);
     let phase = if app.session.job_is_current() {
-        let Some(writer) = write(app, &path, previews.as_ref()) else { return };
+        let Some(writer) = write(app, &path, format, previews.as_ref()) else { return };
         Phase::Writing(writer)
     } else {
         let stamp = app.session.slice_stamp();
@@ -92,11 +86,11 @@ pub(crate) fn start(app: &mut ResinApp, path: PathBuf) {
         }
         Phase::Slicing(stamp)
     };
-    app.export = Some(Export { path, previews, phase, image: None, started, slicing: None });
+    app.export = Some(Export { path, format, previews, phase, image: None, started, slicing: None });
 }
 
-/// The scene drawn for both previews, each at its own aspect ratio; none without a GPU.
-fn render_previews(app: &mut ResinApp) -> Option<Previews> {
+/// The scene drawn for each preview `format` holds, at its own aspect ratio; none without a GPU.
+fn render_previews(app: &mut ResinApp, format: FileFormat) -> Option<Previews> {
     let rs = app.render_state.clone()?;
     // The dark palette whatever the window's: a printer's screen is dark.
     let tokens = Tokens::for_dark(true);
@@ -104,27 +98,32 @@ fn render_previews(app: &mut ResinApp) -> Option<Previews> {
         let frame = viewport::preview_frame(app, &tokens, f64::from(w) / f64::from(h));
         gpu::render_offscreen(&rs, &frame, w, h)
     };
-    Some(Previews { large: draw(LARGE_PREVIEW)?, small: draw(SMALL_PREVIEW)? })
+    printer_file::spec(format).previews.iter().map(|&size| draw(size)).collect::<Option<Vec<_>>>().map(Previews)
 }
 
-/// Write the session's job to `path` on a worker thread; none without a job.
-fn write(app: &ResinApp, path: &std::path::Path, previews: Option<&Previews>) -> Option<Writer> {
+/// Write the session's job to `path` as a `format` file on a worker thread; none without a job.
+fn write(app: &ResinApp, path: &std::path::Path, format: FileFormat, previews: Option<&Previews>) -> Option<Writer> {
     let job = app.session.job().map(|j| Arc::clone(&j.sliced))?;
     let previews = previews.cloned();
-    let format = app.session.print_config().printer.ctb_format;
+    let printer = &app.session.print_config().printer;
+    let opts = WriteOptions {
+        version: printer.file_version,
+        ctb_format: printer.ctb_format,
+        encryption_key: ctb::DEFAULT_KEY,
+        modified_minutes: ctb::minutes_now(),
+    };
     let (progress, cancel) = (Arc::new(Progress::default()), Arc::new(Cancel::default()));
     let (tx, done) = mpsc::channel();
     let (j, p, c, path) = (Arc::clone(&job), Arc::clone(&progress), Arc::clone(&cancel), path.to_path_buf());
     let work = move || {
         // The plain previews walk every layer: here, off the window thread.
-        let previews = previews.unwrap_or_else(|| Previews::plain(&j));
-        let opts = CtbOptions { format, encryption_key: ctb::DEFAULT_KEY, modified_minutes: ctb::minutes_now() };
-        let out = ctb::write_ctb_with(&j, &previews, &opts, &p, &c)
+        let previews = previews.unwrap_or_else(|| Previews::plain(&j, printer_file::spec(format).previews));
+        let out = printer_file::write(&j, &previews, format, &opts, &p, &c)
             .and_then(|bytes| resin_engine::io::write_atomic(&path, &bytes, false).map(|()| bytes.len()).map_err(IoError::from));
         let _ = tx.send(out);
     };
-    if let Err(e) = std::thread::Builder::new().name("ctb-writer".into()).spawn(work) {
-        log::error!("could not start the CTB writer thread: {e}");
+    if let Err(e) = std::thread::Builder::new().name("print-writer".into()).spawn(work) {
+        log::error!("could not start the printer file writer thread: {e}");
     }
     Some(Writer { job, progress, cancel, done, started: Instant::now() })
 }
@@ -137,7 +136,7 @@ pub(crate) fn drive(app: &mut ResinApp, ctx: &egui::Context) {
         Phase::Slicing(stamp) => {
             ctx.request_repaint_after(POLL);
             if app.session.job_is_current()
-                && let Some(writer) = write(app, &ex.path, ex.previews.as_ref())
+                && let Some(writer) = write(app, &ex.path, ex.format, ex.previews.as_ref())
             {
                 if let Some(ex) = &mut app.export {
                     ex.slicing = Some(ex.started.elapsed());
@@ -415,7 +414,7 @@ mod tests {
         let bytes = std::fs::read(&out).unwrap();
         let file = ctb::read_ctb(&bytes).unwrap();
         assert_eq!(file.layers.len(), 200, "the 10 mm cube, sliced at 0.05 mm");
-        assert_eq!(file.large_preview.map(|p| (p.width, p.height)), Some(LARGE_PREVIEW));
+        assert_eq!(file.large_preview.map(|p| (p.width, p.height)), Some(ctb::LARGE_PREVIEW));
         let s = summary(&app).unwrap();
         assert_eq!(s.outcome, Ok(bytes.len()));
         assert_eq!(s.job.layers.len(), 200);
@@ -435,6 +434,23 @@ mod tests {
         assert!(summary(&app).is_some_and(|s| s.slicing.is_none() && s.outcome.is_ok()));
         close(&mut app);
 
+        // The printer's extension is added to a name typed without it.
+        let bare = dir.join("bare");
+        start(&mut app, bare.clone());
+        finish(&mut app, &ctx);
+        close(&mut app);
+        assert!(dir.join("bare.ctb").exists() && !bare.exists());
+
+        // A printer whose file nothing writes yet: the summary says why, and nothing is written.
+        app.run("print.configure", json!({ "printer": { "name": "Mine", "file_format": "goo" } })).unwrap();
+        assert_eq!(app.export_refusal(), Some("reason.format_not_written"));
+        start(&mut app, dir.join("cube"));
+        finish(&mut app, &ctx);
+        assert!(summary(&app).is_some_and(|s| s.outcome.is_err()));
+        close(&mut app);
+        assert!(!dir.join("cube.goo").exists());
+        app.run("print.configure", json!({ "printer": { "file_format": "ctb" } })).unwrap();
+
         // Cancelled while slicing: nothing is written.
         let other = dir.join("other.ctb");
         app.run("model.move", json!({ "by": [1, 0, 0], "ids": [app.session.scene.models()[0].id] })).unwrap();
@@ -443,12 +459,5 @@ mod tests {
         assert!(app.export.is_none() && !app.slicer.is_running());
         assert!(!other.exists());
         std::fs::remove_dir_all(dir).ok();
-    }
-
-    #[test]
-    fn the_ctb_extension_is_added_once() {
-        assert_eq!(with_ctb_extension(PathBuf::from("/a/plate")), PathBuf::from("/a/plate.ctb"));
-        assert_eq!(with_ctb_extension(PathBuf::from("/a/plate.CTB")), PathBuf::from("/a/plate.CTB"));
-        assert_eq!(with_ctb_extension(PathBuf::from("/a/plate.stl")), PathBuf::from("/a/plate.stl.ctb"));
     }
 }

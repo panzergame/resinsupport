@@ -561,8 +561,12 @@ fn printer_fields(ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig) {
     ui_kit::row(ui, t, i18n::tr("printing.printer.file_format"), |ui| {
         ui_kit::dropdown(ui, t, "file_format", &mut index, &names).tip(i18n::tr("printing.printer.file_format.help"));
     });
-    if let Some(f) = formats.get(index) {
+    if let Some(f) = formats.get(index)
+        && *f != p.file_format
+    {
         p.file_format = *f;
+        // Another format's version would mean nothing to it.
+        p.file_version = None;
     }
     if p.file_format == FileFormat::CTB {
         let mut format = p.ctb_format.id().to_owned();

@@ -66,11 +66,15 @@ fn row(stem: &str, text: &str) -> Result<(String, String), String> {
     }
     let notes = get("printer_notes").unwrap_or("");
     let format = notes.split("\\n").find_map(|w| w.strip_prefix("FILEFORMAT_")).map_or(PRUSA_FORMAT.to_owned(), |f| f.trim().to_lowercase());
+    let version = match notes.split("\\n").find_map(|w| w.strip_prefix("FILEVERSION_")) {
+        Some(v) => Some(v.trim().parse::<u32>().map_err(|e| format!("`FILEVERSION_{v}`: {e}"))?),
+        None => None,
+    };
     let name = RENAMES.iter().find(|(from, _)| *from == stem).map_or(stem, |(_, to)| to);
     let mut line = String::new();
     let _ = writeln!(
         line,
-        "    printer({name:?}, [{}, {}], [{:?}, {:?}, {:?}], [{}, {}], {format:?}),",
+        "    printer({name:?}, [{}, {}], [{:?}, {:?}, {:?}], [{}, {}], {format:?}, {version:?}),",
         int("display_pixels_x")?,
         int("display_pixels_y")?,
         num("display_width")?,
@@ -90,12 +94,20 @@ const HEADER: &str = "\
 
 //! The printers a new installation's printer presets start from ([`crate::print_presets`]):
 //! name, resolution (px), display and build height (mm), mirroring (x, y), and the file the
-//! printer reads, by UVtools' name for it (`encrypted.ctb` and `ctb` are CTB, encrypted or plain).
+//! printer reads, by UVtools' name for it (`encrypted.ctb` and `ctb` are CTB, encrypted or plain),
+//! and its version when the profile names one.
 
 use crate::print_presets::CatalogPrinter;
 
-const fn printer(name: &'static str, resolution: [u32; 2], size: [f64; 3], mirror: [bool; 2], format: &'static str) -> CatalogPrinter {
-    CatalogPrinter { name, resolution, size, mirror, format }
+const fn printer(
+    name: &'static str,
+    resolution: [u32; 2],
+    size: [f64; 3],
+    mirror: [bool; 2],
+    format: &'static str,
+    version: Option<u32>,
+) -> CatalogPrinter {
+    CatalogPrinter { name, resolution, size, mirror, format, version }
 }
 
 #[rustfmt::skip]

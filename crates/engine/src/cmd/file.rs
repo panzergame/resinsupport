@@ -2,6 +2,8 @@
 
 use serde_json::{Value, json};
 
+use resin_slice::FileFormat;
+
 use super::str_param;
 use crate::{EngineError, Result, Session};
 
@@ -31,14 +33,15 @@ pub(crate) fn open(s: &mut Session, p: &Value) -> Result<Value> {
     }
 }
 
-/// Write the job as a CTB file, slicing first when the job no longer matches the scene.
+/// Write the job as a CTB file, slicing first when the job no longer matches the scene: an
+/// [`export_print`] that names the CTB and its key.
 pub(crate) fn export_ctb(s: &mut Session, p: &Value) -> Result<Value> {
     let path = str_param(p, "path")?.to_owned();
     if !resin_io::ctb::is_ctb_path(std::path::Path::new(&path)) {
         return Err(EngineError::BadParams(format!("a CTB file name ends in .{}: {path}", resin_io::ctb::EXTENSION)));
     }
     let printer = &s.print_config().printer;
-    if printer.file_format != resin_slice::FileFormat::CTB {
+    if printer.file_format != FileFormat::CTB {
         return Err(EngineError::BadParams(format!(
             "the printer reads {} files, which ResinSupport cannot write yet: pick a printer that reads CTB",
             printer.file_format.name()
@@ -58,9 +61,45 @@ pub(crate) fn export_ctb(s: &mut Session, p: &Value) -> Result<Value> {
             .and_then(resin_slice::CtbFormat::from_id)
             .ok_or_else(|| EngineError::BadParams("`format` must be \"encrypted\" or \"v2\"".into()))?,
     };
+    let mut out = export(s, &path, FileFormat::CTB, Some(format), key)?;
+    out["format"] = json!(format.id());
+    Ok(out)
+}
+
+/// Write the job as the file the printer reads, or as `format`, slicing first when the job no
+/// longer matches the scene.
+pub(crate) fn export_print(s: &mut Session, p: &Value) -> Result<Value> {
+    let path = str_param(p, "path")?.to_owned();
+    let format = match p.get("format") {
+        None | Some(Value::Null) => s.print_config().printer.file_format,
+        Some(v) => v
+            .as_str()
+            .and_then(FileFormat::from_id)
+            .ok_or_else(|| EngineError::BadParams("`format` must be a file format's id (`ctb`, `goo`, `rgb.cws`, …)".into()))?,
+    };
+    if resin_io::printer_file::format_of_path(std::path::Path::new(&path)) != Some(format) {
+        return Err(EngineError::BadParams(format!("a {0} file name ends in {0}: {path}", format.name())));
+    }
+    export(s, &path, format, None, resin_io::ctb::DEFAULT_KEY)
+}
+
+/// Why a `format` file cannot be exported: it has no writer yet.
+fn export_refusal(format: FileFormat) -> Option<String> {
+    (!resin_io::printer_file::is_written(format)).then(|| format!("ResinSupport cannot write {} files yet", format.name()))
+}
+
+/// Write the job to `path` as a `format` file: the printer's version of it when it is the
+/// printer's format, its CTB unless `ctb_format` says which.
+fn export(s: &mut Session, path: &str, format: FileFormat, ctb_format: Option<resin_slice::CtbFormat>, key: u32) -> Result<Value> {
+    if let Some(why) = export_refusal(format) {
+        return Err(EngineError::BadParams(why));
+    }
+    let printer = &s.print_config().printer;
+    let version = if format == printer.file_format { printer.file_version } else { None };
+    let ctb_format = ctb_format.unwrap_or(printer.ctb_format);
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = (s, key, format);
+        let _ = (s, path, version, ctb_format, key);
         Err(EngineError::Failed("not supported yet: exporting to a path in the browser".into()))
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -69,9 +108,11 @@ pub(crate) fn export_ctb(s: &mut Session, p: &Value) -> Result<Value> {
             super::print_config::slice(s, &Value::Null)?;
         }
         let job = s.job().map(|j| std::sync::Arc::clone(&j.sliced)).ok_or_else(|| EngineError::Internal("no job after slicing".into()))?;
-        let opts = resin_io::CtbOptions { format, encryption_key: key, modified_minutes: resin_io::ctb::minutes_now() };
-        let bytes = resin_io::write_ctb(&job, &resin_io::ctb::Previews::plain(&job), &opts)?;
-        resin_io::write_atomic(std::path::Path::new(&path), &bytes, false).map_err(|e| EngineError::Failed(format!("{path}: {e}")))?;
+        let opts = resin_io::WriteOptions { version, ctb_format, encryption_key: key, modified_minutes: resin_io::ctb::minutes_now() };
+        let previews = resin_io::Previews::plain(&job, resin_io::printer_file::spec(format).previews);
+        let (progress, cancel) = (resin_slice::Progress::default(), resin_slice::Cancel::default());
+        let bytes = resin_io::printer_file::write(&job, &previews, format, &opts, &progress, &cancel)?;
+        resin_io::write_atomic(std::path::Path::new(path), &bytes, false).map_err(|e| EngineError::Failed(format!("{path}: {e}")))?;
         Ok(json!({ "path": path, "bytes": bytes.len(), "layers": job.layers.len(), "format": format.id() }))
     }
 }

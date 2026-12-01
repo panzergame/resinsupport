@@ -21,6 +21,7 @@ pub use resin_slice::CtbFormat;
 use resin_slice::{Cancel, PrintSettings, Progress, Run, SlicedJob, Travel};
 
 use crate::IoError;
+pub use crate::printer_file::{Preview, Previews};
 
 mod encrypted;
 pub use encrypted::{MAGIC as ENCRYPTED_MAGIC, UNSET_KEY as ENCRYPTED_UNSET_KEY, VERSION as ENCRYPTED_VERSION};
@@ -36,6 +37,8 @@ pub const LAYER_DEF_SIZE: usize = 36;
 /// The preview sizes Chitubox writes (UVtools `ThumbnailsOriginalSize`).
 pub const LARGE_PREVIEW: (u32, u32) = (400, 300);
 pub const SMALL_PREVIEW: (u32, u32) = (200, 125);
+/// The previews a CTB file holds, in [`Previews`]' order.
+pub const PREVIEWS: &[(u32, u32)] = &[LARGE_PREVIEW, SMALL_PREVIEW];
 /// mslicer's key: any nonzero one works, a fixed one keeps the output reproducible.
 pub const DEFAULT_KEY: u32 = 0x67;
 /// The file name extension.
@@ -55,8 +58,6 @@ const MAX_LAYERS: u32 = 1_000_000;
 const MAX_RESOLUTION: u32 = 32_768;
 const MAX_PREVIEW_PIXELS: u64 = 1024 * 1024;
 const MAX_NAME_BYTES: u32 = 1024;
-const PLAIN_BACKGROUND: [u8; 3] = [0x30, 0x30, 0x30];
-const PLAIN_SHAPE: [u8; 3] = [0xFF, 0xFF, 0xFF];
 
 /// What [`write_ctb`] needs besides the job.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,71 +75,12 @@ impl Default for CtbOptions {
     }
 }
 
-/// An RGB image, 8 bits a channel, row-major.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Preview {
-    pub width: u32,
-    pub height: u32,
-    pub rgb: Vec<u8>,
-}
-
-/// The two images the printer lists a file with: [`LARGE_PREVIEW`] and [`SMALL_PREVIEW`] in size.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Previews {
-    pub large: Preview,
-    pub small: Preview,
-}
-
-impl Previews {
-    /// The job seen from above, every layer at once, in white on dark grey: for when there is no
-    /// renderer to draw the scene.
-    pub fn plain(job: &SlicedJob) -> Previews {
-        Previews { large: plain_preview(job, LARGE_PREVIEW), small: plain_preview(job, SMALL_PREVIEW) }
+/// The large and the small preview, as [`PREVIEWS`] orders them.
+fn large_and_small(previews: &Previews) -> Result<(&Preview, &Preview), IoError> {
+    match previews.0.as_slice() {
+        [large, small, ..] => Ok((large, small)),
+        _ => Err(IoError::Format("a CTB file needs a large and a small preview".into())),
     }
-}
-
-/// The screen fitted into `size`, centred, with every pixel any layer lights in white.
-fn plain_preview(job: &SlicedJob, (pw, ph): (u32, u32)) -> Preview {
-    let mut rgb: Vec<u8> = PLAIN_BACKGROUND.iter().copied().cycle().take(pw as usize * ph as usize * 3).collect();
-    let (w, h) = (u64::from(job.profile.resolution_x), u64::from(job.profile.resolution_y));
-    if w == 0 || h == 0 || pw == 0 || ph == 0 {
-        return Preview { width: pw, height: ph, rgb };
-    }
-    let s = (f64::from(pw) / w as f64).min(f64::from(ph) / h as f64);
-    let iw = ((w as f64 * s).round() as u32).clamp(1, pw);
-    let ih = ((h as f64 * s).round() as u32).clamp(1, ph);
-    let (x0, y0) = ((pw - iw) / 2, (ph - ih) / 2);
-    let mut lit = vec![false; iw as usize * ih as usize];
-    for layer in &job.layers {
-        let mut at = 0u64;
-        for r in &layer.runs {
-            let (mut from, to) = (at, at.saturating_add(r.len).min(w * h));
-            at = to;
-            if r.grey == 0 {
-                continue;
-            }
-            while from < to {
-                let row = from / w;
-                let end = to.min((row + 1) * w);
-                let cy = ((row as f64 * s) as u32).min(ih - 1);
-                let cx0 = (((from - row * w) as f64 * s) as u32).min(iw - 1);
-                let cx1 = (((end - row * w) as f64 * s).ceil() as u32).clamp(cx0 + 1, iw);
-                let base = cy as usize * iw as usize;
-                if let Some(cells) = lit.get_mut(base + cx0 as usize..base + cx1 as usize) {
-                    cells.fill(true);
-                }
-                from = end;
-            }
-        }
-    }
-    for (i, _) in lit.iter().enumerate().filter(|(_, l)| **l) {
-        let (cx, cy) = (i as u32 % iw, i as u32 / iw);
-        let at = ((y0 + cy) as usize * pw as usize + (x0 + cx) as usize) * 3;
-        if let Some(px) = rgb.get_mut(at..at + 3) {
-            px.copy_from_slice(&PLAIN_SHAPE);
-        }
-    }
-    Preview { width: pw, height: ph, rgb }
 }
 
 /// The file header, at offset 0.
@@ -369,8 +311,9 @@ fn write_v2(job: &SlicedJob, previews: &Previews, opts: &CtbOptions, progress: &
         return Err(IoError::Format("the job has no layers".into()));
     }
     let pixels = u64::from(p.resolution_x) * u64::from(p.resolution_y);
-    let large = encode_preview(&previews.large)?;
-    let small = encode_preview(&previews.small)?;
+    let (large_preview, small_preview) = large_and_small(previews)?;
+    let large = encode_preview(large_preview)?;
+    let small = encode_preview(small_preview)?;
     let name = p.name.as_bytes();
 
     let large_at = HEADER_SIZE as u64;
@@ -443,8 +386,8 @@ fn write_v2(job: &SlicedJob, previews: &Previews, opts: &CtbOptions, progress: &
 
     let mut out = Vec::with_capacity(data_at as usize);
     header.write(&mut out);
-    write_preview(&mut out, &previews.large, &large);
-    write_preview(&mut out, &previews.small, &small);
+    write_preview(&mut out, large_preview, &large);
+    write_preview(&mut out, small_preview, &small);
     params.write(&mut out);
     slicer.write(&mut out);
     out.extend_from_slice(name);
@@ -1092,7 +1035,7 @@ mod tests {
 
     fn tiny_previews() -> Previews {
         let image = |w: u32, h: u32| Preview { width: w, height: h, rgb: (0..w * h * 3).map(|i| (i * 37) as u8).collect() };
-        Previews { large: image(4, 3), small: image(2, 2) }
+        Previews(vec![image(4, 3), image(2, 2)])
     }
 
     fn v2() -> CtbOptions {
@@ -1134,7 +1077,7 @@ mod tests {
         (m.bottom_lift_speed_slow, m.bottom_lift_speed_fast) = (30.0, 120.0);
         let params = |job: &SlicedJob| {
             let opts = CtbOptions { format: CtbFormat::V2, encryption_key: DEFAULT_KEY, modified_minutes: 0 };
-            let f = read_ctb(&write_ctb(job, &Previews::plain(job), &opts).unwrap()).unwrap();
+            let f = read_ctb(&write_ctb(job, &Previews::plain(job, PREVIEWS), &opts).unwrap()).unwrap();
             (f.params.lift_speed, f.params.bottom_lift_speed, f.params.retract_speed)
         };
         // Both phases in use: the lift at its slow speed, the retract at its fast one.
@@ -1153,7 +1096,7 @@ mod tests {
     fn a_job_reads_back() {
         let job = cube();
         let opts = CtbOptions { format: CtbFormat::V2, encryption_key: DEFAULT_KEY, modified_minutes: 29_000_000 };
-        let bytes = write_ctb(&job, &Previews::plain(&job), &opts).unwrap();
+        let bytes = write_ctb(&job, &Previews::plain(&job, PREVIEWS), &opts).unwrap();
         let f = read_ctb(&bytes).unwrap();
         let (p, s) = (&job.profile, &job.settings);
         let h = &f.header;
@@ -1348,9 +1291,10 @@ mod tests {
     #[test]
     fn the_plain_preview_shows_the_shape() {
         let job = cube();
-        let p = Previews::plain(&job);
+        let p = Previews::plain(&job, PREVIEWS);
         let at = |img: &Preview, x: u32, y: u32| img.rgb[((y * img.width + x) * 3) as usize];
-        for img in [&p.large, &p.small] {
+        assert_eq!(p.0.iter().map(|i| (i.width, i.height)).collect::<Vec<_>>(), PREVIEWS);
+        for img in &p.0 {
             assert_eq!(img.rgb.len() as u32, img.width * img.height * 3);
             assert_eq!(at(img, img.width / 2, img.height / 2), 0xFF, "the centred cube is white");
             assert_eq!(at(img, 0, 0), 0x30, "the corners are dark grey");
@@ -1515,7 +1459,7 @@ mod tests {
         job.settings.slicing.anti_aliasing = 4;
         job.settings.exposure.bottom_power = 200;
         let opts = CtbOptions { modified_minutes: 29_000_000, ..encrypted() };
-        let bytes = write_ctb(&job, &Previews::plain(&job), &opts).unwrap();
+        let bytes = write_ctb(&job, &Previews::plain(&job, PREVIEWS), &opts).unwrap();
         let f = read_ctb(&bytes).unwrap();
         let (p, s) = (&job.profile, &job.settings);
         let h = &f.header;
@@ -1553,7 +1497,7 @@ mod tests {
         // UVtools' order (`CTBEncryptedFile.EncodeInternally`): header, settings, previews,
         // machine name, disclaimer, resin parameters, layer pointers, layers, then the signature.
         assert_eq!((u32_at(&bytes, 4), u32_at(&bytes, 8), u32_at(&bytes, 20)), (288, 48, 32));
-        let (large, small) = (tiny_previews().large, tiny_previews().small);
+        let (large, small) = (tiny_previews().0[0].clone(), tiny_previews().0[1].clone());
         let preview_size = |p: &Preview| (PREVIEW_HEADER_SIZE + encode_preview(p).unwrap().len()) as u32;
         assert_eq!(f.header.large_preview_offset, 48 + 288);
         assert_eq!(f.header.small_preview_offset, f.header.large_preview_offset + preview_size(&large));

@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use crate::{EngineError, Session, commands, label_sites, label_triangles, route};
 use resin_geom::Vec3;
-use resin_slice::{Slicing, SlicingOverride, SolidKind};
+use resin_slice::{FileFormat, Slicing, SlicingOverride, SolidKind};
 
 fn write_cube_stl(dir: &std::path::Path) -> std::path::PathBuf {
     let s = |x: f32| x * 10.0;
@@ -534,6 +534,9 @@ fn hostile_params_never_panic() {
         json!({ "path": "/", "encryption_key": -1 }),
         json!({ "path": "plate.CTB.stl", "encryption_key": u64::MAX }),
         json!({ "path": "plate.ctb", "format": ["v2"], "printer": { "ctb_format": 2 } }),
+        json!({ "path": ".gktwo.ctb", "format": "../ctb", "printer": { "file_version": -1, "file_format": "ctb" } }),
+        json!({ "path": "plate.ctb\u{0}", "format": "CTB", "printer": { "file_version": u64::MAX } }),
+        json!({ "printer": { "file_version": "5", "file_format": null } }),
         json!({ "ids": [1, 2], "pattern": "spiral", "pairing": 3, "angle": 1e308, "diameter_ratio": -1, "max_distance": 0, "braces": "all" }),
         json!({ "ids": [u64::MAX, 0], "pattern": null, "pairing": "all", "angle": 90, "head_gap": 1e300, "foot_gap": -0.0, "braces": [u64::MAX, -1] }),
         json!({ "id": 1, "text": "x".repeat(100_000), "side": "up", "size": 1e308, "depth": -1, "margin": 1e308 }),
@@ -1012,6 +1015,7 @@ fn sample(id: &str, f: &Fixture) -> Option<Option<Value>> {
         "edit.paste" => Some(json!({})),
         "edit.redo" | "edit.undo" => None,
         "file.export_ctb" => Some(json!({ "path": f.project.with_file_name("plate.ctb"), "encryption_key": 0 })),
+        "file.export_print" => Some(json!({ "path": f.project.with_file_name("plate.ctb") })),
         "file.import_stl" => Some(json!({ "path": f.path, "fit": false, "arrange": true })),
         "file.open" => None,
         "file.save" => Some(json!({ "path": f.project.with_file_name("saved.rsup") })),
@@ -1713,6 +1717,9 @@ fn print_config_merges_validates_and_round_trips() {
         (json!({ "printer": { "resolution_x": 0 } }), "printer.resolution_x"),
         (json!({ "printer": { "mirror_x": 1 } }), "printer.mirror_x"),
         (json!({ "printer": { "ctb_format": "v3" } }), "printer.ctb_format"),
+        (json!({ "printer": { "file_version": 6 } }), "printer.file_version"),
+        (json!({ "printer": { "file_version": "5" } }), "printer.file_version"),
+        (json!({ "printer": { "file_format": "goo", "file_version": 5 } }), "printer.file_version"),
         (json!({ "printer": { "name": "n".repeat(65) } }), "printer.name"),
         (json!({ "printer": { "colour": "red" } }), "printer.colour"),
         (json!({ "layers": "thin" }), "layers"),
@@ -1781,6 +1788,15 @@ fn bundled_printers_are_picked_and_duplicated_but_never_changed() {
     assert!(read.bundled_printer().is_none());
     let (same, _) = PrintConfig::from_stored(&serde_json::to_value(PrintConfig::default()).unwrap());
     assert_eq!(same, PrintConfig::default());
+    // Stored before printers had a file version: a bundled printer still follows its preset.
+    let saturn = crate::presets::bundled::<crate::PrinterPresetKind>("Elegoo Saturn").unwrap();
+    assert_eq!(saturn.settings.file_version, Some(3));
+    let mut before = serde_json::to_value(PrintConfig::default()).unwrap();
+    before["printer"] = serde_json::to_value(saturn.settings.applied(&saturn.name)).unwrap();
+    before["printer"].as_object_mut().unwrap().remove("file_version");
+    let (read, problems) = PrintConfig::from_stored(&before);
+    assert_eq!((read.printer.name.as_str(), read.printer.file_version, problems), ("Elegoo Saturn", Some(3), vec![]));
+    assert!(read.bundled_printer().is_some());
 }
 
 /// The print settings card's presets. Saved from the print settings, which then follow them (the
@@ -2227,6 +2243,49 @@ fn exporting_writes_the_job_as_ctb() {
     s.execute("scene.clear", &json!({})).unwrap();
     assert!(s.execute("file.export_ctb", &json!({ "path": dir.join("empty.ctb") })).is_err());
     assert!(!dir.join("empty.ctb").exists());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn exporting_writes_the_file_the_printer_reads() {
+    let dir = temp_dir("export_print");
+    let mut f = fixture(&dir);
+    let s = &mut f.session;
+    let out = dir.join("plate.ctb");
+    let refused = |s: &mut Session, p: Value| matches!(s.execute("file.export_print", &p), Err(EngineError::BadParams(_)));
+    assert!(refused(s, json!({ "path": dir.join("plate.goo") })), "the printer's format is CTB");
+    assert!(refused(s, json!({ "path": dir.join("plate.gktwo.ctb") })), "GKtwo's CTB, not plain CTB");
+    assert!(refused(s, json!({ "path": out, "format": "stl" })));
+    assert!(refused(s, json!({ "path": out, "format": "goo" })), "the format named");
+    assert!(!out.exists(), "bad parameters write nothing");
+    let exported = s.execute("file.export_print", &json!({ "path": out })).unwrap();
+    assert_eq!(exported["format"], "ctb");
+    let bytes = std::fs::read(&out).unwrap();
+    assert_eq!(exported["bytes"].as_u64(), Some(bytes.len() as u64));
+    let summary = resin_io::printer_file::read(&bytes, FileFormat::CTB).unwrap();
+    assert_eq!(Some(summary.layers as u64), exported["layers"].as_u64());
+    assert_eq!(summary.previews, resin_io::ctb::PREVIEWS, "the format's previews");
+    assert_eq!(summary.version, 5, "the printer's CTB, encrypted");
+    // The printer's version is kept, but plain CTB is written as v2 until v3 to v5 are.
+    s.execute("print.configure", &json!({ "printer": { "ctb_format": "v2", "file_version": 3 } })).unwrap();
+    assert!(s.job_is_current(), "the file's version is not a slicing input");
+    assert_eq!(s.print_config().printer.file_version, Some(3));
+    s.execute("file.export_print", &json!({ "path": dir.join("upper.CTB") })).unwrap();
+    assert_eq!(resin_io::printer_file::read(&std::fs::read(dir.join("upper.CTB")).unwrap(), FileFormat::CTB).unwrap().version, 2);
+    // A printer that reads a file nothing writes yet is refused with its format's name; another
+    // format's version is dropped with the format.
+    s.execute("print.configure", &json!({ "printer": { "file_format": "goo" } })).unwrap();
+    assert_eq!(s.print_config().printer.file_version, None);
+    match s.execute("file.export_print", &json!({ "path": dir.join("plate.goo") })) {
+        Err(EngineError::BadParams(why)) => assert!(why.contains(".goo"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(!dir.join("plate.goo").exists());
+    s.execute("print.configure", &json!({ "printer": { "file_version": 51 } })).unwrap();
+    // Asked for by name, CTB is still written for it.
+    std::fs::remove_file(&out).unwrap();
+    assert_eq!(s.execute("file.export_print", &json!({ "path": out, "format": "ctb" })).unwrap()["format"], "ctb");
+    assert!(out.exists());
     std::fs::remove_dir_all(dir).ok();
 }
 

@@ -75,7 +75,8 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 ### Choose the file format the printer reads
 **As a** maker, **I want** to pick CTB v2 or encrypted CTB v5, **so that** my printer's firmware accepts the file.
 - Printer tab › File format, by extension (`.ctb`, `.goo`, `.cxdlp`, `.pwmx`, …); with `.ctb`, CTB format: encrypted v5 is the default.
-- Only CTB is exported yet: with another file format, Export CTB is dimmed and says why, and `file.export_ctb` refuses.
+- The bundled printers carry the version of their file UVtools gives them (`printer.file_version`: CTB v3, GOO V5.1, Anycubic 516, …); a format changed drops it. Plain CTB is still written as v2 whatever the version says.
+- Only CTB is exported yet: with another file format, Export Print File is dimmed and says why, and `file.export_print` refuses.
 
 **Not yet**
 - **As a** maker, **I want** portrait screens, gamma or exposure remapping, and XY/Z scale correction, **so that** dimensions come out right on my machine.
@@ -258,10 +259,11 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 ## Export
 
 ### Write a file for the printer
-**As a** maker, **I want** to export the sliced plate as a CTB file with previews, **so that** I can put it on a USB stick and print.
-- Ctrl+E, the File menu, or Slice edition's ribbon; CTB v2 or encrypted v5; previews drawn by the renderer.
+**As a** maker, **I want** to export the sliced plate as the file my printer reads, with previews, **so that** I can put it on a USB stick and print.
+- Ctrl+E, the File menu, or Slice edition's ribbon (Export Print File); the save dialog names the printer's format and adds its extension; previews drawn by the renderer in the sizes the format holds.
+- Written yet: CTB, v2 or encrypted v5. Every other format is dimmed with its reason.
 - Checked against UVtools 7.1.2, which reads the files back with the same settings and layers.
-- Command: `file.export_ctb`
+- Commands: `file.export_print` (the printer's format, or one named), `file.export_ctb` (a CTB with its key)
 
 **Not yet**
 - **As a** Saturn 2 owner, **I want** confirmation that the printer lists, shows and prints the exported files.
