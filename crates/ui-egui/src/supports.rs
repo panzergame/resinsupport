@@ -4,7 +4,8 @@
 //! above it), one on a brace's strut the brace
 //! (Shift toggles), Delete removes the selected supports and braces; a drag from empty space selects with a box (`box_select`). A double press
 //! on a tip starts placing branches from that support's head: each press on a model's surface
-//! places a branch's tip (`support.add` with its `parent`) until Esc. A
+//! places a branch's tip (`support.add` with its `parent`) until Esc; meanwhile only the models'
+//! surface is picked, so a press over a support reaches the model behind it. A
 //! selected support shows a handle on its tip's contact: a press on it hides the tip, and the next
 //! press on a model's surface puts the tip there (`support.move_tip`), any other press or Esc
 //! puts it back. Selected joints and segments carry the Move arrows, always there in Support
@@ -322,7 +323,7 @@ fn part_param(id: u64, part: SupportPart) -> Value {
     }
 }
 
-/// While a tip is moved, the surface alone. Otherwise a contact handle, then a selected joint's
+/// While a tip is moved or a branch placed, the surface alone. Otherwise a contact handle, then a selected joint's
 /// handle, win over everything: they are drawn over everything. Otherwise the nearest of a
 /// support's solids and the models' surface; a support wins when the ray reaches it first, or
 /// within the tip's radius past the surface (the tip is half buried).
@@ -340,9 +341,9 @@ fn pick(app: &ResinApp, proj: &Proj, p: Pos2) -> Option<Hover> {
         let normal = scene.model(model).and_then(|m| m.face_normal(h.triangle)).unwrap_or(-d);
         Hover::Surface { model, point: h.point, normal }
     };
-    // Its own hidden tip must not stand in the way; nor may a tip under a line's other end, nor
-    // any support while seeing through them.
-    if moving(app).is_some() || crate::support_line::placing(app) || app.supports.see_through {
+    // Its own hidden tip must not stand in the way; nor may a tip under a line's other end or a
+    // branch's, nor any support while seeing through them.
+    if moving(app).is_some() || branching(app).is_some() || crate::support_line::placing(app) || app.supports.see_through {
         return surface.map(on_surface);
     }
     let handle = tip_handles(app).into_iter().filter_map(|(id, c, r)| resin_engine::geom::ray_sphere(o, d, c, r).map(|t| (id, t)));
@@ -461,7 +462,9 @@ mod tests {
         assert!(app.session.scene.selected.contains(&id));
         press(&mut app, tip, 1.15);
         assert_eq!(branching(&app), Some(id));
-        assert_eq!(tip_preview(&app), None, "nothing over the model yet");
+        // The pointer is still over the parent's tip, which takes no pick now: the model behind it does.
+        assert!(matches!(app.supports.hover, Some(Hover::Surface { .. })), "{:?}", app.supports.hover);
+        assert!(tip_preview(&app).is_some_and(|(a, _)| (a - Vec3::new(5.0, 5.0, 10.0)).len() < 1e-6), "{:?}", tip_preview(&app));
         let depth = app.session.undo_depth();
         press(&mut app, surface, 2.0);
         let all = app.session.scene.supports();

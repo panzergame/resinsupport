@@ -158,6 +158,7 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 ### Branch from a support
 **As a** maker, **I want** several tips to share one body, **so that** a cluster of points uses less resin and leaves fewer marks.
 - Double-press a tip, then each press on a surface adds a tip to that support's head, until Esc.
+- While branching, only the models' surface is picked: a press over an existing support places the branch on the model behind it.
 - Any tip can be deleted; the body goes with the last one.
 
 ### Move a tip
