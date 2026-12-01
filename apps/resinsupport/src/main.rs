@@ -1,5 +1,6 @@
 //! ResinSupport desktop app: reads the command line, opens the window and hands it to the egui
 //! front end.
+#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 use std::ffi::OsString;
@@ -69,6 +70,31 @@ fn usable(files: Vec<PathBuf>) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The reverse-DNS id: the Wayland app_id and X11 class, which desktops match to the installed
+/// `.desktop` entry and its icon (`assets/platforms/linux`, `packaging/env.sh`).
+const APP_ID: &str = "io.github.panzergame.resinsupport";
+
+fn viewport() -> eframe::egui::ViewportBuilder {
+    let builder = eframe::egui::ViewportBuilder::default()
+        .with_title("ResinSupport")
+        .with_app_id(APP_ID)
+        .with_inner_size([1280.0, 800.0])
+        .with_drag_and_drop(true);
+    // macOS takes the bundle's icon (`assets/platforms/macos`); elsewhere a window from `cargo run`
+    // has no installed entry to take it from.
+    #[cfg(not(target_os = "macos"))]
+    let builder = match eframe::icon_data::from_png_bytes(include_bytes!(
+        "../../../assets/icons/app/linux/hicolor/256x256/apps/io.github.panzergame.resinsupport.png"
+    )) {
+        Ok(icon) => builder.with_icon(std::sync::Arc::new(icon)),
+        Err(e) => {
+            log::warn!("app icon: {e}");
+            builder
+        }
+    };
+    builder
+}
+
 fn main() -> ExitCode {
     // A broken Vulkan driver logs warnings on every start while wgpu falls back to another one.
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,wgpu_hal=error")).init();
@@ -88,7 +114,10 @@ fn main() -> ExitCode {
         }
     };
     let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default().with_title("ResinSupport").with_inner_size([1280.0, 800.0]).with_drag_and_drop(true),
+        viewport: viewport(),
+        // eframe would otherwise key its storage on the app id; the preferences stay where
+        // releases before the app id kept them.
+        persistence_path: eframe::storage_dir("ResinSupport").map(|d| d.join("app.ron")),
         // The viewport pipelines are built for this depth buffer and sample count.
         depth_buffer: resin_ui_egui::DEPTH_BITS,
         multisampling: resin_ui_egui::MSAA_SAMPLES,

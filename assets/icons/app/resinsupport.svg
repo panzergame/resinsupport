@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- ResinSupport app icon master (original artwork, GPL-3.0-or-later): a resin part standing on
+     its supports on the build plate. packaging/icons.sh exports it to every platform's format. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#34306a"/>
+      <stop offset="1" stop-color="#16152e"/>
+    </linearGradient>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d4d9e4"/>
+      <stop offset="1" stop-color="#8d95a8"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#tile)"/>
+  <g fill="#f7b844">
+    <path d="M82 124 l4 0 l5 16 l0 60 l-14 0 l0 -60 z"/>
+    <path d="M126 148 l4 0 l5 14 l0 38 l-14 0 l0 -38 z"/>
+    <path d="M170 124 l4 0 l5 16 l0 60 l-14 0 l0 -60 z"/>
+  </g>
+  <rect x="44" y="198" width="168" height="18" rx="5" fill="url(#plate)"/>
+  <path d="M128 36 L182 64 L128 92 L74 64 Z" fill="#ffd98a"/>
+  <path d="M74 64 L128 92 L128 150 L74 122 Z" fill="#f5a524"/>
+  <path d="M182 64 L128 92 L128 150 L182 122 Z" fill="#c9750c"/>
+</svg>
