@@ -21,6 +21,7 @@ mod layout;
 mod list;
 mod menu;
 mod preset_row;
+mod search;
 mod section;
 mod status;
 mod tip;
@@ -37,6 +38,7 @@ pub use layout::{StatusTone, action_row, caption, hint, row, scope, sized_row, s
 pub use list::{BrowserRow, BrowserRowResponse, RenameEnd, browser_row, rename_row};
 pub use menu::{MenuItem, menu_list, menu_separator};
 pub use preset_row::{PresetAction, PresetRow, PresetRowState, PresetRows};
+pub use search::{SearchChoice, SearchList, search_dropdown};
 pub use section::section;
 pub use status::progress;
 pub use tip::Tip;

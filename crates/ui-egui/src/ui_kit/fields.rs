@@ -102,20 +102,36 @@ fn dropdown_arrow(t: Tokens) -> impl FnOnce(&Ui, egui::Rect, &egui::style::Widge
 /// A drop-down across the control column showing `current`; `add` lays out its entries (with
 /// [`dropdown_item`]). Esc closes an open list without reaching the card.
 pub fn dropdown_menu(ui: &mut Ui, t: &Tokens, id: impl std::hash::Hash + std::fmt::Debug, current: &str, add: impl FnOnce(&mut Ui)) -> Response {
+    dropdown_menu_with(ui, t, id, current, egui::PopupCloseBehavior::CloseOnClick, add)
+}
+
+/// [`dropdown_menu`], its list closing as `close` says: on a click outside only, for a list with a
+/// field in it.
+pub(super) fn dropdown_menu_with(
+    ui: &mut Ui,
+    t: &Tokens,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    current: &str,
+    close: egui::PopupCloseBehavior,
+    add: impl FnOnce(&mut Ui),
+) -> Response {
     let width = ui.available_width().max(0.0);
     let mut list_layer = None;
-    let popup =
-        egui::ComboBox::from_id_salt(id).width(width).height(SPACE_24 * 14.0).selected_text(current).truncate().icon(dropdown_arrow(*t)).show_ui(
-            ui,
-            |ui| {
-                // The open list's own node (egui's area widget): a list box named as the drop-down is.
-                let list = ui.layer_id().id.with("move");
-                ui.ctx().accesskit_node_builder(list, |node| node.set_role(egui::accesskit::Role::ListBox));
-                super::layout::named_by_row(ui.ctx(), list);
-                list_layer = Some(ui.layer_id());
-                add(ui)
-            },
-        );
+    let popup = egui::ComboBox::from_id_salt(id)
+        .width(width)
+        .height(SPACE_24 * 14.0)
+        .selected_text(current)
+        .truncate()
+        .icon(dropdown_arrow(*t))
+        .close_behavior(close)
+        .show_ui(ui, |ui| {
+            // The open list's own node (egui's area widget): a list box named as the drop-down is.
+            let list = ui.layer_id().id.with("move");
+            ui.ctx().accesskit_node_builder(list, |node| node.set_role(egui::accesskit::Role::ListBox));
+            super::layout::named_by_row(ui.ctx(), list);
+            list_layer = Some(ui.layer_id());
+            add(ui)
+        });
     if let Some(layer) = list_layer {
         super::layout::named_by_row_in_layer(ui.ctx(), layer);
     }

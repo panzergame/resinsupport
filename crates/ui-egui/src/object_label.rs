@@ -108,21 +108,18 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
         buttons: Buttons::CloseOnly,
     };
     let action = card.show(ctx, &t, |ui| {
-        ui_kit::section(ui, &t, "label_preset", i18n::tr("ui.section.preset"), true, |ui| {
-            let row = PresetRow {
-                row: PRESET_ROW,
-                label: i18n::tr("tool.label.preset"),
-                tip: i18n::tr("tool.label.preset_tip"),
-                names: &names,
-                bundled: &[],
-                bundled_caption: "",
-                followed: label.preset.as_deref(),
-                none: true,
-            };
-            preset_action = row.show(ui, &t, rows.state(PRESET_ROW));
-            if names.is_empty() {
-                return;
-            }
+        let row = PresetRow {
+            row: PRESET_ROW,
+            label: i18n::tr("tool.label.preset"),
+            tip: i18n::tr("tool.label.preset_tip"),
+            names: &names,
+            bundled: &[],
+            own_caption: "",
+            search_hint: i18n::tr("tool.label.preset_search"),
+            followed: label.preset.as_deref(),
+        };
+        preset_action = row.show(ui, &t, rows.state(PRESET_ROW));
+        if !names.is_empty() {
             ui_kit::row(ui, &t, i18n::tr("tool.label.size"), |ui| {
                 ui_kit::number_field(ui, &mut size, LABEL_SIZE_RANGE, 0.1, " mm", 2).tip(i18n::tr("tool.label.size_tip"));
             });
@@ -132,17 +129,17 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
             ui_kit::row(ui, &t, i18n::tr("tool.label.margin"), |ui| {
                 ui_kit::number_field(ui, &mut margin, LABEL_MARGIN_RANGE, 0.05, " mm", 2).tip(i18n::tr("tool.label.margin_tip"));
             });
-        });
-        ui_kit::section(ui, &t, "label_options", i18n::tr("ui.section.options"), true, |ui| {
-            ui_kit::row(ui, &t, i18n::tr("tool.label.side"), |ui| {
-                let names = SIDES.map(i18n::tr);
-                ui_kit::segmented(ui, &t, &mut side, &names);
+            ui_kit::section(ui, &t, "label_options", i18n::tr("ui.section.options"), true, |ui| {
+                ui_kit::row(ui, &t, i18n::tr("tool.label.side"), |ui| {
+                    let names = SIDES.map(i18n::tr);
+                    ui_kit::segmented(ui, &t, &mut side, &names);
+                });
+                ui_kit::multiline_text_field(ui, &t, i18n::tr("tool.label.text"), &mut text);
+                if let Some(why) = &why_not {
+                    ui_kit::status_line(ui, &t, why, ui_kit::StatusTone::Warning);
+                }
             });
-            ui_kit::multiline_text_field(ui, &t, i18n::tr("tool.label.text"), &mut text);
-            if let Some(why) = &why_not {
-                ui_kit::status_line(ui, &t, why, ui_kit::StatusTone::Warning);
-            }
-        });
+        }
         delete = ui_kit::action_row(ui, &t, i18n::tr("tool.label.delete")).tip(i18n::tr("tool.label.delete_tip")).clicked();
     });
     app.preset_rows = rows;
@@ -331,7 +328,9 @@ mod tests {
         // The card's first frame only sizes it.
         frame(&ctx, &mut app);
         frame(&ctx, &mut app);
-        // No preset yet: Create preset, in the drop-down's place, names a new one as typed.
+        // No preset yet: Create preset alone, in the drop-down's place, names a new one as typed.
+        let height = |ctx: &egui::Context| ctx.memory(|m| m.area_rect(egui::Id::new(CARD_ID))).map_or(0.0, |r| r.height());
+        let empty = height(&ctx);
         let create = row(&app).combo.unwrap();
         frame_with(&ctx, &mut app, click(create.center()));
         assert!(row(&app).editing(), "the name field is open");
@@ -341,6 +340,9 @@ mod tests {
         assert!(!row(&app).editing());
         assert_eq!(preset_of(&app, a).as_deref(), Some("Cal"), "trimmed, and followed");
         assert_eq!(names(&app), ["Cal"], "kept in the preferences");
+        frame(&ctx, &mut app);
+        frame(&ctx, &mut app);
+        assert!(height(&ctx) > empty + 4.0 * CONTROL_HEIGHT, "the fields show once there is a preset: {} then {}", empty, height(&ctx));
         let again = ResinApp::build(app.prefs.clone(), &[]);
         assert_eq!(again.session.presets(), &app.prefs.presets, "back at the next start");
 
@@ -435,7 +437,7 @@ mod tests {
             "ui.preset.delete_title",
             "ui.preset.duplicate_tip",
             "ui.preset.missing",
-            "ui.preset.none",
+            "ui.preset.choose",
             "ui.preset.rename_hint",
             "ui.preset.restore_tip",
             "ui.preset.save_tip",

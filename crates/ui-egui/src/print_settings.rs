@@ -61,13 +61,20 @@ pub(crate) const CARD_ID: &str = "print_settings";
 struct PresetKindRow {
     row: &'static str,
     tip: &'static str,
+    search_hint: &'static str,
     groups: &'static [&'static str],
 }
 
-const PRINTER_PRESETS: PresetKindRow = PresetKindRow { row: "printer", tip: "printing.preset.printer_tip", groups: &["printer"] };
-const SLICING_PRESETS: PresetKindRow =
-    PresetKindRow { row: "slicing", tip: "printing.preset.slicing_tip", groups: &["layers", "exposure", "motion", "slicing"] };
-const RESIN_PRESETS: PresetKindRow = PresetKindRow { row: "resin", tip: "printing.preset.resin_tip", groups: &["estimates"] };
+const PRINTER_PRESETS: PresetKindRow =
+    PresetKindRow { row: "printer", tip: "printing.preset.printer_tip", search_hint: "printing.preset.search_printer", groups: &["printer"] };
+const SLICING_PRESETS: PresetKindRow = PresetKindRow {
+    row: "slicing",
+    tip: "printing.preset.slicing_tip",
+    search_hint: "printing.preset.search_slicing",
+    groups: &["layers", "exposure", "motion", "slicing"],
+};
+const RESIN_PRESETS: PresetKindRow =
+    PresetKindRow { row: "resin", tip: "printing.preset.resin_tip", search_hint: "printing.preset.search_resin", groups: &["estimates"] };
 const PRESET_ROWS: [&PresetKindRow; 3] = [&PRINTER_PRESETS, &SLICING_PRESETS, &RESIN_PRESETS];
 
 impl PresetKindRow {
@@ -97,9 +104,9 @@ impl PresetKindRow {
             tip: i18n::tr(self.tip),
             names,
             bundled: self.bundled(),
-            bundled_caption: i18n::tr("printing.preset.bundled"),
+            own_caption: i18n::tr("printing.preset.own"),
+            search_hint: i18n::tr(self.search_hint),
             followed,
-            none: self.row != "printer",
         };
         row.show(ui, t, rows.state(self.row))
     }
