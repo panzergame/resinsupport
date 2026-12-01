@@ -28,7 +28,7 @@ use crate::label_presets::LabelPresets;
 use crate::print_presets::{PrinterPresets, ResinPresets, SlicingPresets};
 use crate::{EngineError, Result, Session};
 
-/// The most presets of one kind.
+/// The most presets of one kind, besides the bundled ones.
 pub const MAX_PRESETS: usize = 64;
 
 /// A kind of preset: what one holds.
@@ -36,9 +36,19 @@ pub trait PresetKind: 'static {
     /// The kind's name: its key in [`PresetLibraries`]' stored form, its commands' area's name.
     const KIND: &'static str;
     /// What a preset sets, stored beside its name.
-    type Settings: Clone + Debug + PartialEq + Serialize + DeserializeOwned;
+    type Settings: Clone + Debug + PartialEq + Serialize + DeserializeOwned + 'static;
     /// Why `settings` cannot be a preset's, if they cannot.
     fn check(settings: &Self::Settings) -> std::result::Result<(), String>;
+    /// The presets the kind comes with, sorted by name: read-only, never stored, offered beside
+    /// the library, their names no library preset's.
+    fn bundled() -> &'static [Preset<Self::Settings>] {
+        &[]
+    }
+}
+
+/// Kind `K`'s bundled preset called `name`, ignoring case.
+pub fn bundled<K: PresetKind>(name: &str) -> Option<&'static Preset<K::Settings>> {
+    K::bundled().iter().find(|p| p.named(name))
 }
 
 /// What follows a kind of preset, in the session: the half of a kind the commands need.
@@ -93,12 +103,17 @@ impl<K: PresetKind> Presets<K> {
         self.0.iter().find(|p| p.named(name))
     }
 
+    /// The preset called `name`, the library's or a bundled one.
+    pub fn find_any(&self, name: &str) -> Option<&Preset<K::Settings>> {
+        self.find(name).or_else(|| bundled::<K>(name))
+    }
+
     /// Add `preset`, refused when it does not validate, its name is taken or there are
-    /// [`MAX_PRESETS`] already.
+    /// [`MAX_PRESETS`] already; a bundled preset's name is taken.
     pub(crate) fn add(&mut self, preset: Preset<K::Settings>) -> Result<()> {
         validate::<K>(&preset)?;
-        if self.find(&preset.name).is_some() {
-            return Err(EngineError::BadParams(format!("there is a {} preset named {} already", K::KIND, preset.name)));
+        if self.find(&preset.name).is_some() || bundled::<K>(&preset.name).is_some() {
+            return Err(taken::<K>(&preset.name));
         }
         if self.0.len() >= MAX_PRESETS {
             return Err(EngineError::BadParams(format!("there can be at most {MAX_PRESETS} {} presets", K::KIND)));
@@ -121,8 +136,8 @@ impl<K: PresetKind> Presets<K> {
     pub(crate) fn rename(&mut self, old: &str, new: &str) -> Result<Preset<K::Settings>> {
         check_preset_name(new).map_err(EngineError::BadParams)?;
         let i = self.0.iter().position(|p| p.named(old)).ok_or_else(|| missing::<K>(old))?;
-        if self.0.iter().enumerate().any(|(j, p)| j != i && p.named(new)) {
-            return Err(EngineError::BadParams(format!("there is a {} preset named {new} already", K::KIND)));
+        if self.0.iter().enumerate().any(|(j, p)| j != i && p.named(new)) || bundled::<K>(new).is_some() {
+            return Err(taken::<K>(new));
         }
         let mut renamed = self.0.remove(i);
         renamed.name = new.into();
@@ -150,7 +165,8 @@ impl<K: PresetKind> Presets<K> {
     /// Presets read leniently from storage, and what could not be read, under `path`
     /// (`presets.label.3` for the fourth row), which was left out: a row that does not read or
     /// validate, a name taken by an earlier row, rows past [`MAX_PRESETS`]. Unknown keys in a row
-    /// are ignored.
+    /// are ignored. A row named as a bundled preset is left out when it has its settings, and
+    /// called "`name` (copy)" when it has others.
     pub fn from_stored(v: &Value, path: &str) -> (Self, Vec<String>) {
         let mut presets = Self::default();
         let mut problems = Vec::new();
@@ -162,7 +178,16 @@ impl<K: PresetKind> Presets<K> {
         };
         for (i, row) in rows.iter().enumerate() {
             let read = serde_json::from_value::<Preset<K::Settings>>(row.clone()).map_err(|e| EngineError::BadParams(e.to_string()));
-            if read.and_then(|p| presets.add(p)).is_err() {
+            let read = read.map(|mut p| {
+                // Stored before the kind bundled a preset of its name: the same is the bundled one.
+                match bundled::<K>(&p.name) {
+                    Some(b) if b.settings == p.settings => return None,
+                    Some(_) => p.name = format!("{} (copy)", p.name),
+                    None => {}
+                }
+                Some(p)
+            });
+            if read.and_then(|p| p.map_or(Ok(()), |p| presets.add(p))).is_err() {
                 problems.push(format!("{path}.{i}"));
             }
         }
@@ -178,7 +203,22 @@ fn validate<K: PresetKind>(p: &Preset<K::Settings>) -> Result<()> {
     check_preset_name(&p.name).and_then(|()| K::check(&p.settings)).map_err(EngineError::BadParams)
 }
 
+fn taken<K: PresetKind>(name: &str) -> EngineError {
+    match bundled::<K>(name) {
+        Some(b) => EngineError::BadParams(format!("{} is a bundled {} preset's name", b.name, K::KIND)),
+        None => EngineError::BadParams(format!("there is a {} preset named {name} already", K::KIND)),
+    }
+}
+
+/// Why the bundled preset `b` cannot be changed.
+fn read_only<K: PresetKind>(b: &Preset<K::Settings>) -> EngineError {
+    EngineError::BadParams(format!("{} is a bundled {} preset, read-only: duplicate it to change it", b.name, K::KIND))
+}
+
 fn missing<K: PresetKind>(name: &str) -> EngineError {
+    if let Some(b) = bundled::<K>(name) {
+        return read_only::<K>(b);
+    }
     EngineError::BadParams(format!("there is no {} preset named {name}", K::KIND))
 }
 
@@ -216,6 +256,9 @@ impl<K: PresetKind> Serialize for Presets<K> {
 /// not, and every other follower with it: what a follower's edit does. The ids of the other
 /// followers that changed.
 pub(crate) fn edited<K: Follow>(s: &mut Session, follows: Option<&str>, settings: &K::Settings) -> Result<Vec<u64>> {
+    if let Some(b) = follows.and_then(bundled::<K>) {
+        return if b.settings == *settings { Ok(Vec::new()) } else { Err(read_only::<K>(b)) };
+    }
     let Some(preset) = follows.and_then(|n| K::library(s).find(n)) else { return Ok(Vec::new()) };
     if preset.settings == *settings {
         return Ok(Vec::new());

@@ -37,6 +37,13 @@ pub(crate) fn export_ctb(s: &mut Session, p: &Value) -> Result<Value> {
     if !resin_io::ctb::is_ctb_path(std::path::Path::new(&path)) {
         return Err(EngineError::BadParams(format!("a CTB file name ends in .{}: {path}", resin_io::ctb::EXTENSION)));
     }
+    let printer = &s.print_config().printer;
+    if printer.file_format != resin_slice::FileFormat::CTB {
+        return Err(EngineError::BadParams(format!(
+            "the printer reads {} files, which ResinSupport cannot write yet: pick a printer that reads CTB",
+            printer.file_format.name()
+        )));
+    }
     let key = match p.get("encryption_key") {
         None | Some(Value::Null) => resin_io::ctb::DEFAULT_KEY,
         Some(v) => v

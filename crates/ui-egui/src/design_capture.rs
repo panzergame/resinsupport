@@ -422,7 +422,9 @@ fn screens() -> Vec<(String, Setup)> {
         ("slice-dropdown".into(), |d| slice_scene(d) && d.click("dropdown", None)),
         ("slice-printer-presets".into(), |d| {
             slice_scene(d)
-                && ["ELEGOO SATURN 2", "Saturn 4 Ultra"].iter().all(|name| d.app.run("printer.preset.save", json!({ "name": name })).is_some())
+                // The bundled printers and one of the user's own; the default printer's name is a
+                // bundled printer's already.
+                && d.app.run("printer.preset.save", json!({ "name": "Saturn 4 Ultra" })).is_some()
                 && d.click("dropdown", None)
         }),
         ("slice-object".into(), |d| {

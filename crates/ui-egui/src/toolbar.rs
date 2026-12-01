@@ -135,7 +135,7 @@ impl Cmd {
             Cmd::SliceNow => state(None, None, false),
             Cmd::CancelSlice => state(None, (!app.slicer.is_running()).then_some("reason.not_slicing"), false),
             #[cfg(not(target_arch = "wasm32"))]
-            Cmd::ExportCtb => state(Some("Ctrl+E"), need_shown, false),
+            Cmd::ExportCtb => state(Some("Ctrl+E"), need_shown.or(app.export_refusal()), false),
             #[cfg(target_arch = "wasm32")]
             Cmd::ExportCtb => state(None, Some("reason.export_desktop"), false),
             Cmd::Preview3d => state(None, None, !layer_preview::active(app) || !app.preview.flat),
@@ -333,7 +333,8 @@ fn file_menu(app: &mut ResinApp, ui: &mut Ui, t: &Tokens) {
             if MenuItem::new(i18n::tr("menu.save_as")).shortcut(&shortcut(ui, &crate::SAVE_AS)).show(ui, t).clicked() {
                 app.save_project(true);
             }
-            if MenuItem::new(i18n::tr("menu.export_ctb")).shortcut(&shortcut(ui, &crate::EXPORT_CTB)).enabled(has_shown).show(ui, t).clicked() {
+            let exportable = has_shown && app.export_refusal().is_none();
+            if MenuItem::new(i18n::tr("menu.export_ctb")).shortcut(&shortcut(ui, &crate::EXPORT_CTB)).enabled(exportable).show(ui, t).clicked() {
                 app.export_dialog();
             }
             ui_kit::menu_separator(ui, t);

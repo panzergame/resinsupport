@@ -114,6 +114,8 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
                 label: i18n::tr("tool.label.preset"),
                 tip: i18n::tr("tool.label.preset_tip"),
                 names: &names,
+                bundled: &[],
+                bundled_caption: "",
                 followed: label.preset.as_deref(),
                 none: true,
             };

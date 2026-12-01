@@ -1,6 +1,7 @@
 //! A card's Preset row, for every kind of preset ([`resin_engine::PresetKind`]): a drop-down of
-//! the user's presets (and None, for a kind that can follow none), then Duplicate (the copy icon)
-//! and Delete (the delete icon). While the user has no preset of the kind, Create preset (the
+//! the user's presets (and None, for a kind that can follow none), then the kind's bundled ones
+//! under a caption, read-only, then Duplicate (the copy icon) and Delete (the delete icon). The
+//! list scrolls to the preset followed as it opens. While the user has no preset of the kind, Create preset (the
 //! plus icon) takes the row's place, naming the first one, which the card makes from the kind's
 //! built-in settings; a card shows nothing else of the kind's settings until then. A double click on the drop-down renames the preset
 //! followed in place; Duplicate and Create preset name a new preset in the same place, from what
@@ -18,7 +19,7 @@ use egui::{Rect, Ui, vec2};
 use resin_engine::geom::{MAX_PRESET_NAME, same_preset_name};
 
 use super::fields::{dropdown_item, dropdown_menu, text_input};
-use super::{Action, Confirm, StatusTone, icon_button, icon_label_button, row, status_line};
+use super::{Action, Confirm, StatusTone, hint, icon_button, icon_label_button, menu_separator, row, status_line};
 use crate::i18n;
 use crate::theme::Tokens;
 use crate::theme::metrics::{CONTROL_HEIGHT, SPACE_4};
@@ -47,6 +48,9 @@ pub struct PresetRowState {
     confirm_delete: Option<String>,
     /// Where the drop-down, or Create preset, was last drawn (tests click round it).
     pub(crate) combo: Option<Rect>,
+    /// Whether the drop-down's list was open last frame: it scrolls to the preset followed as it
+    /// opens.
+    list_open: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -100,6 +104,10 @@ pub struct PresetRow<'a> {
     pub tip: &'a str,
     /// The presets' names, as the library sorts them.
     pub names: &'a [String],
+    /// The kind's bundled presets' names, listed after the user's under `bundled_caption`: picked
+    /// and duplicated, never renamed or deleted.
+    pub bundled: &'a [String],
+    pub bundled_caption: &'a str,
     /// The name the card's target follows, whether or not it is in `names`.
     pub followed: Option<&'a str>,
     /// Whether the drop-down offers None: false for a kind something always follows (the
@@ -109,10 +117,12 @@ pub struct PresetRow<'a> {
 
 impl PresetRow<'_> {
     pub fn show(self, ui: &mut Ui, t: &Tokens, state: &mut PresetRowState) -> Option<PresetAction> {
-        let known = self.followed.and_then(|f| self.names.iter().find(|n| same_preset_name(n, f)));
+        let own = self.followed.and_then(|f| self.names.iter().find(|n| same_preset_name(n, f)));
+        let bundled = self.followed.and_then(|f| self.bundled.iter().find(|n| same_preset_name(n, f))).filter(|_| own.is_none());
+        let known = own.or(bundled);
         let mut action = None;
         let mut taken = false;
-        let empty = self.names.is_empty();
+        let empty = self.names.is_empty() && self.bundled.is_empty();
         row(ui, t, self.label, |ui| {
             ui.spacing_mut().item_spacing.x = SPACE_4;
             let width = if empty { ui.available_width() } else { (ui.available_width() - 2.0 * (CONTROL_HEIGHT + SPACE_4)).max(CONTROL_HEIGHT) };
@@ -133,9 +143,10 @@ impl PresetRow<'_> {
                     }
                 }
                 None => {
-                    let combo = self.combo(ui, t, width, known, &mut action);
+                    let combo = self.combo(ui, t, width, known, bundled.is_some(), !state.list_open, &mut action);
                     state.combo = Some(combo.rect);
-                    if let Some(name) = known.filter(|_| combo.double_clicked()) {
+                    state.list_open = egui::Popup::is_id_open(ui.ctx(), combo.id.with("popup"));
+                    if let Some(name) = own.filter(|_| combo.double_clicked()) {
                         egui::Popup::close_id(ui.ctx(), combo.id.with("popup"));
                         state.editing = Some(Editing { from: Some(name.clone()), create: false, name: name.clone(), fresh: true });
                         action = None;
@@ -153,8 +164,9 @@ impl PresetRow<'_> {
             if icon_button(ui, t, "copy", duplicate_tip, true).clicked() {
                 state.editing = Some(Editing { from: None, create: false, name: suggested, fresh: true });
             }
-            if icon_button(ui, t, "delete", i18n::tr("ui.preset.delete_tip"), known.is_some()).clicked() {
-                state.confirm_delete = known.cloned();
+            let delete_tip = if bundled.is_some() { i18n::tr("ui.preset.bundled_delete_tip") } else { i18n::tr("ui.preset.delete_tip") };
+            if icon_button(ui, t, "delete", delete_tip, own.is_some()).clicked() {
+                state.confirm_delete = own.cloned();
             }
         });
         if taken {
@@ -181,7 +193,18 @@ impl PresetRow<'_> {
         action
     }
 
-    fn combo(&self, ui: &mut Ui, t: &Tokens, width: f32, known: Option<&String>, action: &mut Option<PresetAction>) -> egui::Response {
+    /// `opening`: the list was shut last frame, so it scrolls to `known` if it opens now.
+    #[allow(clippy::too_many_arguments)]
+    fn combo(
+        &self,
+        ui: &mut Ui,
+        t: &Tokens,
+        width: f32,
+        known: Option<&String>,
+        known_bundled: bool,
+        opening: bool,
+        action: &mut Option<PresetAction>,
+    ) -> egui::Response {
         let shown = match (known, self.followed) {
             (Some(name), _) => name.clone(),
             (None, Some(missing)) => i18n::format("ui.preset.missing", &[("name", &missing)]),
@@ -196,15 +219,36 @@ impl PresetRow<'_> {
                     if self.none && dropdown_item(ui, self.followed.is_none(), i18n::tr("ui.preset.none")).clicked() {
                         *action = Some(PresetAction::Pick(None));
                     }
-                    for name in self.names {
-                        if dropdown_item(ui, known == Some(name), name).clicked() {
+                    let mut item = |ui: &mut Ui, name: &String| {
+                        let selected = known == Some(name);
+                        let response = dropdown_item(ui, selected, name);
+                        if selected && opening {
+                            response.scroll_to_me(Some(egui::Align::Center));
+                        }
+                        if response.clicked() {
                             *action = Some(PresetAction::Pick(Some(name.clone())));
+                        }
+                    };
+                    for name in self.names {
+                        item(ui, name);
+                    }
+                    if !self.bundled.is_empty() {
+                        if !self.names.is_empty() || self.none {
+                            menu_separator(ui, t);
+                        }
+                        hint(ui, t, self.bundled_caption);
+                        for name in self.bundled {
+                            item(ui, name);
                         }
                     }
                 })
             })
             .inner;
-        let tip = if known.is_some() { format!("{}\n{}", self.tip, i18n::tr("ui.preset.rename_hint")) } else { self.tip.to_string() };
+        let tip = match known {
+            Some(_) if known_bundled => format!("{}\n{}", self.tip, i18n::tr("ui.preset.bundled_tip")),
+            Some(_) => format!("{}\n{}", self.tip, i18n::tr("ui.preset.rename_hint")),
+            None => self.tip.to_string(),
+        };
         response.on_hover_text(tip)
     }
 
@@ -226,7 +270,8 @@ impl PresetRow<'_> {
             output.state.store(ui.ctx(), id);
         }
         let name = editing.name.trim().to_string();
-        let taken = self.names.iter().any(|n| same_preset_name(n, &name) && !editing.from.as_deref().is_some_and(|f| same_preset_name(f, n)));
+        let taken = self.names.iter().any(|n| same_preset_name(n, &name) && !editing.from.as_deref().is_some_and(|f| same_preset_name(f, n)))
+            || self.bundled.iter().any(|n| same_preset_name(n, &name));
         if !output.response.lost_focus() {
             return (false, taken);
         }
@@ -254,9 +299,9 @@ impl PresetRow<'_> {
     fn free_copy_name(&self, name: &str) -> String {
         let fit = |s: String| s.chars().take(MAX_PRESET_NAME).collect::<String>().trim_end().to_string();
         let base = i18n::format("ui.preset.copy_name", &[("name", &name)]);
-        (1..=self.names.len() + 1)
+        (1..=self.names.len() + self.bundled.len() + 1)
             .map(|i| if i == 1 { fit(base.clone()) } else { fit(format!("{base} {i}")) })
-            .find(|c| !self.names.iter().any(|n| same_preset_name(n, c)))
+            .find(|c| !self.names.iter().chain(self.bundled).any(|n| same_preset_name(n, c)))
             .unwrap_or_else(|| fit(base))
     }
 }
@@ -281,6 +326,7 @@ mod tests {
         ctx: egui::Context,
         rows: PresetRows,
         names: Vec<String>,
+        bundled: Vec<String>,
         followed: [Option<String>; 2],
         time: f64,
     }
@@ -288,7 +334,14 @@ mod tests {
     impl Two {
         fn new() -> Two {
             let names = vec!["Alpha".to_string(), "Beta".to_string(), "Beta copy".to_string()];
-            Two { ctx: egui::Context::default(), rows: PresetRows::default(), names, followed: [Some("alpha".into()), None], time: 0.0 }
+            Two {
+                ctx: egui::Context::default(),
+                rows: PresetRows::default(),
+                names,
+                bundled: Vec::new(),
+                followed: [Some("alpha".into()), None],
+                time: 0.0,
+            }
         }
 
         fn frame(&mut self, events: Vec<Event>) -> [Option<PresetAction>; 2] {
@@ -301,11 +354,20 @@ mod tests {
             };
             let mut got = [None, None];
             let t = Tokens::for_dark(false);
-            let (names, followed, rows) = (&self.names, &self.followed, &mut self.rows);
+            let (names, bundled, followed, rows) = (&self.names, &self.bundled, &self.followed, &mut self.rows);
             let mut out = self.ctx.run_ui(raw, |ui| {
                 ui.set_max_width(300.0);
                 for (i, row) in ["a", "b"].into_iter().enumerate() {
-                    let shown = PresetRow { row, label: "Preset", tip: "tip", names, followed: followed[i].as_deref(), none: true };
+                    let shown = PresetRow {
+                        row,
+                        label: "Preset",
+                        tip: "tip",
+                        names,
+                        bundled,
+                        bundled_caption: "Bundled",
+                        followed: followed[i].as_deref(),
+                        none: true,
+                    };
                     got[i] = shown.show(ui, &t, rows.state(row));
                 }
             });
@@ -345,7 +407,17 @@ mod tests {
         two.rows.state("a").editing = Some(Editing {
             from: None,
             create: false,
-            name: PresetRow { row: "a", label: "", tip: "", names: &two.names, followed: None, none: true }.free_copy_name("Beta"),
+            name: PresetRow {
+                row: "a",
+                label: "",
+                tip: "",
+                names: &two.names,
+                bundled: &two.bundled,
+                bundled_caption: "",
+                followed: None,
+                none: true,
+            }
+            .free_copy_name("Beta"),
             fresh: true,
         });
         assert_eq!(
@@ -360,6 +432,27 @@ mod tests {
         two.frame(vec![]);
         let got = two.frame(vec![key(Key::Escape)]);
         assert_eq!((got[0].clone(), two.editing("a")), (None, false), "Esc: nothing saved");
+    }
+
+    /// A bundled preset followed: picked and duplicated, a copy name free of the bundled ones
+    /// too, but a double click renames nothing and Delete is off.
+    #[test]
+    fn a_bundled_preset_is_duplicated_never_renamed() {
+        let mut two = Two::new();
+        two.bundled = vec!["Gamma".into(), "Gamma copy".into()];
+        two.followed = [Some("gamma".into()), None];
+        two.frame(vec![]);
+        let at = two.combo("a");
+        two.frame(click(at));
+        two.frame(click(at));
+        assert!(!two.editing("a"), "no rename");
+        let row =
+            PresetRow { row: "a", label: "", tip: "", names: &two.names, bundled: &two.bundled, bundled_caption: "", followed: None, none: true };
+        assert_eq!(row.free_copy_name("Gamma"), format!("{} 2", i18n::format("ui.preset.copy_name", &[("name", &"Gamma")])));
+        two.rows.state("a").editing = Some(Editing { from: None, create: false, name: "GAMMA".into(), fresh: true });
+        two.frame(vec![]);
+        let got = two.frame(vec![key(Key::Enter)]);
+        assert_eq!((got[0].clone(), two.editing("a")), (None, true), "a bundled name is taken");
     }
 
     #[test]

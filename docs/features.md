@@ -74,7 +74,8 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 
 ### Choose the file format the printer reads
 **As a** maker, **I want** to pick CTB v2 or encrypted CTB v5, **so that** my printer's firmware accepts the file.
-- Printer tab › CTB format; encrypted v5 is the default.
+- Printer tab › File format, by extension (`.ctb`, `.goo`, `.cxdlp`, `.pwmx`, …); with `.ctb`, CTB format: encrypted v5 is the default.
+- Only CTB is exported yet: with another file format, Export CTB is dimmed and says why, and `file.export_ctb` refuses.
 
 **Not yet**
 - **As a** maker, **I want** portrait screens, gamma or exposure remapping, and XY/Z scale correction, **so that** dimensions come out right on my machine.
@@ -215,7 +216,8 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 ### Reuse printers, slicing settings and resins as presets
 **As a** maker, **I want** named presets of my printers, slicing settings and resins, **so that** I can switch printer or resin without typing every value again.
 - Each tab of the print settings card starts with its preset row: Printer on the Printer tab (the preset's name is the printer's, written into print files), Slicing on the Bottom Layers, Regular Layers and Slicing tabs (one preset for the three), Resin on the Resin tab (the estimates).
-- Each row is labelled Preset. Picked, duplicated, renamed (double click) and deleted as label presets are; with none saved yet, the tab shows only Create preset, which makes the first preset from the built-in settings: that is how settings go back to their defaults.
+- Each row is labelled Preset. Picked, duplicated, renamed (double click) and deleted as label presets are; with none saved yet, the Bottom Layers, Regular Layers, Slicing and Resin tabs show only Create preset, which makes the first preset from the built-in settings: that is how settings go back to their defaults (the Printer tab always has the bundled printers).
+- The Printer tab's list also offers 154 bundled printers, from UVtools' printer profiles (Anycubic, Creality, Elegoo, EPAX, FlashForge, Nova3D, Phrozen, …), after my own under Bundled printers; the default printer is the bundled Elegoo Saturn 2. A bundled printer's values are read-only, and it is never renamed or deleted: Duplicate makes my own copy, which I can change. The list opens scrolled to the printer followed.
 - Editing a setting changes the preset followed.
 - Kept with my preferences across projects; never an undo step.
 - Commands: `printer.preset.*`, `slicing.preset.*`, `resin.preset.*`, `print.configure` (`presets`)

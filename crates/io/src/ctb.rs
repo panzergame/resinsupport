@@ -1063,15 +1063,20 @@ mod tests {
         SlicedJob { layers, profile, settings, stats, stamp: Stamp::default() }
     }
 
+    /// The default printer unmirrored: the layout as written, the mirror having its own test.
+    fn unmirrored() -> PrinterProfile {
+        PrinterProfile { mirror_x: false, mirror_y: false, ..PrinterProfile::default() }
+    }
+
     fn cube() -> SlicedJob {
-        let p = PrinterProfile::default();
+        let p = unmirrored();
         let runs = rect_runs(&p, &[[-5.0, -5.0, 5.0, 5.0]]);
         job_of(p, runs, 200)
     }
 
     /// A 20 mm F with 2 mm strokes, 5 mm in from the plate's +X +Y corner.
     fn letter_f() -> SlicedJob {
-        let p = PrinterProfile::default();
+        let p = unmirrored();
         let (x0, y0) = (p.display_x / 2.0 - 5.0 - 12.0, p.display_y / 2.0 - 5.0 - 20.0);
         let runs = rect_runs(&p, &[[x0, y0, x0 + 2.0, y0 + 20.0], [x0, y0 + 18.0, x0 + 12.0, y0 + 20.0], [x0, y0 + 9.0, x0 + 9.0, y0 + 11.0]]);
         job_of(p, runs, 40)

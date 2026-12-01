@@ -7,10 +7,13 @@
 //! follows the preset its name names, the slicing and resin settings the ones
 //! [`PrintFollows`] names. What follows them is in `cmd::print_preset`.
 
-use resin_slice::{CtbFormat, Estimates, Exposure, Layers, Motion, PrintSettings, PrinterProfile, Slicing, validate};
+use std::sync::OnceLock;
+
+use resin_slice::{CtbFormat, Estimates, Exposure, FileFormat, Layers, Motion, PrintSettings, PrinterProfile, Slicing, validate};
 use serde::{Deserialize, Serialize};
 
-use crate::presets::{PresetKind, Presets};
+use crate::presets::{Preset, PresetKind, Presets};
+use crate::printer_catalog::CATALOG;
 
 /// What a printer preset sets: the profile, its name being the preset's.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -23,6 +26,9 @@ pub struct PrinterSettings {
     pub mirror_x: bool,
     pub mirror_y: bool,
     pub ctb_format: CtbFormat,
+    /// Presets stored before it existed read CTB, as stored printers do.
+    #[serde(default)]
+    pub file_format: FileFormat,
 }
 
 impl PrinterSettings {
@@ -36,6 +42,7 @@ impl PrinterSettings {
             mirror_x: p.mirror_x,
             mirror_y: p.mirror_y,
             ctb_format: p.ctb_format,
+            file_format: p.file_format,
         }
     }
 
@@ -51,6 +58,7 @@ impl PrinterSettings {
             mirror_x: self.mirror_x,
             mirror_y: self.mirror_y,
             ctb_format: self.ctb_format,
+            file_format: self.file_format,
         }
     }
 }
@@ -75,6 +83,33 @@ impl SlicingSettings {
     }
 }
 
+/// A bundled printer ([`crate::printer_catalog`]).
+pub(crate) struct CatalogPrinter {
+    pub name: &'static str,
+    pub resolution: [u32; 2],
+    /// The display's width and depth and the build height, mm.
+    pub size: [f64; 3],
+    pub mirror: [bool; 2],
+    /// UVtools' name for the file the printer reads.
+    pub format: &'static str,
+}
+
+impl CatalogPrinter {
+    /// Its preset; none when its format is unknown.
+    fn preset(&self) -> Option<Preset<PrinterSettings>> {
+        let (file_format, ctb_format) = match self.format {
+            "encrypted.ctb" => (FileFormat::CTB, CtbFormat::Encrypted),
+            // UVtools' CTB is version 2 to 4: the plain CTB written is version 2.
+            "ctb" => (FileFormat::CTB, CtbFormat::V2),
+            other => (FileFormat::from_id(other)?, CtbFormat::default()),
+        };
+        let ([resolution_x, resolution_y], [display_x, display_y, build_height], [mirror_x, mirror_y]) = (self.resolution, self.size, self.mirror);
+        let settings =
+            PrinterSettings { resolution_x, resolution_y, display_x, display_y, build_height, mirror_x, mirror_y, ctb_format, file_format };
+        Some(Preset { name: self.name.into(), settings })
+    }
+}
+
 pub struct PrinterPresetKind;
 pub struct SlicingPresetKind;
 pub struct ResinPresetKind;
@@ -85,6 +120,17 @@ impl PresetKind for PrinterPresetKind {
 
     fn check(s: &PrinterSettings) -> Result<(), String> {
         validate(&s.applied("x"), &PrintSettings::default())
+    }
+
+    /// [`crate::printer_catalog`]'s printers; one that would not be a preset is left out
+    /// (`bundled_printers_are_all_presets` keeps there being none).
+    fn bundled() -> &'static [Preset<PrinterSettings>] {
+        static BUNDLED: OnceLock<Vec<Preset<PrinterSettings>>> = OnceLock::new();
+        BUNDLED.get_or_init(|| {
+            let mut all: Vec<_> = CATALOG.iter().filter_map(CatalogPrinter::preset).filter(|p| Self::check(&p.settings).is_ok()).collect();
+            all.sort_by_key(|p| p.name.to_lowercase());
+            all
+        })
     }
 }
 
@@ -132,6 +178,7 @@ impl PrintFollows {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::presets::bundled;
 
     #[test]
     fn each_kind_takes_its_part_of_the_configuration_and_leaves_the_rest() {
@@ -151,5 +198,21 @@ mod tests {
         assert_eq!(p.applied("Mine"), printer);
         assert!(PrinterPresetKind::check(&PrinterSettings { resolution_x: 0, ..p }).is_err());
         assert!(ResinPresetKind::check(&Estimates { resin_density: -1.0, ..settings.estimates }).is_err());
+    }
+
+    #[test]
+    fn bundled_printers_are_all_presets() {
+        let all = PrinterPresetKind::bundled();
+        assert_eq!(all.len(), CATALOG.len(), "none left out: a format or a value it does not take");
+        assert!(all.windows(2).all(|w| w[0].name.to_lowercase() < w[1].name.to_lowercase()), "sorted, each name once");
+        assert!(all.iter().all(|p| resin_geom::check_preset_name(&p.name).is_ok()));
+        let find = bundled::<PrinterPresetKind>;
+        let saturn = find("elegoo saturn 2").map(|p| &p.settings);
+        assert_eq!(saturn.map(|s| (s.resolution_x, s.file_format, s.ctb_format)), Some((7680, FileFormat::CTB, CtbFormat::Encrypted)));
+        let mars = find("Elegoo Mars").map(|p| (p.settings.file_format, p.settings.ctb_format));
+        assert_eq!(mars, Some((FileFormat::CTB, CtbFormat::V2)), "UVtools' plain CTB");
+        assert_eq!(find("Elegoo Saturn 3").map(|p| p.settings.file_format.id()), Some("goo"));
+        assert_eq!(find("Prusa SL1").map(|p| p.settings.file_format.id()), Some("sl1"));
+        assert_eq!(find("Nova3D Whale").map(|p| p.settings.file_format.id()), Some("rgb.cws"));
     }
 }

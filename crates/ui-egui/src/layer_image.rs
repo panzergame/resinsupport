@@ -210,7 +210,7 @@ mod tests {
 
     #[test]
     fn pixels_map_back_to_the_plate() {
-        let mut p = PrinterProfile { resolution_x: 100, resolution_y: 50, display_x: 200.0, display_y: 100.0, ..Default::default() };
+        let mut p = PrinterProfile { resolution_x: 100, resolution_y: 50, display_x: 200.0, display_y: 100.0, mirror_x: false, ..Default::default() };
         let m = PlateMap::new(&p);
         assert_eq!(m.to_plate(50.0, 25.0), (0.0, 0.0), "centre to centre");
         assert_eq!(m.to_plate(0.0, 0.0), (-100.0, 50.0), "row 0 is +Y");

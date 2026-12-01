@@ -103,6 +103,7 @@ fn dropdown_arrow(t: Tokens) -> impl FnOnce(&Ui, egui::Rect, &egui::style::Widge
 /// [`dropdown_item`]). Esc closes an open list without reaching the card.
 pub fn dropdown_menu(ui: &mut Ui, t: &Tokens, id: impl std::hash::Hash + std::fmt::Debug, current: &str, add: impl FnOnce(&mut Ui)) -> Response {
     let width = ui.available_width().max(0.0);
+    let mut list_layer = None;
     let popup =
         egui::ComboBox::from_id_salt(id).width(width).height(SPACE_24 * 14.0).selected_text(current).truncate().icon(dropdown_arrow(*t)).show_ui(
             ui,
@@ -111,9 +112,13 @@ pub fn dropdown_menu(ui: &mut Ui, t: &Tokens, id: impl std::hash::Hash + std::fm
                 let list = ui.layer_id().id.with("move");
                 ui.ctx().accesskit_node_builder(list, |node| node.set_role(egui::accesskit::Role::ListBox));
                 super::layout::named_by_row(ui.ctx(), list);
+                list_layer = Some(ui.layer_id());
                 add(ui)
             },
         );
+    if let Some(layer) = list_layer {
+        super::layout::named_by_row_in_layer(ui.ctx(), layer);
+    }
     let response = popup.response;
     super::mark(ui.layer_id(), "dropdown", response.rect, current);
     super::layout::named_by_row(&response.ctx, response.id);

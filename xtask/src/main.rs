@@ -7,6 +7,7 @@ mod design_tokens;
 mod fast;
 mod figcraft;
 mod i18n;
+mod printer_catalog;
 mod skills;
 mod svg_norm;
 
@@ -43,9 +44,10 @@ fn main() -> ExitCode {
         "design-tokens" => report("design-tokens", design_tokens::design_tokens(&root, flag("--check"))),
         "design-export" => report("design-export", design_export::design_export(&root, flag("--force"))),
         "design-pull" => report("design-pull", design_pull::design_pull(&root)),
+        "printer-catalog" => report("printer-catalog", printer_catalog::printer_catalog(&root, args.get(1).map(String::as_str))),
         _ => {
             eprintln!(
-                "usage: cargo xtask <{}> (fast [--base REF] [-p PACKAGE]... [--no-tests] [--list], lists --fix, i18n --check | --add-missing, design-tokens --check, design-export --force)",
+                "usage: cargo xtask <{}> (fast [--base REF] [-p PACKAGE]... [--no-tests] [--list], lists --fix, i18n --check | --add-missing, design-tokens --check, design-export --force, printer-catalog <dir>)",
                 skills::TASKS.join(" | ")
             );
             false

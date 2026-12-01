@@ -11,9 +11,11 @@
 //! in the preferences. Shown for as long as the Slice edit mode lasts, and only then: nothing
 //! else opens or closes it.
 
+use std::sync::OnceLock;
+
 use egui::{Rect, Sense, Stroke, pos2, vec2};
-use resin_engine::PrintConfig;
-use resin_engine::slice::{ANTI_ALIASING, CtbFormat, Field, GROUPS, Motion, Slicing, SlicingOverride, field};
+use resin_engine::slice::{ANTI_ALIASING, CtbFormat, Field, FileFormat, GROUPS, Motion, Slicing, SlicingOverride, field};
+use resin_engine::{PresetKind, PrintConfig, PrinterPresetKind};
 use serde_json::{Value, json};
 
 use crate::theme::Tokens;
@@ -79,9 +81,26 @@ impl PresetKindRow {
     }
 
     /// The row for `c`'s presets of this kind; what the user did with it.
+    /// The names of the kind's bundled presets: the printers ResinSupport comes with.
+    fn bundled(&self) -> &'static [String] {
+        static PRINTERS: OnceLock<Vec<String>> = OnceLock::new();
+        match self.row {
+            "printer" => PRINTERS.get_or_init(|| PrinterPresetKind::bundled().iter().map(|p| p.name.clone()).collect()),
+            _ => &[],
+        }
+    }
+
     fn show(&self, ui: &mut egui::Ui, t: &Tokens, names: &[String], followed: Option<&str>, rows: &mut ui_kit::PresetRows) -> Option<PresetAction> {
-        let row =
-            PresetRow { row: self.row, label: i18n::tr("printing.preset"), tip: i18n::tr(self.tip), names, followed, none: self.row != "printer" };
+        let row = PresetRow {
+            row: self.row,
+            label: i18n::tr("printing.preset"),
+            tip: i18n::tr(self.tip),
+            names,
+            bundled: self.bundled(),
+            bundled_caption: i18n::tr("printing.preset.bundled"),
+            followed,
+            none: self.row != "printer",
+        };
         row.show(ui, t, rows.state(self.row))
     }
 
@@ -170,7 +189,7 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
         };
         let (names, followed) = kind.names(&libraries, &before);
         preset = kind.show(ui, &t, &names, followed, &mut preset_rows).map(|a| (kind, a));
-        if names.is_empty() {
+        if names.is_empty() && kind.bundled().is_empty() {
             return;
         }
         match tab {
@@ -195,7 +214,9 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
             }
             _ => rows(ui, &t, &mut c, RESIN_ROWS),
         }
-        ui_kit::hint(ui, &t, i18n::tr("printing.hint"));
+        if !(tab == PRINTER && c.bundled_printer().is_some()) {
+            ui_kit::hint(ui, &t, i18n::tr("printing.hint"));
+        }
     });
     app.print_tab = tab;
     app.preset_rows = preset_rows;
@@ -508,20 +529,42 @@ fn plot_gamma(ui: &egui::Ui, t: &Tokens, plot: Rect, table: &[u8; 256]) {
     painter.add(egui::Shape::line(points, Stroke::new(1.5, t.accent)));
 }
 
+/// The Printer tab: read-only while the printer is a bundled one, which is changed by
+/// duplicating it.
 fn printer_rows(ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig) {
+    let bundled = c.bundled_printer().map(|p| p.name.clone());
+    ui.add_enabled_ui(bundled.is_none(), |ui| printer_fields(ui, t, c));
+    let (x, y) = c.printer.pixel_pitch();
+    let microns = |mm: f64| format!("{:.1}", mm * 1000.0);
+    ui_kit::hint(ui, t, &i18n::format("printing.printer.pixel", &[("x", &microns(x)), ("y", &microns(y))]));
+    if let Some(name) = bundled {
+        ui_kit::hint(ui, t, &i18n::format("printing.printer.bundled_hint", &[("name", &name)]));
+    }
+}
+
+fn printer_fields(ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig) {
     rows(ui, t, c, PRINTER_ROWS);
     let p = &mut c.printer;
     ui_kit::check_row(ui, t, i18n::tr("printing.printer.mirror_x"), i18n::tr("printing.printer.mirror.help"), &mut p.mirror_x);
     ui_kit::check_row(ui, t, i18n::tr("printing.printer.mirror_y"), i18n::tr("printing.printer.mirror.help"), &mut p.mirror_y);
-    let mut format = p.ctb_format.id().to_owned();
-    let help = i18n::tr("printing.printer.ctb_format.help");
-    ui_kit::choice_row_help(ui, t, i18n::tr("printing.printer.ctb_format"), Some(help), "ctb_format", &mut format, &CTB_FORMAT_NAMES);
-    if let Some(f) = CtbFormat::from_id(&format) {
-        p.ctb_format = f;
+    let formats: Vec<FileFormat> = FileFormat::all().collect();
+    let names: Vec<String> = formats.iter().map(|f| f.name()).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut index = formats.iter().position(|f| *f == p.file_format).unwrap_or(usize::MAX);
+    ui_kit::row(ui, t, i18n::tr("printing.printer.file_format"), |ui| {
+        ui_kit::dropdown(ui, t, "file_format", &mut index, &names).tip(i18n::tr("printing.printer.file_format.help"));
+    });
+    if let Some(f) = formats.get(index) {
+        p.file_format = *f;
     }
-    let (x, y) = p.pixel_pitch();
-    let microns = |mm: f64| format!("{:.1}", mm * 1000.0);
-    ui_kit::hint(ui, t, &i18n::format("printing.printer.pixel", &[("x", &microns(x)), ("y", &microns(y))]));
+    if p.file_format == FileFormat::CTB {
+        let mut format = p.ctb_format.id().to_owned();
+        let help = i18n::tr("printing.printer.ctb_format.help");
+        ui_kit::choice_row_help(ui, t, i18n::tr("printing.printer.ctb_format"), Some(help), "ctb_format", &mut format, &CTB_FORMAT_NAMES);
+        if let Some(f) = CtbFormat::from_id(&format) {
+            p.ctb_format = f;
+        }
+    }
 }
 
 /// The Slicing tab's settings, each beside the selected model's own value.
@@ -740,7 +783,9 @@ mod tests {
 
     #[test]
     fn a_field_edit_makes_no_undo_step_and_is_kept_in_the_preferences() {
-        let mut app = ResinApp::build(Prefs::default(), &[]);
+        // A printer of its own, unmirrored: the default one is bundled, read-only.
+        let own = PrinterProfile { name: "Mine".into(), mirror_x: false, ..PrinterProfile::default() };
+        let mut app = ResinApp::build(Prefs { print_config: PrintConfig { printer: own, ..PrintConfig::default() }, ..Prefs::default() }, &[]);
         let (undo, redo) = (app.session.undo_depth(), app.session.redo_depth());
         let before = app.session.print_config().clone();
         let mut c = before.clone();
@@ -760,7 +805,7 @@ mod tests {
 
     /// The preset rows run their kind's commands. With none yet, Create preset is all the tab
     /// shows, and makes the first from the kind's built-in settings, which then follow it; the
-    /// slicing row is one row on three tabs; the printer's offers the printer's name.
+    /// slicing row is one row on three tabs; the printer's offers the bundled printers.
     #[test]
     fn the_preset_rows_save_and_follow_each_kind() {
         let mut app = ResinApp::build(Prefs::default(), &[]);
@@ -799,12 +844,18 @@ mod tests {
         frame(&ctx, &mut app, vec![]);
         assert!(app.preset_rows.get("slicing").is_some_and(|s| !s.editing()), "the same row");
 
+        // The printer always has presets, the bundled ones, so no Create preset; the bundled
+        // printer followed changes only once duplicated.
         app.print_tab = PRINTER;
         frame(&ctx, &mut app, vec![]);
         frame(&ctx, &mut app, vec![]);
-        type_name(&ctx, &mut app, "printer", "");
-        let name = PrinterProfile::default().name;
-        assert_eq!(app.session.presets().printer.find(&name).map(|p| p.name.clone()), Some(name.clone()), "the printer's name offered");
+        assert!(app.session.print_config().bundled_printer().is_some());
+        let before = app.session.print_config().clone();
+        configure(&mut app, json!({ "printer": { "mirror_y": true } }));
+        assert_eq!(*app.session.print_config(), before, "read-only");
+        PRINTER_PRESETS.run(&mut app, PresetAction::Save("Mine".into()));
+        configure(&mut app, json!({ "printer": { "mirror_y": true } }));
+        assert_eq!(app.session.presets().printer.find("Mine").map(|p| p.settings.mirror_y), Some(true), "the copy is the user's own");
 
         app.mode = EditMode::Object;
         frame(&ctx, &mut app, vec![]);

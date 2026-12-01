@@ -52,7 +52,7 @@ pub(crate) fn configure(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let mut next = s.print_config.clone();
     if let Some(Some(name)) = picked(&presets, "printer")? {
-        let preset = s.presets.printer.find(name).ok_or_else(|| unknown::<PrinterPresetKind>(name))?;
+        let preset = s.presets.printer.find_any(name).ok_or_else(|| unknown::<PrinterPresetKind>(name))?;
         next.printer = preset.settings.applied(&preset.name);
     }
     match picked(&presets, "slicing")? {
@@ -79,7 +79,7 @@ pub(crate) fn configure(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(fields) = groups.get_mut("printer").and_then(Value::as_object_mut)
         && let Some(name) = fields.get("name").and_then(Value::as_str)
     {
-        match s.presets.printer.find(name) {
+        match s.presets.printer.find_any(name) {
             Some(preset) => {
                 next.printer = preset.settings.applied(&preset.name);
                 fields.remove("name");

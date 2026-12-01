@@ -64,6 +64,8 @@ Left from SolidCraft's navigation for later: navigation cube and clickable gizmo
 - [x] Encrypted CTB v5 writer and bounded reader (`io::ctb::encrypted`), ported from mslicer: AES-256-CBC settings and signature, per-layer definitions carrying both lift and retract phases; the default (`printer.ctb_format`, Printer tab: CTB format), v2 kept behind it; the AES key and signature checked against UVtools 7.1.2's
 - [ ] Saturn 2: an encrypted cube and letter F exported from the app, listed with their previews, the F at the plate's +X +Y corner, readable, the cube printed
 - [x] `file.export_ctb`; Export CTB… in the File menu and Slice edition's ribbon (Ctrl+E): previews drawn off screen by the renderer, the window showing only the layer being written until the file is done
+- [x] Bundled printer presets: the 154 PrusaSlicer printer profiles of UVtools 7.1.2 (`cargo xtask printer-catalog`), read-only beside the user's (`PresetKind::bundled`), each with the file format it reads (`printer.file_format`, Printer tab: File format); the default printer is the bundled Elegoo Saturn 2; Export CTB only for CTB printers, the 21 encrypted ones as v5, the 28 UVtools gives CTB v3 or v4 as v2
+- [ ] The bundled printers' mirroring as UVtools gives it (most mirror in X, the Saturn 2 among them, and so the default printer since it is the bundled one; before, it did not): checked on a printer with the F test above
 - Later: CTB v3 and v4 (plain); the waits before cure, after cure and after lift in the encrypted format's fields; `.goo`; layer images in a zip; per-layer settings; importing CTB files into the scene
 
 ## Languages

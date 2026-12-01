@@ -422,7 +422,8 @@ mod tests {
     fn input(solids: Vec<Vec<[[f32; 3]; 3]>>) -> SliceInput {
         SliceInput {
             solids: solids.into_iter().map(|triangles| Solid { kind: SolidKind::Model, triangles, slicing: None }).collect(),
-            profile: PrinterProfile::default(),
+            // Unmirrored: the tests that mirror say so.
+            profile: PrinterProfile { mirror_x: false, ..PrinterProfile::default() },
             settings: PrintSettings::default(),
             stamp: Stamp::default(),
         }

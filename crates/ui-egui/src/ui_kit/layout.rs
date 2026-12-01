@@ -113,17 +113,22 @@ pub(crate) fn named_by_row(ctx: &egui::Context, id: egui::Id) {
 /// [`named_by_row`] for every control egui drew inside `area` of `ui`'s layer: the parts of a
 /// compound widget whose responses egui keeps to itself (a slider's value editor).
 pub(crate) fn named_by_row_within(ui: &Ui, area: Rect) {
+    named_by_row_where(ui.ctx(), ui.layer_id(), |r| area.expand(0.5).contains_rect(r));
+}
+
+/// [`named_by_row`] for every control egui drew in `layer`: a drop-down's open list, whose
+/// scroll bar egui adds after the entries.
+pub(crate) fn named_by_row_in_layer(ctx: &egui::Context, layer: egui::LayerId) {
+    named_by_row_where(ctx, layer, |_| true);
+}
+
+fn named_by_row_where(ctx: &egui::Context, layer: egui::LayerId, inside: impl Fn(Rect) -> bool) {
     let Some(label) = ROW_LABEL.get() else { return };
-    let ids: Vec<egui::Id> = ui.ctx().viewport(|v| {
-        v.this_pass
-            .widgets
-            .get_layer(ui.layer_id())
-            .filter(|w| area.expand(0.5).contains_rect(w.rect) && (w.sense.senses_click() || w.sense.senses_drag()))
-            .map(|w| w.id)
-            .collect()
+    let ids: Vec<egui::Id> = ctx.viewport(|v| {
+        v.this_pass.widgets.get_layer(layer).filter(|w| inside(w.rect) && (w.sense.senses_click() || w.sense.senses_drag())).map(|w| w.id).collect()
     });
     for id in ids {
-        ui.ctx().accesskit_node_builder(id, |node| {
+        ctx.accesskit_node_builder(id, |node| {
             if node.label().is_none_or(str::is_empty) && node.labelled_by().is_empty() {
                 node.push_labelled_by(label.accesskit_id());
             }

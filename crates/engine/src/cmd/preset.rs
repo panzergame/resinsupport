@@ -12,7 +12,7 @@ use crate::{Result, Session};
 
 pub(super) fn list<K: Follow>(s: &mut Session, p: &Value) -> Result<Value> {
     refuse_unknown(p, &[])?;
-    Ok(json!({ "presets": K::library(s) }))
+    Ok(json!({ "presets": K::library(s), "bundled": K::bundled() }))
 }
 
 /// `name` and the kind's target: a new preset of the target's settings, the target then

@@ -445,9 +445,18 @@ impl ResinApp {
         self.viewport_rect.map_or(1.0, |r| f64::from(r.aspect_ratio()))
     }
 
+    /// Why the printer's job cannot be exported, if it cannot: the reason's message id.
+    pub(crate) fn export_refusal(&self) -> Option<&'static str> {
+        (self.session.print_config().printer.file_format != resin_engine::slice::FileFormat::CTB).then_some("reason.printer_not_ctb")
+    }
+
     /// Ask where to export the scene as CTB, then export it.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn export_dialog(&mut self) {
+        if let Some(reason) = self.export_refusal() {
+            self.status = Some((i18n::tr(reason).to_owned(), true));
+            return;
+        }
         let Some(first) = self.session.scene.models().first() else { return };
         let mut dialog = rfd::FileDialog::new()
             .add_filter(i18n::tr("menu.ctb_filter"), &["ctb", "CTB"])

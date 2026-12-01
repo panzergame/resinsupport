@@ -12,11 +12,12 @@
 //! on its own.
 
 use resin_geom::check_preset_name;
-use resin_slice::{CtbFormat, GROUPS, PrintSettings, PrinterProfile, field};
+use resin_slice::{CtbFormat, FileFormat, GROUPS, PrintSettings, PrinterProfile, field};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use crate::print_presets::PrintFollows;
+use crate::presets::{Preset, bundled};
+use crate::print_presets::{PrintFollows, PrinterPresetKind, PrinterSettings};
 use crate::{EngineError, Result};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -46,6 +47,11 @@ enum FieldError {
 }
 
 impl PrintConfig {
+    /// The bundled printer preset the printer follows, by its name: its values are read-only.
+    pub fn bundled_printer(&self) -> Option<&'static Preset<PrinterSettings>> {
+        bundled::<PrinterPresetKind>(&self.printer.name)
+    }
+
     /// The rules the commands and the stored preferences share.
     pub fn validate(&self) -> Result<()> {
         resin_slice::validate(&self.printer, &self.settings).map_err(EngineError::BadParams)
@@ -60,6 +66,10 @@ impl PrintConfig {
             ("printer", "mirror_y") => self.printer.mirror_y = v.as_bool().ok_or_else(|| bad("true or false"))?,
             ("printer", "ctb_format") => {
                 self.printer.ctb_format = v.as_str().and_then(CtbFormat::from_id).ok_or_else(|| bad("\"encrypted\" or \"v2\""))?;
+            }
+            ("printer", "file_format") => {
+                self.printer.file_format =
+                    v.as_str().and_then(FileFormat::from_id).ok_or_else(|| bad("a file format's id (`ctb`, `goo`, `rgb.cws`, …)"))?;
             }
             ("slicing", "exact") => self.settings.slicing.exact = v.as_bool().ok_or_else(|| bad("true or false"))?,
             ("slicing", "dither_z") => self.settings.slicing.dither_z = v.as_bool().ok_or_else(|| bad("true or false"))?,
@@ -158,6 +168,12 @@ impl PrintConfig {
             c.settings.layers.bottom_height = c.settings.layers.height;
         }
         c.presets = stored_follows(o.get("presets"), &mut problems);
+        // A printer stored under a bundled printer's name with other values is a printer of its
+        // own: renamed, so it never seems to follow the bundled one, and keeps what it prints.
+        if c.bundled_printer().is_some_and(|b| b.settings != PrinterSettings::of(&c.printer)) {
+            let own: String = format!("{} (custom)", c.printer.name).chars().take(resin_slice::MAX_NAME_CHARS).collect();
+            c.printer.name = own;
+        }
         if c.validate().is_ok() {
             return (c, problems);
         }

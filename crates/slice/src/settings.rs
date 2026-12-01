@@ -9,8 +9,8 @@
 
 use serde::{Deserialize, Serialize};
 
-/// What the machine is. Defaults: the Elegoo Saturn 2 (8K), from Elegoo's published
-/// specifications.
+/// What the machine is. Defaults: the Elegoo Saturn 2 (8K) as the engine bundles it, from UVtools'
+/// printer profile (`Elegoo Saturn 2.ini`, v7.1.2), mirrored in X.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PrinterProfile {
     /// Written to the CTB machine name.
@@ -30,6 +30,11 @@ pub struct PrinterProfile {
     /// job stale.
     #[serde(default)]
     pub ctb_format: CtbFormat,
+    /// The kind of file the printer reads; `ctb_format` says which CTB when it is
+    /// [`FileFormat::CTB`]. Not a slicing input. Settings stored before it existed read CTB, the
+    /// only file there was.
+    #[serde(default)]
+    pub file_format: FileFormat,
 }
 
 /// Which CTB file [`PrinterProfile`]'s printer reads.
@@ -59,18 +64,122 @@ impl CtbFormat {
     }
 }
 
+/// The kind of file a printer reads, by its extension without the first dot: UVtools' names
+/// (its printer profiles' `FILEFORMAT_` keyword, lower case), with plain and encrypted CTB as one
+/// ([`CtbFormat`] tells them apart), and `sl1` for Prusa's own. Only CTB is written yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileFormat(&'static str);
+
+/// Every [`FileFormat`]'s id, sorted.
+pub const FILE_FORMATS: &[&str] = &[
+    "ctb",
+    "cws",
+    "cxdlp",
+    "cxdlpv4",
+    "dl2p",
+    "dlp",
+    "fdg",
+    "gktwo.ctb",
+    "goo",
+    "jxs",
+    "lgs",
+    "lgs120",
+    "lgs30",
+    "lgs4k",
+    "m5sp",
+    "n4",
+    "n7",
+    "nanodlp",
+    "osf",
+    "photon",
+    "phz",
+    "pm3",
+    "pm3m",
+    "pm3n",
+    "pm3r",
+    "pm4n",
+    "pm4u",
+    "pm5",
+    "pm5s",
+    "pm7",
+    "pm7m",
+    "pmsq",
+    "pmx2",
+    "pp1",
+    "pp1m",
+    "pw0",
+    "pwma",
+    "pwmb",
+    "pwmo",
+    "pwms",
+    "pwmx",
+    "pws",
+    "pwsz",
+    "pwx",
+    "px6s",
+    "qdt",
+    "rgb.cws",
+    "sl1",
+    "svgx",
+    "xml.cws",
+    "zcode",
+    "zcodex",
+    "zip",
+];
+
+impl FileFormat {
+    pub const CTB: FileFormat = FileFormat("ctb");
+
+    pub fn id(self) -> &'static str {
+        self.0
+    }
+
+    pub fn from_id(id: &str) -> Option<FileFormat> {
+        FILE_FORMATS.iter().find(|i| **i == id).map(|i| FileFormat(i))
+    }
+
+    /// How the card names it: its extension, the same in every language.
+    pub fn name(self) -> String {
+        format!(".{}", self.0)
+    }
+
+    pub fn all() -> impl Iterator<Item = FileFormat> {
+        FILE_FORMATS.iter().map(|i| FileFormat(i))
+    }
+}
+
+impl Default for FileFormat {
+    fn default() -> Self {
+        FileFormat::CTB
+    }
+}
+
+impl Serialize for FileFormat {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for FileFormat {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let id = String::deserialize(deserializer)?;
+        FileFormat::from_id(&id).ok_or_else(|| serde::de::Error::custom(format!("unknown file format `{id}`")))
+    }
+}
+
 impl Default for PrinterProfile {
     fn default() -> Self {
         PrinterProfile {
-            name: "ELEGOO SATURN 2".into(),
+            name: "Elegoo Saturn 2".into(),
             resolution_x: 7680,
             resolution_y: 4320,
             display_x: 218.88,
             display_y: 123.12,
             build_height: 250.0,
-            mirror_x: false,
+            mirror_x: true,
             mirror_y: false,
             ctb_format: CtbFormat::Encrypted,
+            file_format: FileFormat::CTB,
         }
     }
 }
@@ -806,7 +915,7 @@ const fn int(group: &'static str, key: &'static str, min: f64, max: f64) -> Fiel
 const ANY: f64 = f64::MAX;
 
 /// Every number setting. Text, switches and choices (`printer.name`, `printer.mirror_x`,
-/// `printer.mirror_y`, `printer.ctb_format`, `slicing.exact`, `slicing.dither_z`, `slicing.dither_xy`) are not here.
+/// `printer.mirror_y`, `printer.ctb_format`, `printer.file_format`, `slicing.exact`, `slicing.dither_z`, `slicing.dither_xy`) are not here.
 pub const FIELDS: &[Field] = &[
     int("printer", "resolution_x", 1.0, 32768.0),
     int("printer", "resolution_y", 1.0, 32768.0),
@@ -1173,6 +1282,6 @@ mod tests {
         assert_eq!(v["slicing"]["anti_aliasing"], 1);
         let p = serde_json::to_value(PrinterProfile::default()).unwrap();
         assert_eq!(p["display_x"], 218.88);
-        assert_eq!(p["name"], "ELEGOO SATURN 2");
+        assert_eq!((&p["name"], &p["mirror_x"]), (&serde_json::json!("Elegoo Saturn 2"), &serde_json::json!(true)));
     }
 }

@@ -1662,7 +1662,7 @@ fn print_config_merges_validates_and_round_trips() {
     use resin_slice::PrinterProfile;
     let mut s = Session::new();
     let all = s.execute("print.settings", &json!({})).unwrap();
-    assert_eq!(all["printer"]["name"], "ELEGOO SATURN 2");
+    assert_eq!((&all["printer"]["name"], &all["printer"]["mirror_x"]), (&json!("Elegoo Saturn 2"), &json!(true)), "the bundled Saturn 2");
     assert_eq!(all["printer"]["resolution_x"], 7680);
     assert_eq!(all["layers"]["height"], 0.05);
     assert_eq!(all["exposure"]["bottom"], 30.0);
@@ -1681,7 +1681,7 @@ fn print_config_merges_validates_and_round_trips() {
     .unwrap();
     let c = s.print_config();
     assert_eq!((c.printer.name.as_str(), c.printer.mirror_y, c.printer.display_x), ("Mars 4", true, 200.0));
-    assert_eq!((c.printer.mirror_x, c.printer.display_y, c.printer.ctb_format), (false, 123.12, resin_slice::CtbFormat::V2));
+    assert_eq!((c.printer.mirror_x, c.printer.display_y, c.printer.ctb_format), (true, 123.12, resin_slice::CtbFormat::V2));
     assert_eq!((c.settings.slicing.anti_aliasing, c.settings.exposure.normal), (8, 2.5));
     assert_eq!((c.settings.slicing.exact, c.settings.slicing.gamma), (true, 0.6));
     assert_eq!((c.settings.slicing.anti_aliasing_z, c.settings.slicing.blur_radius, c.settings.slicing.blur_passes), (4, 2, 3));
@@ -1735,6 +1735,54 @@ fn print_config_merges_validates_and_round_trips() {
     assert_eq!(*s.print_config(), before);
 }
 
+/// The bundled printers: listed beside the user's, picked like them, never changed, renamed or
+/// deleted, their names no preset's; a duplicate is the user's own. Stored copies of one are
+/// dropped, and a stored printer under a bundled name with other values becomes its own.
+#[test]
+fn bundled_printers_are_picked_and_duplicated_but_never_changed() {
+    use crate::PrintConfig;
+    let mut s = Session::new();
+    let run = |s: &mut Session, id: &str, p: Value| s.execute(id, &p).unwrap();
+    let bad = |s: &mut Session, id: &str, p: Value| matches!(s.execute(id, &p), Err(EngineError::BadParams(_)));
+    let listed = run(&mut s, "printer.preset.list", json!({}));
+    assert_eq!((listed["presets"].as_array().map(Vec::len), listed["bundled"].as_array().map(Vec::len)), (Some(0), Some(154)));
+    assert_eq!(s.print_config().bundled_printer().map(|p| p.name.as_str()), Some("Elegoo Saturn 2"), "the default printer");
+
+    run(&mut s, "print.configure", json!({ "presets": { "printer": "elegoo mars 4" } }));
+    let c = s.print_config().clone();
+    assert_eq!((c.printer.name.as_str(), c.printer.resolution_x, c.printer.file_format.id()), ("Elegoo Mars 4", 8520, "goo"));
+    assert!(bad(&mut s, "print.configure", json!({ "printer": { "build_height": 100 } })), "read-only");
+    assert!(bad(&mut s, "print.configure", json!({ "printer": { "name": "Elegoo Saturn 2", "mirror_x": false } })));
+    assert!(bad(&mut s, "printer.preset.rename", json!({ "name": "Elegoo Mars 4", "to": "Mine" })));
+    assert!(bad(&mut s, "printer.preset.delete", json!({ "name": "Elegoo Mars 4" })));
+    assert_eq!(*s.print_config(), c, "refused: nothing changed");
+    // The same values again is no change.
+    run(&mut s, "print.configure", json!({ "printer": { "resolution_x": 8520 } }));
+
+    run(&mut s, "printer.preset.save", json!({ "name": "My Mars 4" }));
+    run(&mut s, "print.configure", json!({ "printer": { "build_height": 100 } }));
+    assert_eq!(s.presets().printer.find("My Mars 4").map(|p| (p.settings.build_height, p.settings.resolution_x)), Some((100.0, 8520)));
+    assert!(bad(&mut s, "printer.preset.save", json!({ "name": "ELEGOO MARS 4" })), "a bundled printer's name");
+    assert!(bad(&mut s, "printer.preset.rename", json!({ "name": "My Mars 4", "to": "Elegoo Mars 4" })));
+
+    let mut same = serde_json::to_value(&crate::presets::bundled::<crate::PrinterPresetKind>("Elegoo Mars 4").unwrap().settings).unwrap();
+    same["name"] = json!("Elegoo Mars 4");
+    let mut other = same.clone();
+    other["build_height"] = json!(100.0);
+    let (stored, problems) = crate::PresetLibraries::from_stored(&json!({ "printer": [same, other] }));
+    let names: Vec<&str> = stored.printer.presets().iter().map(|p| p.name.as_str()).collect();
+    assert_eq!((names, problems), (vec!["Elegoo Mars 4 (copy)"], vec![]), "the same dropped, the other kept as a copy");
+
+    let mut old = serde_json::to_value(PrintConfig::default()).unwrap();
+    old["printer"]["name"] = json!("ELEGOO SATURN 2");
+    old["printer"]["mirror_x"] = json!(false);
+    let (read, _) = PrintConfig::from_stored(&old);
+    assert_eq!((read.printer.name.as_str(), read.printer.mirror_x), ("ELEGOO SATURN 2 (custom)", false), "keeps what it prints");
+    assert!(read.bundled_printer().is_none());
+    let (same, _) = PrintConfig::from_stored(&serde_json::to_value(PrintConfig::default()).unwrap());
+    assert_eq!(same, PrintConfig::default());
+}
+
 /// The print settings card's presets. Saved from the print settings, which then follow them (the
 /// printer by its name); picked through `print.configure`, each taking its own part and leaving
 /// the rest; edited live by the groups they hold, not by the others; renamed and deleted, the
@@ -1746,8 +1794,9 @@ fn print_presets_are_saved_picked_followed_and_deleted() {
     let run = |s: &mut Session, id: &str, p: Value| s.execute(id, &p).unwrap();
     let names = |s: &Session| s.presets().printer.presets().iter().map(|p| p.name.clone()).collect::<Vec<_>>();
 
-    // The printer: its name is the preset's.
-    run(&mut s, "print.configure", json!({ "printer": { "resolution_x": 3840 } }));
+    // The printer: its name is the preset's. The default one is bundled and mirrored, so an
+    // unmirrored printer of its own first.
+    run(&mut s, "print.configure", json!({ "printer": { "name": "Mine", "resolution_x": 3840, "mirror_x": false } }));
     run(&mut s, "printer.preset.save", json!({ "name": "Small" }));
     assert_eq!(s.print_config().printer.name, "Small");
     // A name given is another printer: Small is left alone.
@@ -2161,6 +2210,14 @@ fn exporting_writes_the_job_as_ctb() {
     assert!(s.job_is_current(), "the CTB format is not a slicing input");
     assert_eq!(s.execute("file.export_ctb", &json!({ "path": out })).unwrap()["format"], "v2");
     assert_eq!(resin_io::read_ctb(&std::fs::read(&out).unwrap()).unwrap().format, resin_io::CtbFormat::V2);
+    // A printer that reads another kind of file gets no CTB; the file format is no slicing input.
+    s.execute("print.configure", &json!({ "printer": { "file_format": "goo" } })).unwrap();
+    assert!(s.job_is_current(), "the file format is not a slicing input");
+    std::fs::remove_file(&out).unwrap();
+    assert!(matches!(s.execute("file.export_ctb", &json!({ "path": out })), Err(EngineError::BadParams(_))));
+    assert!(!out.exists());
+    assert!(matches!(s.execute("print.configure", &json!({ "printer": { "file_format": "stl" } })), Err(EngineError::BadParams(_))));
+    s.execute("print.configure", &json!({ "printer": { "file_format": "ctb" } })).unwrap();
     // An empty scene has no layers to write.
     s.execute("scene.clear", &json!({})).unwrap();
     assert!(s.execute("file.export_ctb", &json!({ "path": dir.join("empty.ctb") })).is_err());

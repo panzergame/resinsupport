@@ -10,6 +10,7 @@ mod label_presets;
 mod presets;
 mod print_config;
 mod print_presets;
+mod printer_catalog;
 mod raft;
 mod route;
 mod session;
