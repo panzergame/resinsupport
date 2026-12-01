@@ -95,7 +95,10 @@ fn export(s: &mut Session, path: &str, format: FileFormat, ctb_format: Option<re
         return Err(EngineError::BadParams(why));
     }
     let printer = &s.print_config().printer;
-    let version = if format == printer.file_format { printer.file_version } else { None };
+    // The printer's version is for the file it reads: another format, or another CTB, takes its own
+    // default.
+    let own = format == printer.file_format && ctb_format.is_none_or(|f| f == printer.ctb_format);
+    let version = if own { printer.file_version } else { None };
     let ctb_format = ctb_format.unwrap_or(printer.ctb_format);
     #[cfg(target_arch = "wasm32")]
     {

@@ -106,8 +106,7 @@ impl CatalogPrinter {
     fn preset(&self) -> Option<Preset<PrinterSettings>> {
         let (file_format, ctb_format) = match self.format {
             "encrypted.ctb" => (FileFormat::CTB, CtbFormat::Encrypted),
-            // UVtools gives plain CTB printers version 3 or 4, or none: version 2 is written until
-            // those are.
+            // Plain CTB in the version UVtools gives it, 3 or 4; v2 for the one it gives none.
             "ctb" => (FileFormat::CTB, CtbFormat::V2),
             other => (FileFormat::from_id(other)?, CtbFormat::default()),
         };
@@ -132,6 +131,12 @@ impl CatalogPrinter {
 pub(crate) fn validate_printer(p: &PrinterProfile, s: &PrintSettings) -> Result<(), String> {
     validate(p, s)?;
     let versions = resin_io::printer_file::spec(p.file_format).versions;
+    if p.file_format == FileFormat::CTB
+        && p.ctb_format == CtbFormat::Encrypted
+        && p.file_version.is_some_and(|v| v != resin_io::ctb::ENCRYPTED_VERSION)
+    {
+        return Err("`printer.file_version` must be null or 5 for an encrypted CTB".into());
+    }
     match p.file_version {
         Some(v) if !versions.contains(&v) => Err(match versions {
             [] => format!("`printer.file_version` must be null: {} files have no versions", p.file_format.name()),

@@ -121,8 +121,9 @@ impl PrintConfig {
             }
         }
         let printer_has = |key: &str| o.get("printer").and_then(Value::as_object).is_some_and(|m| m.contains_key(key));
-        // Another format's version would mean nothing to it.
-        if printer_has("file_format") && !printer_has("file_version") {
+        // Another format's version would mean nothing to it, nor a plain CTB's to an encrypted one.
+        let (before, after) = (&self.printer, &next.printer);
+        if (before.file_format != after.file_format || before.ctb_format != after.ctb_format) && !printer_has("file_version") {
             next.printer.file_version = None;
         }
         let named = |key: &str| o.get("motion").and_then(Value::as_object).is_some_and(|m| m.contains_key(key));

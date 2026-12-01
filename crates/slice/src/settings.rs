@@ -49,7 +49,8 @@ pub enum CtbFormat {
     /// Chitubox's encrypted CTB, version 5: what Elegoo's Saturn 2 and later printers read.
     #[default]
     Encrypted,
-    /// Plain CTB, version 2, for older printers.
+    /// Plain CTB, for older printers, in the profile's `file_version` (2 without one). Its id is
+    /// `v2` from when version 2 was the only plain one written, and stays so for stored settings.
     V2,
 }
 
@@ -71,7 +72,7 @@ impl CtbFormat {
 
 /// The kind of file a printer reads, by its extension without the first dot: UVtools' names
 /// (its printer profiles' `FILEFORMAT_` keyword, lower case), with plain and encrypted CTB as one
-/// ([`CtbFormat`] tells them apart), and `sl1` for Prusa's own. Only CTB is written yet.
+/// ([`CtbFormat`] tells them apart), and `sl1` for Prusa's own. Which are written is `resin_io::printer_file`'s table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileFormat(&'static str);
 

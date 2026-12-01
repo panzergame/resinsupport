@@ -42,7 +42,7 @@ impl Previews {
 pub struct WriteOptions {
     /// The file's version, one of [`FormatSpec::versions`]; none for the format's default.
     pub version: Option<u32>,
-    /// Which CTB, for [`FileFormat::CTB`].
+    /// Which CTB, for [`FileFormat::CTB`]: encrypted, or plain in `version` (2 without one).
     pub ctb_format: CtbFormat,
     /// 0 writes the layers unciphered, where a format ciphers them.
     pub encryption_key: u32,
@@ -105,7 +105,7 @@ const SPECS: &[FormatSpec] = &[
     unwritten("dlp", ANYCUBIC_1_516),
     unwritten("fdg", &[2]),
     // UVtools lists every CTB version for it but writes version 4 whatever it is given.
-    unwritten("gktwo.ctb", &[4]),
+    FormatSpec { id: "gktwo.ctb", previews: ctb::PREVIEWS, versions: &[4], write: Some(write_gktwo), read: Some(read_gktwo) },
     // V3.0 (`GooFile`) and V5.0 to V5.2 (`GooV5File`).
     unwritten("goo", &[30, 50, 51, 52]),
     unwritten("jxs", &[]),
@@ -118,7 +118,7 @@ const SPECS: &[FormatSpec] = &[
     unwritten("n7", &[3]),
     unwritten("nanodlp", &[1, 2]),
     unwritten("osf", &[4]),
-    unwritten("photon", &[1, 2]),
+    FormatSpec { id: "photon", previews: ctb::PREVIEWS, versions: &[1, 2], write: Some(write_photon), read: Some(read_photon) },
     unwritten("phz", &[2]),
     unwritten("pm3", ANYCUBIC_515_516),
     unwritten("pm3m", ANYCUBIC_515_516),
@@ -215,21 +215,67 @@ pub fn read(bytes: &[u8], format: FileFormat) -> Result<FileSummary, IoError> {
     read(bytes)
 }
 
+fn not_written(format: &str, v: u32) -> IoError {
+    IoError::Format(format!("{format} version {v} is not written"))
+}
+
+/// Encrypted CTB is version 5; plain CTB its version, 2 without one. Version 1 has no print
+/// parameters, and is not written.
 fn write_ctb(job: &SlicedJob, previews: &Previews, opts: &WriteOptions, progress: &Progress, cancel: &Cancel) -> Result<Vec<u8>, IoError> {
-    // The version is `ctb_format`'s until versions 3 to 5 of plain CTB are written: the printers
-    // UVtools gives one of those read version 2 meanwhile.
-    let ctb_opts = ctb::CtbOptions { format: opts.ctb_format, encryption_key: opts.encryption_key, modified_minutes: opts.modified_minutes };
+    let version = match (opts.ctb_format, opts.version) {
+        (CtbFormat::Encrypted, None | Some(ctb::ENCRYPTED_VERSION)) => ctb::ENCRYPTED_VERSION,
+        (CtbFormat::Encrypted, Some(v)) => return Err(not_written("encrypted CTB", v)),
+        (CtbFormat::V2, None) => ctb::VERSION,
+        (CtbFormat::V2, Some(v @ 2..=5)) => v,
+        (CtbFormat::V2, Some(v)) => return Err(not_written("plain CTB", v)),
+    };
+    let ctb_opts = ctb::CtbOptions { format: opts.ctb_format, version, encryption_key: opts.encryption_key, modified_minutes: opts.modified_minutes };
     ctb::write_ctb_with(job, previews, &ctb_opts, progress, cancel)
 }
 
-fn read_ctb(bytes: &[u8]) -> Result<FileSummary, IoError> {
+/// GKtwo's CTB is version 4.
+fn write_gktwo(job: &SlicedJob, previews: &Previews, opts: &WriteOptions, progress: &Progress, cancel: &Cancel) -> Result<Vec<u8>, IoError> {
+    let ctb_opts = ctb::CtbOptions {
+        format: CtbFormat::V2,
+        version: ctb::GKTWO_VERSION,
+        encryption_key: opts.encryption_key,
+        modified_minutes: opts.modified_minutes,
+    };
+    ctb::write_plain(job, previews, &ctb_opts, ctb::Plain::GkTwo, progress, cancel)
+}
+
+/// CBDDLP version 2, the one with print parameters.
+fn write_photon(job: &SlicedJob, previews: &Previews, opts: &WriteOptions, progress: &Progress, cancel: &Cancel) -> Result<Vec<u8>, IoError> {
+    match opts.version {
+        None | Some(ctb::CBDDLP_VERSION) => ctb::write_cbddlp(job, previews, progress, cancel),
+        Some(v) => Err(not_written("CBDDLP", v)),
+    }
+}
+
+/// `bytes` read as CTB of any kind, refused unless their magic is one of `magics`.
+fn read_chitubox(bytes: &[u8], magics: &[u32], what: &str) -> Result<FileSummary, IoError> {
     let f = ctb::read_ctb(bytes)?;
+    if !magics.contains(&f.header.magic) {
+        return Err(IoError::Format(format!("not a {what} file")));
+    }
     Ok(FileSummary {
         version: f.header.version,
         resolution: (f.header.resolution_x, f.header.resolution_y),
         layers: f.layers.len(),
         previews: [&f.large_preview, &f.small_preview].into_iter().flatten().map(|p| (p.width, p.height)).collect(),
     })
+}
+
+fn read_ctb(bytes: &[u8]) -> Result<FileSummary, IoError> {
+    read_chitubox(bytes, &[ctb::MAGIC, ctb::MAGIC_V4, ctb::ENCRYPTED_MAGIC], "CTB")
+}
+
+fn read_gktwo(bytes: &[u8]) -> Result<FileSummary, IoError> {
+    read_chitubox(bytes, &[ctb::MAGIC_GKTWO], "GKtwo CTB")
+}
+
+fn read_photon(bytes: &[u8]) -> Result<FileSummary, IoError> {
+    read_chitubox(bytes, &[ctb::MAGIC_CBDDLP], "CBDDLP")
 }
 
 /// The screen fitted into `size`, centred, with every pixel any layer lights in white.
@@ -339,6 +385,23 @@ mod tests {
             let bytes = write(&job, &previews, FileFormat::CTB, &opts, &progress, &cancel).unwrap();
             let summary = read(&bytes, FileFormat::CTB).unwrap();
             assert_eq!(summary, FileSummary { version, resolution: (16, 8), layers: 3, previews: ctb::PREVIEWS.to_vec() });
+        }
+        for (id, version) in [("gktwo.ctb", 4), ("photon", 2)] {
+            let bytes = write(&job, &previews, format(id), &WriteOptions::default(), &progress, &cancel).unwrap();
+            assert_eq!(read(&bytes, format(id)).unwrap().version, version, "{id}");
+            assert!(read(&bytes, FileFormat::CTB).is_err(), "{id} is not plain CTB");
+        }
+        for (ctb_format, version, written) in [(CtbFormat::V2, Some(3), 3), (CtbFormat::V2, Some(5), 5), (CtbFormat::Encrypted, Some(5), 5)] {
+            let opts = WriteOptions { ctb_format, version, ..WriteOptions::default() };
+            let bytes = write(&job, &previews, FileFormat::CTB, &opts, &progress, &cancel).unwrap();
+            assert_eq!(read(&bytes, FileFormat::CTB).unwrap().version, written);
+        }
+        for (id, ctb_format, version) in [("ctb", CtbFormat::V2, 1), ("ctb", CtbFormat::Encrypted, 4), ("photon", CtbFormat::V2, 1)] {
+            let opts = WriteOptions { ctb_format, version: Some(version), ..WriteOptions::default() };
+            assert!(
+                matches!(write(&job, &previews, format(id), &opts, &progress, &cancel), Err(IoError::Format(_))),
+                "{id} v{version} is not written"
+            );
         }
         let opts = WriteOptions::default();
         assert!(matches!(write(&job, &previews, format("goo"), &opts, &progress, &cancel), Err(IoError::Format(_))), "no writer yet");

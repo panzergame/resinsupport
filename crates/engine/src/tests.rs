@@ -2253,6 +2253,7 @@ fn exporting_writes_the_file_the_printer_reads() {
     let s = &mut f.session;
     let out = dir.join("plate.ctb");
     let refused = |s: &mut Session, p: Value| matches!(s.execute("file.export_print", &p), Err(EngineError::BadParams(_)));
+    let refused_configure = |s: &mut Session, p: Value| matches!(s.execute("print.configure", &p), Err(EngineError::BadParams(_)));
     assert!(refused(s, json!({ "path": dir.join("plate.goo") })), "the printer's format is CTB");
     assert!(refused(s, json!({ "path": dir.join("plate.gktwo.ctb") })), "GKtwo's CTB, not plain CTB");
     assert!(refused(s, json!({ "path": out, "format": "stl" })));
@@ -2266,12 +2267,46 @@ fn exporting_writes_the_file_the_printer_reads() {
     assert_eq!(Some(summary.layers as u64), exported["layers"].as_u64());
     assert_eq!(summary.previews, resin_io::ctb::PREVIEWS, "the format's previews");
     assert_eq!(summary.version, 5, "the printer's CTB, encrypted");
-    // The printer's version is kept, but plain CTB is written as v2 until v3 to v5 are.
+    // Plain CTB in the printer's version; v2 without one.
+    let version_of = |path: &std::path::Path, f: &str| {
+        resin_io::printer_file::read(&std::fs::read(path).unwrap(), FileFormat::from_id(f).unwrap()).unwrap().version
+    };
     s.execute("print.configure", &json!({ "printer": { "ctb_format": "v2", "file_version": 3 } })).unwrap();
     assert!(s.job_is_current(), "the file's version is not a slicing input");
     assert_eq!(s.print_config().printer.file_version, Some(3));
     s.execute("file.export_print", &json!({ "path": dir.join("upper.CTB") })).unwrap();
-    assert_eq!(resin_io::printer_file::read(&std::fs::read(dir.join("upper.CTB")).unwrap(), FileFormat::CTB).unwrap().version, 2);
+    assert_eq!(version_of(&dir.join("upper.CTB"), "ctb"), 3);
+    // The same CTB named is the printer's, in its version; the encrypted one takes its own.
+    assert_eq!(s.execute("file.export_ctb", &json!({ "path": out, "format": "v2" })).unwrap()["format"], "v2");
+    assert_eq!(version_of(&out, "ctb"), 3);
+    assert_eq!(s.execute("file.export_ctb", &json!({ "path": out, "format": "encrypted" })).unwrap()["format"], "encrypted");
+    assert_eq!(version_of(&out, "ctb"), 5);
+    s.execute("print.configure", &json!({ "printer": { "ctb_format": "v2" } })).unwrap();
+    assert_eq!(s.print_config().printer.file_version, Some(3), "the CTB sent again as it is keeps its version");
+    s.execute("print.configure", &json!({ "printer": { "file_version": 5 } })).unwrap();
+    s.execute("file.export_print", &json!({ "path": out })).unwrap();
+    assert_eq!(version_of(&out, "ctb"), 5);
+    s.execute("print.configure", &json!({ "printer": { "file_version": null } })).unwrap();
+    s.execute("file.export_print", &json!({ "path": out })).unwrap();
+    assert_eq!(version_of(&out, "ctb"), 2);
+    // An encrypted CTB is version 5: switching to it drops a plain one's version.
+    s.execute("print.configure", &json!({ "printer": { "file_version": 4 } })).unwrap();
+    assert!(refused_configure(s, json!({ "printer": { "ctb_format": "encrypted", "file_version": 4 } })));
+    s.execute("print.configure", &json!({ "printer": { "ctb_format": "encrypted" } })).unwrap();
+    assert_eq!(s.print_config().printer.file_version, None);
+    s.execute("print.configure", &json!({ "printer": { "ctb_format": "v2" } })).unwrap();
+    // The bundled Photon and GKtwo get their own files.
+    for (printer, file, format, version) in
+        [("Anycubic Photon", "plate.photon", "photon", 2), ("UniFormation GKtwo", "plate.gktwo.ctb", "gktwo.ctb", 4)]
+    {
+        s.execute("print.configure", &json!({ "presets": { "printer": printer } })).unwrap();
+        let path = dir.join(file);
+        assert!(refused(s, json!({ "path": dir.join("plate.ctb") })), "{printer}: a .ctb is not its file");
+        assert_eq!(s.execute("file.export_print", &json!({ "path": path })).unwrap()["format"], format);
+        assert_eq!(version_of(&path, format), version, "{printer}");
+        assert!(resin_io::printer_file::read(&std::fs::read(&path).unwrap(), FileFormat::CTB).is_err(), "{printer}: not a CTB to the CTB reader");
+    }
+    s.execute("print.configure", &json!({ "printer": { "name": "Mine", "file_format": "ctb", "ctb_format": "v2" } })).unwrap();
     // A printer that reads a file nothing writes yet is refused with its format's name; another
     // format's version is dropped with the format.
     s.execute("print.configure", &json!({ "printer": { "file_format": "goo" } })).unwrap();

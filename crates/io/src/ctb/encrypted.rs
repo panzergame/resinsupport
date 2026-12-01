@@ -53,7 +53,7 @@ const AFTER_SIGNATURE: u32 = 0x6D42_32B3;
 const PER_LAYER_SETTINGS_ALLOW: u8 = 0x40;
 const PER_LAYER_SETTINGS_DISALLOW: u8 = 0;
 /// Readers find it where the settings point.
-const DISCLAIMER: &str = "Layout and record format for the ctb and cbddlp file types are the copyrighted programs or codes of CBD Technology (China) Inc..The Customer or User shall not in any manner reproduce, distribute, modify, decompile, disassemble, decrypt, extract, reverse engineer, lease, assign, or sublicense the said programs or codes.";
+pub(super) const DISCLAIMER: &str = "Layout and record format for the ctb and cbddlp file types are the copyrighted programs or codes of CBD Technology (China) Inc..The Customer or User shall not in any manner reproduce, distribute, modify, decompile, disassemble, decrypt, extract, reverse engineer, lease, assign, or sublicense the said programs or codes.";
 const DISCLAIMER_SIZE: u32 = 320;
 /// UVtools writes no resin type or name unless the file names a material, and ours names none.
 const RESIN_TYPE: &str = "";
@@ -550,18 +550,23 @@ pub(super) fn write(
 /// The resin parameters: no colour, the addresses and lengths of the resin's type and name and
 /// the machine name, `density` g/ml, then the three strings in that order.
 fn write_resin(out: &mut Vec<u8>, machine: &str, density: f32) -> Result<(), IoError> {
-    let end = out.len() + RESIN_SIZE + RESIN_TYPE.len() + RESIN_NAME.len() + machine.len();
+    write_resin_named(out, RESIN_TYPE, RESIN_NAME, machine, density)
+}
+
+/// [`write_resin`] with the resin's type and name.
+pub(super) fn write_resin_named(out: &mut Vec<u8>, resin_type: &str, resin_name: &str, machine: &str, density: f32) -> Result<(), IoError> {
+    let end = out.len() + RESIN_SIZE + resin_type.len() + resin_name.len() + machine.len();
     let machine_at = end - machine.len();
-    let name_at = machine_at - RESIN_NAME.len();
-    let type_at = name_at - RESIN_TYPE.len();
+    let name_at = machine_at - resin_name.len();
+    let type_at = name_at - resin_type.len();
     put_u32(out, 0);
     put_u32(out, 0);
-    for v in [machine_at, RESIN_TYPE.len(), type_at, RESIN_NAME.len(), name_at, machine.len()] {
+    for v in [machine_at, resin_type.len(), type_at, resin_name.len(), name_at, machine.len()] {
         put_u32(out, offset(v)?);
     }
     put_f32(out, density);
     put_u32(out, 0);
-    for text in [RESIN_TYPE, RESIN_NAME, machine] {
+    for text in [resin_type, resin_name, machine] {
         out.extend_from_slice(text.as_bytes());
     }
     Ok(())
@@ -688,11 +693,13 @@ pub(super) fn read(bytes: &[u8]) -> Result<CtbFile, IoError> {
         aa_level: st.aa_level,
         software_version: 0,
         transition_layers: st.transition_layers,
+        ..SlicerInfo::default()
     };
     Ok(CtbFile {
         format: CtbFormat::Encrypted,
         header,
         params,
+        params_v4: None,
         slicer,
         bottom_phases: st.bottom,
         phases: st.regular,

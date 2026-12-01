@@ -51,7 +51,22 @@ const ANTI_ALIASING_Z_NAMES: [(&str, &str); 4] = [
 /// The anti-aliasing choice that sets `slicing.exact`.
 const EXACT: &str = "exact";
 
-const CTB_FORMAT_NAMES: [(&str, &str); 2] = [("encrypted", "printing.printer.ctb_format.encrypted"), ("v2", "printing.printer.ctb_format.v2")];
+/// The CTB row's choices: encrypted, or plain in one of the versions written.
+const CTB_FORMAT_NAMES: [(&str, &str); 5] = [
+    ("encrypted", "printing.printer.ctb_format.encrypted"),
+    ("v2", "printing.printer.ctb_format.v2"),
+    ("v3", "printing.printer.ctb_format.v3"),
+    ("v4", "printing.printer.ctb_format.v4"),
+    ("v5", "printing.printer.ctb_format.v5"),
+];
+
+/// The CTB row's choice for `p`: `encrypted`, or `v` and the plain CTB's version (2 without one).
+fn ctb_choice(p: &resin_engine::slice::PrinterProfile) -> String {
+    match p.ctb_format {
+        CtbFormat::Encrypted => "encrypted".into(),
+        CtbFormat::V2 => format!("v{}", p.file_version.unwrap_or(2)),
+    }
+}
 
 pub(crate) const CARD_ID: &str = "print_settings";
 
@@ -569,11 +584,15 @@ fn printer_fields(ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig) {
         p.file_version = None;
     }
     if p.file_format == FileFormat::CTB {
-        let mut format = p.ctb_format.id().to_owned();
+        let before = ctb_choice(p);
+        let mut format = before.clone();
         let help = i18n::tr("printing.printer.ctb_format.help");
         ui_kit::choice_row_help(ui, t, i18n::tr("printing.printer.ctb_format"), Some(help), "ctb_format", &mut format, &CTB_FORMAT_NAMES);
-        if let Some(f) = CtbFormat::from_id(&format) {
-            p.ctb_format = f;
+        if format != before {
+            match format.strip_prefix('v').and_then(|v| v.parse::<u32>().ok()) {
+                Some(v) => (p.ctb_format, p.file_version) = (CtbFormat::V2, Some(v)),
+                None => (p.ctb_format, p.file_version) = (CtbFormat::Encrypted, None),
+            }
         }
     }
 }

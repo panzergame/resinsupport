@@ -23,7 +23,10 @@ use resin_slice::{Cancel, PrintSettings, Progress, Run, SlicedJob, Travel};
 use crate::IoError;
 pub use crate::printer_file::{Preview, Previews};
 
+mod chitubox;
 mod encrypted;
+pub use chitubox::{CBDDLP_VERSION, GKTWO_VERSION, LAYER_DEF_EX_SIZE, MAGIC_CBDDLP, MAGIC_GKTWO, MAGIC_V4, PRINT_PARAMS_V4_SIZE, PrintParamsV4};
+pub(crate) use chitubox::{Plain, write_cbddlp, write_plain};
 pub use encrypted::{MAGIC as ENCRYPTED_MAGIC, UNSET_KEY as ENCRYPTED_UNSET_KEY, VERSION as ENCRYPTED_VERSION};
 
 pub const MAGIC: u32 = 0x12FD_0086;
@@ -63,6 +66,8 @@ const MAX_NAME_BYTES: u32 = 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CtbOptions {
     pub format: CtbFormat,
+    /// A plain CTB's version, 2 to 5; the encrypted one is always 5.
+    pub version: u32,
     /// 0 writes the layers unciphered.
     pub encryption_key: u32,
     /// Minutes since the Unix epoch: a parameter, so the same job writes the same bytes.
@@ -71,7 +76,7 @@ pub struct CtbOptions {
 
 impl Default for CtbOptions {
     fn default() -> Self {
-        CtbOptions { format: CtbFormat::default(), encryption_key: DEFAULT_KEY, modified_minutes: 0 }
+        CtbOptions { format: CtbFormat::default(), version: VERSION, encryption_key: DEFAULT_KEY, modified_minutes: 0 }
     }
 }
 
@@ -137,9 +142,17 @@ pub struct PrintParams {
     pub marker: u32,
 }
 
-/// The slicer info, v2's part of it: the second-stage motions are v4's and stay 0.
+/// The slicer info. The second phases, the rests and the print parameters v4's offset are v4's;
+/// v2 and v3 leave them 0. Heights in mm, speeds in mm/min, times in seconds.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SlicerInfo {
+    pub bottom_lift_height_2: f32,
+    pub bottom_lift_speed_2: f32,
+    pub lift_height_2: f32,
+    pub lift_speed_2: f32,
+    pub retract_height_2: f32,
+    pub retract_speed_2: f32,
+    pub rest_after_lift: f32,
     pub machine_name_offset: u32,
     pub machine_name_size: u32,
     pub aa_flag: u8,
@@ -147,7 +160,11 @@ pub struct SlicerInfo {
     pub modified_minutes: u32,
     pub aa_level: u32,
     pub software_version: u32,
+    /// The wait before each exposure.
+    pub rest_after_retract: f32,
+    pub rest_after_lift_2: f32,
     pub transition_layers: u32,
+    pub print_params_v4_offset: u32,
 }
 
 /// One entry of the layer table.
@@ -230,6 +247,8 @@ pub struct CtbFile {
     pub header: Header,
     pub params: PrintParams,
     pub slicer: SlicerInfo,
+    /// v4 and v5's second print parameters.
+    pub params_v4: Option<PrintParamsV4>,
     pub bottom_phases: Phases,
     pub phases: Phases,
     /// Seconds: the encrypted format's waits before each exposure, 0 in v2.
@@ -274,9 +293,10 @@ pub fn write_ctb(job: &SlicedJob, previews: &Previews, opts: &CtbOptions) -> Res
 /// [`write_ctb`], counting the layers written in `progress` and stopping with
 /// [`IoError::Cancelled`] once `cancel` is set.
 pub fn write_ctb_with(job: &SlicedJob, previews: &Previews, opts: &CtbOptions, progress: &Progress, cancel: &Cancel) -> Result<Vec<u8>, IoError> {
-    match opts.format {
-        CtbFormat::Encrypted => encrypted::write(job, previews, opts, progress, cancel),
-        CtbFormat::V2 => write_v2(job, previews, opts, progress, cancel),
+    match (opts.format, opts.version) {
+        (CtbFormat::Encrypted, _) => encrypted::write(job, previews, opts, progress, cancel),
+        (CtbFormat::V2, VERSION) => write_v2(job, previews, opts, progress, cancel),
+        (CtbFormat::V2, v) => write_plain(job, previews, opts, Plain::Ctb(v), progress, cancel),
     }
 }
 
@@ -382,6 +402,7 @@ fn write_v2(job: &SlicedJob, previews: &Previews, opts: &CtbOptions, progress: &
         aa_level,
         software_version: SOFTWARE_VERSION,
         transition_layers: s.layers.transition_count,
+        ..SlicerInfo::default()
     };
 
     let mut out = Vec::with_capacity(data_at as usize);
@@ -424,17 +445,19 @@ fn write_v2(job: &SlicedJob, previews: &Previews, opts: &CtbOptions, progress: &
     Ok(out)
 }
 
-/// Read a CTB file, plain v2 or encrypted.
+/// Read a CTB file: plain v2 to v5, GKtwo's, encrypted, or CBDDLP (`.photon`), told apart by
+/// their magic and version.
 pub fn read_ctb(bytes: &[u8]) -> Result<CtbFile, IoError> {
     if Reader::at(bytes, 0, 4)?.u32()? == ENCRYPTED_MAGIC {
         return encrypted::read(bytes);
     }
     let header = Header::read(&mut Reader::at(bytes, 0, HEADER_SIZE)?)?;
-    if header.magic != MAGIC {
-        return Err(IoError::Format("not a CTB file".into()));
-    }
-    if header.version != VERSION {
-        return Err(IoError::Format(format!("CTB version {} is not supported", header.version)));
+    match (header.magic, header.version) {
+        (MAGIC, VERSION) => {}
+        (MAGIC | MAGIC_V4 | MAGIC_GKTWO, 3..=5) => return chitubox::read_plain(bytes, header),
+        (MAGIC_CBDDLP, _) => return chitubox::read_cbddlp(bytes, header),
+        (MAGIC | MAGIC_V4 | MAGIC_GKTWO, v) => return Err(IoError::Format(format!("CTB version {v} is not supported"))),
+        _ => return Err(IoError::Format("not a CTB file".into())),
     }
     let (rx, ry) = (header.resolution_x, header.resolution_y);
     if !(1..=MAX_RESOLUTION).contains(&rx) || !(1..=MAX_RESOLUTION).contains(&ry) {
@@ -488,6 +511,7 @@ pub fn read_ctb(bytes: &[u8]) -> Result<CtbFile, IoError> {
         header,
         params,
         slicer,
+        params_v4: None,
         bottom_phases: first_phases(params.bottom_lift_height, params.bottom_lift_speed),
         phases: first_phases(params.lift_height, params.lift_speed),
         bottom_rest_after_retract: 0.0,
@@ -855,7 +879,17 @@ impl PrintParams {
 
 impl SlicerInfo {
     fn write(&self, out: &mut Vec<u8>) {
-        (0..7).for_each(|_| put_f32(out, 0.0));
+        for v in [
+            self.bottom_lift_height_2,
+            self.bottom_lift_speed_2,
+            self.lift_height_2,
+            self.lift_speed_2,
+            self.retract_height_2,
+            self.retract_speed_2,
+            self.rest_after_lift,
+        ] {
+            put_f32(out, v);
+        }
         put_u32(out, self.machine_name_offset);
         put_u32(out, self.machine_name_size);
         out.push(self.aa_flag);
@@ -864,21 +898,29 @@ impl SlicerInfo {
         for v in [self.modified_minutes, self.aa_level, self.software_version] {
             put_u32(out, v);
         }
-        put_f32(out, 0.0);
-        put_f32(out, 0.0);
-        for v in [self.transition_layers, 0, 0, 0] {
+        put_f32(out, self.rest_after_retract);
+        put_f32(out, self.rest_after_lift_2);
+        for v in [self.transition_layers, self.print_params_v4_offset, 0, 0] {
             put_u32(out, v);
         }
     }
 
     fn read(r: &mut Reader) -> Result<Self, IoError> {
-        r.skip(28)?;
+        let phases = [r.f32()?, r.f32()?, r.f32()?, r.f32()?, r.f32()?, r.f32()?, r.f32()?];
         let (machine_name_offset, machine_name_size, aa_flag) = (r.u32()?, r.u32()?, r.u8()?);
         r.skip(2)?;
         let per_layer_settings = r.u8()?;
         let (modified_minutes, aa_level, software_version) = (r.u32()?, r.u32()?, r.u32()?);
-        r.skip(8)?;
+        let (rest_after_retract, rest_after_lift_2) = (r.f32()?, r.f32()?);
+        let [bottom_lift_height_2, bottom_lift_speed_2, lift_height_2, lift_speed_2, retract_height_2, retract_speed_2, rest_after_lift] = phases;
         Ok(SlicerInfo {
+            bottom_lift_height_2,
+            bottom_lift_speed_2,
+            lift_height_2,
+            lift_speed_2,
+            retract_height_2,
+            retract_speed_2,
+            rest_after_lift,
             machine_name_offset,
             machine_name_size,
             aa_flag,
@@ -886,7 +928,10 @@ impl SlicerInfo {
             modified_minutes,
             aa_level,
             software_version,
+            rest_after_retract,
+            rest_after_lift_2,
             transition_layers: r.u32()?,
+            print_params_v4_offset: r.u32()?,
         })
     }
 }
@@ -922,10 +967,10 @@ mod tests {
     use resin_slice::{JobStats, Layer, PrintSettings, PrinterProfile, Stamp};
 
     /// A small deterministic generator, so the random tests repeat.
-    struct XorShift(u64);
+    pub(super) struct XorShift(pub(super) u64);
 
     impl XorShift {
-        fn next(&mut self) -> u64 {
+        pub(super) fn next(&mut self) -> u64 {
             self.0 ^= self.0 << 13;
             self.0 ^= self.0 >> 7;
             self.0 ^= self.0 << 17;
@@ -934,7 +979,7 @@ mod tests {
     }
 
     /// The runs a reader gets back: greys cut to 7 bits, neighbours of one grey merged.
-    fn normalised(runs: &[Run]) -> Vec<Run> {
+    pub(super) fn normalised(runs: &[Run]) -> Vec<Run> {
         let mut out: Vec<Run> = Vec::new();
         for r in runs.iter().filter(|r| r.len > 0) {
             let v = r.grey >> 1;
@@ -957,7 +1002,7 @@ mod tests {
 
     /// The runs lighting every pixel whose centre is inside one of `rects`, `[x0, y0, x1, y1]` on
     /// the plate in mm, placed as the rasterizer places them.
-    fn rect_runs(p: &PrinterProfile, rects: &[[f64; 4]]) -> Vec<Run> {
+    pub(super) fn rect_runs(p: &PrinterProfile, rects: &[[f64; 4]]) -> Vec<Run> {
         let ([sx, sy], [ox, oy]) = p.image_map(1);
         let (w, h) = (p.resolution_x, p.resolution_y);
         let range = |a: f64, b: f64, max: u32| {
@@ -984,7 +1029,7 @@ mod tests {
     }
 
     /// `count` identical layers of `runs`, exposed and timed as the slicer would.
-    fn job_of(profile: PrinterProfile, runs: Vec<Run>, count: u32) -> SlicedJob {
+    pub(super) fn job_of(profile: PrinterProfile, runs: Vec<Run>, count: u32) -> SlicedJob {
         let settings = PrintSettings::default();
         let lit: u64 = runs.iter().filter(|r| r.grey > 0).map(|r| r.len).sum();
         let h = settings.layers.height;
@@ -1007,18 +1052,18 @@ mod tests {
     }
 
     /// The default printer unmirrored: the layout as written, the mirror having its own test.
-    fn unmirrored() -> PrinterProfile {
+    pub(super) fn unmirrored() -> PrinterProfile {
         PrinterProfile { mirror_x: false, mirror_y: false, ..PrinterProfile::default() }
     }
 
-    fn cube() -> SlicedJob {
+    pub(super) fn cube() -> SlicedJob {
         let p = unmirrored();
         let runs = rect_runs(&p, &[[-5.0, -5.0, 5.0, 5.0]]);
         job_of(p, runs, 200)
     }
 
     /// A 20 mm F with 2 mm strokes, 5 mm in from the plate's +X +Y corner.
-    fn letter_f() -> SlicedJob {
+    pub(super) fn letter_f() -> SlicedJob {
         let p = unmirrored();
         let (x0, y0) = (p.display_x / 2.0 - 5.0 - 12.0, p.display_y / 2.0 - 5.0 - 20.0);
         let runs = rect_runs(&p, &[[x0, y0, x0 + 2.0, y0 + 20.0], [x0, y0 + 18.0, x0 + 12.0, y0 + 20.0], [x0, y0 + 9.0, x0 + 9.0, y0 + 11.0]]);
@@ -1026,14 +1071,14 @@ mod tests {
     }
 
     /// A tiny job with greys of every kind, for the tests that read a whole file many times.
-    fn tiny() -> SlicedJob {
+    pub(super) fn tiny() -> SlicedJob {
         let p = PrinterProfile { resolution_x: 16, resolution_y: 8, display_x: 16.0, display_y: 8.0, ..PrinterProfile::default() };
         let mut job = job_of(p, vec![Run { len: 40, grey: 0 }, Run { len: 3, grey: 255 }, Run { len: 1, grey: 128 }, Run { len: 84, grey: 0 }], 3);
         job.layers[1].runs = vec![Run { len: 1, grey: 7 }, Run { len: 126, grey: 200 }, Run { len: 1, grey: 1 }];
         job
     }
 
-    fn tiny_previews() -> Previews {
+    pub(super) fn tiny_previews() -> Previews {
         let image = |w: u32, h: u32| Preview { width: w, height: h, rgb: (0..w * h * 3).map(|i| (i * 37) as u8).collect() };
         Previews(vec![image(4, 3), image(2, 2)])
     }
@@ -1076,7 +1121,7 @@ mod tests {
         (m.lift_speed_slow, m.lift_speed_fast, m.retract_speed_fast, m.retract_speed_slow) = (60.0, 240.0, 300.0, 90.0);
         (m.bottom_lift_speed_slow, m.bottom_lift_speed_fast) = (30.0, 120.0);
         let params = |job: &SlicedJob| {
-            let opts = CtbOptions { format: CtbFormat::V2, encryption_key: DEFAULT_KEY, modified_minutes: 0 };
+            let opts = CtbOptions { format: CtbFormat::V2, encryption_key: DEFAULT_KEY, modified_minutes: 0, ..CtbOptions::default() };
             let f = read_ctb(&write_ctb(job, &Previews::plain(job, PREVIEWS), &opts).unwrap()).unwrap();
             (f.params.lift_speed, f.params.bottom_lift_speed, f.params.retract_speed)
         };
@@ -1095,7 +1140,7 @@ mod tests {
     #[test]
     fn a_job_reads_back() {
         let job = cube();
-        let opts = CtbOptions { format: CtbFormat::V2, encryption_key: DEFAULT_KEY, modified_minutes: 29_000_000 };
+        let opts = CtbOptions { format: CtbFormat::V2, encryption_key: DEFAULT_KEY, modified_minutes: 29_000_000, ..CtbOptions::default() };
         let bytes = write_ctb(&job, &Previews::plain(&job, PREVIEWS), &opts).unwrap();
         let f = read_ctb(&bytes).unwrap();
         let (p, s) = (&job.profile, &job.settings);
@@ -1261,7 +1306,12 @@ mod tests {
         let job = tiny();
         let pixels = 16 * 8;
         for key in [0, DEFAULT_KEY] {
-            let bytes = write_ctb(&job, &tiny_previews(), &CtbOptions { format: CtbFormat::V2, encryption_key: key, modified_minutes: 0 }).unwrap();
+            let bytes = write_ctb(
+                &job,
+                &tiny_previews(),
+                &CtbOptions { format: CtbFormat::V2, encryption_key: key, modified_minutes: 0, ..CtbOptions::default() },
+            )
+            .unwrap();
             let table = read_ctb(&bytes).unwrap().header.layer_table_offset as usize;
             let entry = table + LAYER_DEF_SIZE;
             let (at, len) = (u32_at(&bytes, entry + 12) as usize, u32_at(&bytes, entry + 16) as usize);
@@ -1388,7 +1438,7 @@ mod tests {
         let mut repeated = write_ctb(
             &job_of(checker, one_pixel_runs, 400),
             &tiny_previews(),
-            &CtbOptions { format: CtbFormat::V2, encryption_key: 0, modified_minutes: 0 },
+            &CtbOptions { format: CtbFormat::V2, encryption_key: 0, modified_minutes: 0, ..CtbOptions::default() },
         )
         .unwrap();
         let table = read_ctb(&repeated).unwrap().header.layer_table_offset as usize;
