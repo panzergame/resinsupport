@@ -522,7 +522,8 @@ impl Renderer {
                         topology: wgpu::PrimitiveTopology,
                         depth_write: bool,
                         depth_compare: wgpu::CompareFunction,
-                        blend: Option<wgpu::BlendState>| {
+                        blend: Option<wgpu::BlendState>,
+                        bias: wgpu::DepthBiasState| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(layout),
@@ -533,7 +534,7 @@ impl Renderer {
                     depth_write_enabled: Some(depth_write),
                     depth_compare: Some(depth_compare),
                     stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
+                    bias,
                 }),
                 multisample,
                 fragment: Some(wgpu::FragmentState {
@@ -557,6 +558,7 @@ impl Renderer {
             false,
             wgpu::CompareFunction::Always,
             None,
+            wgpu::DepthBiasState::default(),
         );
         let mesh_layout = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<MeshVertex>() as u64,
@@ -581,6 +583,7 @@ impl Renderer {
             true,
             wgpu::CompareFunction::Less,
             None,
+            wgpu::DepthBiasState::default(),
         );
         let line_layout = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<LineVertex>() as u64,
@@ -597,6 +600,7 @@ impl Renderer {
             false,
             wgpu::CompareFunction::LessEqual,
             Some(wgpu::BlendState::ALPHA_BLENDING),
+            wgpu::DepthBiasState::default(),
         );
         let plate = pipeline(
             "viewport_plate",
@@ -608,6 +612,10 @@ impl Renderer {
             false,
             wgpu::CompareFunction::Less,
             Some(wgpu::BlendState::ALPHA_BLENDING),
+            // A raft or a model's foot lies at z = 0 too, triangulated differently: without a
+            // bias toward the eye, rounding picks the winner per pixel and the veil from below
+            // shows in triangles. The plate wins, so what stands on it is always veiled alike.
+            wgpu::DepthBiasState { constant: -2, slope_scale: -1.0, clamp: 0.0 },
         );
         let sphere_layouts = [
             Some(mesh_layout.clone()),
@@ -627,6 +635,7 @@ impl Renderer {
             true,
             wgpu::CompareFunction::Less,
             None,
+            wgpu::DepthBiasState::default(),
         );
         let support = pipeline(
             "viewport_support",
@@ -638,6 +647,7 @@ impl Renderer {
             true,
             wgpu::CompareFunction::Less,
             None,
+            wgpu::DepthBiasState::default(),
         );
         let support_faded = pipeline(
             "viewport_support_faded",
@@ -649,6 +659,7 @@ impl Renderer {
             true,
             wgpu::CompareFunction::Less,
             Some(wgpu::BlendState::ALPHA_BLENDING),
+            wgpu::DepthBiasState::default(),
         );
         let joint = pipeline(
             "viewport_joint",
@@ -660,6 +671,7 @@ impl Renderer {
             true,
             wgpu::CompareFunction::Less,
             None,
+            wgpu::DepthBiasState::default(),
         );
         let joint_faded = pipeline(
             "viewport_joint_faded",
@@ -671,6 +683,7 @@ impl Renderer {
             true,
             wgpu::CompareFunction::Less,
             Some(wgpu::BlendState::ALPHA_BLENDING),
+            wgpu::DepthBiasState::default(),
         );
         // Hidden first: once the visible pass writes its depth, the far test would pass on it too.
         let handle_hidden = pipeline(
@@ -683,6 +696,7 @@ impl Renderer {
             false,
             wgpu::CompareFunction::Greater,
             Some(wgpu::BlendState::ALPHA_BLENDING),
+            wgpu::DepthBiasState::default(),
         );
         let handle_visible = pipeline(
             "viewport_handle_visible",
@@ -694,6 +708,7 @@ impl Renderer {
             true,
             wgpu::CompareFunction::LessEqual,
             None,
+            wgpu::DepthBiasState::default(),
         );
         let layer_layouts = [Some(wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<LayerVertex>() as u64,
@@ -710,6 +725,7 @@ impl Renderer {
             true,
             wgpu::CompareFunction::Less,
             None,
+            wgpu::DepthBiasState::default(),
         );
         let flat = pipeline(
             "layer_flat",
@@ -721,6 +737,7 @@ impl Renderer {
             false,
             wgpu::CompareFunction::Always,
             None,
+            wgpu::DepthBiasState::default(),
         );
         // Smooth shading: on a unit sphere the normal is the position.
         let sphere_verts: Vec<MeshVertex> = unit_sphere(SPHERE_DETAIL).iter().flatten().map(|&p| MeshVertex { pos: p, normal: p }).collect();
