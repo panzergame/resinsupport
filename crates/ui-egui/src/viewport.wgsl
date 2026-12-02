@@ -111,8 +111,10 @@ struct MeshIn {
 struct MeshOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) normal: vec3<f32>,
-    // rgb: the colour; a: how much faces looking down are tinted.
-    @location(1) color: vec4<f32>,
+    // rgb: the colour; a: how much faces looking down are tinted, or how opaque a support is.
+    // Flat: a perspective-correct interpolation of the instance's constant comes back a hair
+    // under 1.0 here and there, and `support_fs` would punch those fragments out.
+    @location(1) @interpolate(flat) color: vec4<f32>,
     @location(2) world_z: f32,
 };
 
@@ -191,7 +193,8 @@ struct SphereIn {
 struct SphereOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) normal: vec3<f32>,
-    @location(1) color: vec4<f32>,
+    // Flat, as `MeshOut`'s: `joint_fs` compares its alpha with 1.0.
+    @location(1) @interpolate(flat) color: vec4<f32>,
     @location(2) world_z: f32,
 };
 
