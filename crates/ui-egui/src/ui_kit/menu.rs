@@ -114,7 +114,7 @@ impl<'a> MenuItem<'a> {
         job.wrap.max_rows = 1;
         let galley = painter.layout_job(job);
         painter.galley(pos2(left, r.center().y - galley.size().y / 2.0), galley, ink);
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, self.label));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, self.label));
         if hot && response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }

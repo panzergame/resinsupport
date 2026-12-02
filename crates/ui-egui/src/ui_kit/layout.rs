@@ -63,7 +63,7 @@ fn label_column(ui: &Ui, text: &str, row_width: f32) -> f32 {
     let wide = row_width >= FORM_CARD_WIDTH + SPACE_24 * 2.0;
     let base = if wide { FORM_LABEL_WIDTH + SPACE_24 + SPACE_10 } else { FORM_LABEL_WIDTH };
     let natural = label_width(ui, text);
-    let widest = match ui.stack().iter().find(|node| node.tags().contains(FORM)).map(|node| node.id) {
+    let widest = match ui.stack().iter().find(|node| node.tags().contains(FORM)).map(|node| node.scope_id) {
         Some(form) => {
             let key = form.with("label_column");
             let pass = ui.ctx().cumulative_pass_nr();

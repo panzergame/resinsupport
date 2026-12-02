@@ -44,7 +44,7 @@ pub fn show(app: &mut ResinApp, ui: &mut egui::Ui, tokens: &Tokens) {
     // The models are drawn into this slot once the gizmo has moved them, and the gizmo over them.
     let painter = ui.painter_at(rect);
     let scene_slot = painter.add(egui::Shape::Noop);
-    let gizmo_id = egui::Id::new("transform_gizmo");
+    let gizmo_id = egui::Id::unique("transform_gizmo");
     // A press on a gizmo handle belongs to it: neither the camera nor picking may take it.
     let pressed_triad = triad(app);
     let pressed_on = ui.input(|i| i.pointer.press_origin().filter(|_| i.pointer.primary_pressed()));

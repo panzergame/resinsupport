@@ -55,7 +55,7 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
     let mut new_active = None;
     let preset_name = i18n::tr(preset_label(active));
     let card = Card {
-        id: egui::Id::new(CARD_ID),
+        id: egui::Id::unique(CARD_ID),
         title: i18n::tr("supports.title"),
         icon: "cone",
         at,
@@ -94,7 +94,7 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
     if app.confirm_reset {
         let message = i18n::format("supports.reset_confirm", &[("preset", &preset_name)]);
         let confirm = Confirm {
-            id: egui::Id::new(CONFIRM_ID),
+            id: egui::Id::unique(CONFIRM_ID),
             icon: "undo",
             title: i18n::tr("supports.reset_title"),
             message: &message,
@@ -547,7 +547,7 @@ mod tests {
     }
 
     fn shown(ctx: &egui::Context) -> bool {
-        ctx.memory(|m| m.areas().visible_layer_ids().iter().any(|l| l.id == egui::Id::new(CARD_ID)))
+        ctx.memory(|m| m.areas().visible_layer_ids().iter().any(|l| l.id == egui::Id::unique(CARD_ID)))
     }
 
     #[test]
@@ -584,7 +584,7 @@ mod tests {
             let mut action = Action::None;
             let mut out = ctx.run_ui(egui::RawInput { events: vec![key(egui::Key::Escape)], ..Default::default() }, |ui| {
                 let card = Card {
-                    id: egui::Id::new(("card", format!("{buttons:?}"))),
+                    id: egui::Id::unique(("card", format!("{buttons:?}"))),
                     title: "",
                     icon: "",
                     at: Pos2::ZERO,
@@ -597,7 +597,7 @@ mod tests {
                 });
             });
             out.textures_delta.clear();
-            let rect = ctx.memory(|m| m.area_rect(egui::Id::new(("card", format!("{buttons:?}"))))).unwrap();
+            let rect = ctx.memory(|m| m.area_rect(egui::Id::unique(("card", format!("{buttons:?}"))))).unwrap();
             (rect.height(), action)
         };
         let (permanent, action) = height(Buttons::None);
@@ -622,7 +622,7 @@ mod tests {
         // A window's first frame only sizes it.
         frame(&ctx, &mut app, vec![]);
         frame(&ctx, &mut app, vec![]);
-        let card = ctx.memory(|m| m.area_rect(egui::Id::new(CARD_ID))).unwrap();
+        let card = ctx.memory(|m| m.area_rect(egui::Id::unique(CARD_ID))).unwrap();
         // The tab strip is the body's first row: under the header, inside the 12 pt margin.
         let width = (card.width() - 2.0 * SPACE_12) / TABS.len() as f32;
         let at = pos2(card.left() + SPACE_12 + width * 2.5, card.top() + FORM_HEADER_HEIGHT + SPACE_12 + CONTROL_HEIGHT / 2.0);

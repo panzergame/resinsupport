@@ -65,7 +65,7 @@ struct RawWheel {
 fn immediate_wheel(input: &egui::InputState, options: &egui::InputOptions, page_height: f32, gesture: &mut bool) -> RawWheel {
     let mut out = RawWheel { zoom: 0.0, point_zoom: 0.0, pan: Vec2::ZERO, shift_pan: Vec2::ZERO, mouse_pan: Vec2::ZERO };
     for event in &input.events {
-        let egui::Event::MouseWheel { unit, delta, modifiers, phase } = event else { continue };
+        let egui::Event::MouseWheel { unit, delta, modifiers, phase, .. } = event else { continue };
         // Ctrl+wheel is egui's pinch path; `pinch_factor` reads it.
         if modifiers.matches_any(options.zoom_modifier) {
             continue;
@@ -129,7 +129,7 @@ fn pinch_factor(input: &egui::InputState, options: &egui::InputOptions, page_hei
     for event in &input.events {
         match event {
             egui::Event::Zoom(f) if f.is_finite() && *f > 0.0 => factor *= f,
-            egui::Event::MouseWheel { unit, delta, modifiers, phase: egui::TouchPhase::Move } if modifiers.matches_any(options.zoom_modifier) => {
+            egui::Event::MouseWheel { unit, delta, modifiers, phase: egui::TouchPhase::Move, .. } if modifiers.matches_any(options.zoom_modifier) => {
                 let points = match unit {
                     egui::MouseWheelUnit::Point => *delta,
                     egui::MouseWheelUnit::Line => *delta * options.line_scroll_speed,

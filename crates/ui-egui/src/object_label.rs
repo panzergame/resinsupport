@@ -99,7 +99,7 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
     let mut preset_action = None;
     let mut delete = false;
     let card = Card {
-        id: egui::Id::new(CARD_ID),
+        id: egui::Id::unique(CARD_ID),
         title: &title,
         icon: "",
         at,
@@ -252,7 +252,7 @@ mod tests {
     }
 
     fn shown(ctx: &egui::Context) -> bool {
-        ctx.memory(|m| m.areas().visible_layer_ids().iter().any(|l| l.id == egui::Id::new(CARD_ID)))
+        ctx.memory(|m| m.areas().visible_layer_ids().iter().any(|l| l.id == egui::Id::unique(CARD_ID)))
     }
 
     /// The app with two 10 mm cubes, in Object edition.
@@ -329,7 +329,7 @@ mod tests {
         frame(&ctx, &mut app);
         frame(&ctx, &mut app);
         // No preset yet: Create preset alone, in the drop-down's place, names a new one as typed.
-        let height = |ctx: &egui::Context| ctx.memory(|m| m.area_rect(egui::Id::new(CARD_ID))).map_or(0.0, |r| r.height());
+        let height = |ctx: &egui::Context| ctx.memory(|m| m.area_rect(egui::Id::unique(CARD_ID))).map_or(0.0, |r| r.height());
         let empty = height(&ctx);
         let create = row(&app).combo.unwrap();
         frame_with(&ctx, &mut app, click(create.center()));

@@ -38,7 +38,7 @@ pub fn segmented(ui: &mut Ui, t: &Tokens, selected: &mut usize, options: &[&str]
         }
         let ink = if on { t.selected_ink } else { t.form_ink };
         ui.painter().with_clip_rect(segment.shrink2(vec2(SPACE_4, 0.0))).text(segment.center(), Align2::CENTER_CENTER, *text, font.clone(), ink);
-        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, on, *text));
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, *text));
         if response.on_hover_text(*text).clicked() {
             *selected = index;
             clicked = true;

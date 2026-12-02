@@ -31,7 +31,7 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
     let mut on_import = app.prefs.lift_on_import;
     let mut arrange_on_import = app.prefs.arrange_on_import;
     let card = Card {
-        id: egui::Id::new(CARD_ID),
+        id: egui::Id::unique(CARD_ID),
         title: i18n::tr("models.settings.title"),
         icon: "move",
         at,
@@ -105,7 +105,7 @@ mod tests {
     }
 
     fn shown(ctx: &egui::Context) -> bool {
-        ctx.memory(|m| m.areas().visible_layer_ids().iter().any(|l| l.id == egui::Id::new(CARD_ID)))
+        ctx.memory(|m| m.areas().visible_layer_ids().iter().any(|l| l.id == egui::Id::unique(CARD_ID)))
     }
 
     #[test]

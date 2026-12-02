@@ -18,6 +18,6 @@ pub fn progress(ui: &mut Ui, t: &Tokens, fraction: f32) -> Response {
     if fraction > 0.0 {
         ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, vec2(bar.width() * fraction, bar.height())), SPACE_3, t.form_primary);
     }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ProgressIndicator, ui.is_enabled(), format!("{:.0}%", fraction * 100.0)));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, ui.is_enabled(), format!("{:.0}%", fraction * 100.0)));
     response
 }

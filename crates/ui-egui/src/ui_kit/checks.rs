@@ -84,7 +84,7 @@ fn checkbox_captioned(ui: &mut Ui, t: &Tokens, label: &str, value: &mut bool, mi
     let text_rect = Rect::from_min_max(pos2((square.right() + gap).min(rect.right()), rect.top()), rect.max);
     paint_text(ui, text_rect, label, font, t.form_ink);
     response.widget_info(|| {
-        let mut info = egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *value, if by_row { "" } else { label });
+        let mut info = egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), *value, if by_row { "" } else { label });
         if mixed && !response.changed() {
             info.selected = None;
         }

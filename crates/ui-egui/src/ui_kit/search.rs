@@ -240,7 +240,7 @@ fn rows<'a>(visible: &[&'a SearchChoice<'a>], grouped: bool, is_open: &dyn Fn(&s
 /// and a rule. A click folds or opens the group.
 fn group_row(ui: &mut Ui, t: &Tokens, name: &str, count: usize, open: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{name} ({count})")));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name} ({count})")));
     super::mark(ui.layer_id(), "search_group", rect, name);
     if !ui.is_rect_visible(rect) {
         return response;
@@ -325,6 +325,68 @@ mod tests {
         let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
         let (_, picked) = frame(vec![enter]);
         assert_eq!(picked.as_deref(), Some("Elegoo Saturn"), "ignoring case, the first match");
+    }
+
+    /// Hovering a row moves neither its text nor the rows under it: a row that grew on hover
+    /// pushed the next ones down under the pointer, and the list flickered.
+    #[test]
+    fn hovering_a_row_moves_nothing() {
+        use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape};
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let names = ["Mine", "Elegoo Mars", "Elegoo Saturn", "Phrozen Sonic"];
+        let choices: Vec<SearchChoice<'_>> = names
+            .iter()
+            .map(|n| SearchChoice { value: n, label: n, group: Some(if *n == "Mine" { "My" } else { n.split(' ').next().unwrap_or("") }) })
+            .collect();
+        let list = SearchList { hint: "Search", choices: &choices, current: Some("Elegoo Mars"), open_group: Some("My") };
+        let mut time = 0.0;
+        // The control's rect, each row's rect, and where "Mine" is written.
+        let mut frame = |events: Vec<Event>| {
+            time += 0.05;
+            let raw =
+                RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), time: Some(time), events, ..Default::default() };
+            let t = Tokens::for_dark(false);
+            let mut control = Rect::NOTHING;
+            let mut out = None;
+            let marks = crate::design_capture::recording(|| {
+                out = Some(ctx.run_ui(raw, |ui| {
+                    ui.set_max_width(300.0);
+                    control = search_dropdown(ui, &t, "test", "Elegoo Mars", &list).0.rect;
+                }));
+            });
+            let rows: Vec<(String, Vec<f64>)> = marks
+                .iter()
+                .filter(|m| m["kind"] == "dropdown_item")
+                .map(|m| {
+                    let rect = m["rect"].as_array().map(|r| r.iter().filter_map(|v| v.as_f64()).collect()).unwrap_or_default();
+                    (m["label"].as_str().unwrap_or_default().to_owned(), rect)
+                })
+                .collect();
+            let shapes = out.map_or_else(Vec::new, |mut o| {
+                o.textures_delta.clear();
+                o.shapes
+            });
+            let text = shapes.into_iter().find_map(|c| match c.shape {
+                Shape::Text(t) if t.galley.text() == "Mine" => Some(t.pos),
+                _ => None,
+            });
+            (control, rows, text)
+        };
+        let (at, _, _) = frame(vec![]);
+        let press = |pressed| Event::PointerButton { pos: at.center(), button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        frame(vec![Event::PointerMoved(at.center()), press(true), press(false)]);
+        frame(vec![Event::PointerMoved(Pos2::new(790.0, 590.0))]);
+        let (_, before, text_before) = frame(vec![]);
+        let mine =
+            before.iter().find(|(label, _)| label == "Mine").map(|(_, r)| Pos2::new(((r[0] + r[2]) / 2.0) as f32, ((r[1] + r[3]) / 2.0) as f32));
+        let mine = mine.expect("the list is open on the 'Mine' row");
+        frame(vec![Event::PointerMoved(mine)]);
+        let (_, after, text_after) = frame(vec![]);
+        assert_eq!(before.len(), 3, "My and the current choice's group are open: {before:?}");
+        assert_eq!(after, before, "the rows keep their place");
+        assert!(text_before.is_some());
+        assert_eq!(text_after, text_before, "the hovered row's text stays put");
     }
 
     #[test]

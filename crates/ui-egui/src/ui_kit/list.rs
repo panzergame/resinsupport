@@ -57,7 +57,7 @@ fn icon_rect(r: Rect) -> Rect {
 /// end (its tooltip says what a click does).
 pub fn browser_row(ui: &mut Ui, t: &Tokens, id: impl std::hash::Hash + std::fmt::Debug, row: &BrowserRow) -> BrowserRowResponse {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width().max(0.0), TREE_ROW_HEIGHT), Sense::hover());
-    let response = ui.interact(r, ui.id().with(("browser_row", &id)), Sense::click());
+    let response = ui.interact(r, ui.scope_id().with(("browser_row", &id)), Sense::click());
     super::mark(ui.layer_id(), "browser_row", r, row.label);
     if row.selected {
         ui.painter().rect_filled(r, RADIUS_SM.saturating_sub(1), t.accent_soft);
@@ -90,7 +90,7 @@ pub fn browser_row(ui: &mut Ui, t: &Tokens, id: impl std::hash::Hash + std::fmt:
     if eye_hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, ui.is_enabled(), row.selected, row.label));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), row.selected, row.label));
     let pressed_at = response.interact_pointer_pos();
     let eye_clicked = response.clicked() && on_eye(pressed_at);
     let out = BrowserRowResponse {
@@ -138,7 +138,7 @@ pub fn rename_row(
     let glyph = Rect::from_center_size(eye.center(), vec2(SPACE_12 + SPACE_3, SPACE_12 + SPACE_3));
     icons::paint(ui.painter(), glyph, if row.visible { "eye" } else { "suppress" }, t.dark, if row.visible { EYE_OPACITY } else { faded });
     let field = Rect::from_min_max(pos2(icon_rect(r).right() + SPACE_3, r.top() + SPACE_2), pos2(eye.left() - SPACE_4, r.bottom() - SPACE_2));
-    let edit_id = ui.id().with(("browser_rename", &id));
+    let edit_id = ui.scope_id().with(("browser_rename", &id));
     // A child the row's layout never sees: the row has taken its height already.
     let mut field_ui = ui.new_child(egui::UiBuilder::new().max_rect(field));
     let mut output = text_input(egui::TextEdit::singleline(text))

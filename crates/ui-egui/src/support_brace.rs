@@ -209,7 +209,7 @@ pub fn card(app: &mut ResinApp, ctx: &egui::Context) {
     let mut percent = p.diameter_ratio * 100.0;
     let mut reach = app.brace.max_distance;
     let card = Card {
-        id: egui::Id::new("support_brace"),
+        id: egui::Id::unique("support_brace"),
         title: i18n::tr("tool.brace"),
         icon: "cone",
         at: egui::Pos2::ZERO,

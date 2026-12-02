@@ -504,7 +504,7 @@ impl ResinApp {
         let Some((path, _)) = &self.pending_open else { return };
         let message = i18n::format("open.discard_confirm", &[("name", &file_name(path))]);
         let confirm = ui_kit::Confirm {
-            id: egui::Id::new("open_discard"),
+            id: egui::Id::unique("open_discard"),
             icon: "import",
             title: i18n::tr("open.discard_title"),
             message: &message,

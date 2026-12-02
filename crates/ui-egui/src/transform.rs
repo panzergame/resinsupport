@@ -455,7 +455,7 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
     let mut edit: Option<Value> = None;
     let mut uniform = tool(app).is_some_and(|t| t.uniform);
     let card = Card {
-        id: egui::Id::new("transform_tool"),
+        id: egui::Id::unique("transform_tool"),
         title: i18n::tr(op.label()),
         icon: op.icon(),
         at,

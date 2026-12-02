@@ -193,7 +193,7 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
     let mut preset = None;
     let libraries = app.session.presets().clone();
     let card = Card {
-        id: egui::Id::new(CARD_ID),
+        id: egui::Id::unique(CARD_ID),
         title: i18n::tr("printing.title"),
         icon: "settings",
         at,
@@ -781,7 +781,7 @@ mod tests {
     }
 
     fn shown(ctx: &egui::Context) -> bool {
-        ctx.memory(|m| m.areas().visible_layer_ids().iter().any(|l| l.id == egui::Id::new(CARD_ID)))
+        ctx.memory(|m| m.areas().visible_layer_ids().iter().any(|l| l.id == egui::Id::unique(CARD_ID)))
     }
 
     #[test]
@@ -855,7 +855,7 @@ mod tests {
             frame(ctx, app, vec![key(egui::Key::Enter)]);
         };
 
-        let height = |ctx: &egui::Context| ctx.memory(|m| m.area_rect(egui::Id::new(CARD_ID))).map_or(0.0, |r| r.height());
+        let height = |ctx: &egui::Context| ctx.memory(|m| m.area_rect(egui::Id::unique(CARD_ID))).map_or(0.0, |r| r.height());
         configure(&mut app, json!({ "exposure": { "normal": 2.2 }, "estimates": { "bottle_cost": 9 } }));
         app.print_tab = BOTTOM;
         frame(&ctx, &mut app, vec![]);

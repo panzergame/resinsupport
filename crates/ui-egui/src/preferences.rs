@@ -20,7 +20,7 @@ pub fn window(app: &mut ResinApp, ctx: &egui::Context) {
     let t = Tokens::for_dark(ctx.global_style().visuals.dark_mode);
     let at = crate::models_card::beside(app);
     let card = Card {
-        id: egui::Id::new("preferences"),
+        id: egui::Id::unique("preferences"),
         title: i18n::tr("prefs.title"),
         icon: "settings",
         at,

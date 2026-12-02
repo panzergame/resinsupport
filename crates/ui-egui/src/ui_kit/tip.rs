@@ -2,9 +2,10 @@
 // crates/ui-kit/src/container.rs at a34756830; see ATTRIBUTION.md.
 
 //! Tooltips. Feature code shows one only through [`Tip`], so how a tooltip looks and what it
-//! tells a screen reader change in this one place (`raw_widgets_stay_in_the_kit`). egui 0.36's
-//! `on_hover_text` only shows the popup, so a tip is given to the widget's accessibility node
-//! here: as its description, and as its name when it has none.
+//! tells a screen reader change in this one place (`raw_widgets_stay_in_the_kit`). A tip is given
+//! to the widget's accessibility node here, as its description and as its name when it has none:
+//! egui 0.37's `on_hover_text` does too, but also on a dimmed control, where the disabled tip is
+//! the one that holds, and only to a node that already exists.
 //!
 //! The idea comes from SolidCraft's `BackingTooltipExt` (same file); this one is ours, without
 //! its blurred backing.
@@ -23,10 +24,12 @@ pub trait Tip: Sized {
 
 impl Tip for Response {
     fn tip(self, text: impl Into<WidgetText>) -> Self {
-        let text = text.into();
-        if self.enabled() {
-            describe_for_accessibility(&self, text.text());
+        if !self.enabled() {
+            // egui shows no hover tip on a dimmed control, and would still describe it by this one.
+            return self;
         }
+        let text = text.into();
+        describe_for_accessibility(&self, text.text());
         self.on_hover_text(text)
     }
 
@@ -41,7 +44,7 @@ impl Tip for Response {
     fn tip_always(self, text: impl Into<WidgetText>) -> Self {
         let text = text.into();
         describe_for_accessibility(&self, text.text());
-        self.on_hover_text(text.clone()).on_disabled_hover_text(text)
+        if self.enabled() { self.on_hover_text(text) } else { self.on_disabled_hover_text(text) }
     }
 }
 
@@ -78,7 +81,7 @@ mod tests {
             let (_, bare) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
             bare.tip("Fit the view");
             let named = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click()).1;
-            named.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Fit"));
+            named.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Fit"));
             named.tip("Frame everything");
             ui.add_enabled_ui(false, |ui| {
                 let (_, dimmed) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());

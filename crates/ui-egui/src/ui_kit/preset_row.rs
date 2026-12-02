@@ -171,7 +171,7 @@ impl PresetRow<'_> {
         if let Some(name) = state.confirm_delete.clone() {
             let message = i18n::format("ui.preset.delete_message", &[("name", &name)]);
             let confirm = Confirm {
-                id: egui::Id::new(("preset_delete", self.row)),
+                id: egui::Id::unique(("preset_delete", self.row)),
                 icon: "delete",
                 title: i18n::tr("ui.preset.delete_title"),
                 message: &message,
@@ -235,7 +235,7 @@ impl PresetRow<'_> {
     /// The field naming a new preset or renaming one; whether it is done with, and whether the
     /// name is another preset's.
     fn name_field(&self, ui: &mut Ui, t: &Tokens, width: f32, editing: &mut Editing, action: &mut Option<PresetAction>) -> (bool, bool) {
-        let id = egui::Id::new(("preset_row_name", self.row));
+        let id = egui::Id::unique(("preset_row_name", self.row));
         let mut output = text_input(egui::TextEdit::singleline(&mut editing.name))
             .id(id)
             .char_limit(MAX_PRESET_NAME)

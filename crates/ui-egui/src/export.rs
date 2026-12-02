@@ -269,7 +269,7 @@ pub(crate) fn screen(app: &mut ResinApp, ui: &mut egui::Ui, t: &Tokens) {
     };
     let mut stop = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     let card = Card {
-        id: egui::Id::new("export_ctb"),
+        id: egui::Id::unique("export_ctb"),
         title: &title,
         icon: "",
         at: egui::Pos2::ZERO,
@@ -299,7 +299,7 @@ fn summary_card(ctx: &egui::Context, t: &Tokens, name: &str, s: &Summary) -> Act
         Err(_) => (i18n::format("export.done.failed_title", &[("name", &name)]), ""),
     };
     let card = Card {
-        id: egui::Id::new("export_ctb_done"),
+        id: egui::Id::unique("export_ctb_done"),
         title: &title,
         icon,
         at: egui::Pos2::ZERO,

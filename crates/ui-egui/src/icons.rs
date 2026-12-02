@@ -554,7 +554,7 @@ pub fn paint_turned(p: &Painter, r: Rect, name: &str, dark: bool, opacity: f32, 
     crate::ui_kit::mark(p.layer_id(), if dark { "icon_dark" } else { "icon_light" }, r, name);
     let Some((key, doc)) = docs().get_key_value(name) else { return };
     let px = (r.width().max(r.height()) * p.ctx().pixels_per_point()).round().clamp(1.0, 512.0) as u32;
-    let cache = p.ctx().data_mut(|d| d.get_temp_mut_or_insert_with(egui::Id::new("resin_icon_cache"), Cache::default).clone());
+    let cache = p.ctx().data_mut(|d| d.get_temp_mut_or_insert_with(egui::Id::unique("resin_icon_cache"), Cache::default).clone());
     let Ok(mut textures) = cache.0.lock() else { return };
     let texture = match textures.get(&(*key, dark, px)) {
         Some(t) => t.clone(),

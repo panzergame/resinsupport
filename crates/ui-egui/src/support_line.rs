@@ -271,7 +271,7 @@ pub fn card(app: &mut ResinApp, ctx: &egui::Context) {
     let same = same_body(app);
     let (mut spacing, mut per_body) = (app.line.spacing, app.line.per_body);
     let card = Card {
-        id: egui::Id::new("support_line"),
+        id: egui::Id::unique("support_line"),
         title: i18n::tr("tool.line"),
         icon: "cone",
         at: egui::Pos2::ZERO,
@@ -392,8 +392,13 @@ mod tests {
         assert_eq!(points(&app).iter().filter(|p| p.hit.is_some()).count(), 7);
 
         let cam = app.session.camera;
-        let notch =
-            Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, 1.0), modifiers: Modifiers::SHIFT, phase: egui::TouchPhase::Move };
+        let notch = Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, 1.0),
+            modifiers: Modifiers::SHIFT,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+        };
         frame(&mut app, vec![Event::PointerMoved(centre), notch.clone(), notch]);
         assert!((app.line.spacing - 2.2).abs() < 1e-9, "{}", app.line.spacing);
         assert_eq!(app.session.camera, cam, "the wheel went to the spacing, not the camera");

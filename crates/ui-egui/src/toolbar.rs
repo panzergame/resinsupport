@@ -228,13 +228,13 @@ pub fn app_bar(app: &mut ResinApp, ui: &mut Ui, t: &Tokens) {
         ui.painter().text(pos2(left + 36.0, r.center().y), Align2::LEFT_CENTER, "ResinSupport", FontId::proportional(FONT_HEADING), t.app_bar_text);
         let mut x = left + 148.0;
         let home = Rect::from_center_size(pos2(x - 4.0, r.center().y), vec2(32.0, 32.0));
-        let resp = ui.interact(home, ui.id().with("appbar_home"), Sense::click());
+        let resp = ui.interact(home, ui.scope_id().with("appbar_home"), Sense::click());
         ui_kit::mark(ui.layer_id(), "app_bar_button", home, "home");
         if resp.hovered() {
             ui.painter().rect_filled(home.shrink(3.0), RADIUS_SM, t.app_bar_hover_button);
         }
         icons::paint(ui.painter(), home.shrink(7.0), "home", true, 1.0);
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, i18n::tr("appbar.home")));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::tr("appbar.home")));
         if resp.tip(i18n::tr("appbar.home")).clicked() {
             app.animate_home(app.aspect());
         }
@@ -244,8 +244,8 @@ pub fn app_bar(app: &mut ResinApp, ui: &mut Ui, t: &Tokens) {
         // File: a text button opening its menu.
         let galley = ui.painter().layout_no_wrap(i18n::tr("appbar.file").into(), FontId::proportional(FONT_BUTTON), t.app_bar_text);
         let fr = Rect::from_min_size(pos2(x - 13.0, r.center().y - 13.0), vec2(galley.size().x + 16.0, 26.0));
-        let file = ui.interact(fr, ui.id().with("appbar_file"), Sense::click());
-        file.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, i18n::tr("appbar.file")));
+        let file = ui.interact(fr, ui.scope_id().with("appbar_file"), Sense::click());
+        file.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::tr("appbar.file")));
         ui_kit::mark(ui.layer_id(), "app_bar_menu", fr, i18n::tr("appbar.file"));
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&file));
         if file.hovered() || open {
@@ -259,15 +259,13 @@ pub fn app_bar(app: &mut ResinApp, ui: &mut Ui, t: &Tokens) {
             let b = Rect::from_center_size(pos2(x, r.center().y), vec2(32.0, 32.0));
             let (icon, tip) = history_button(app, ui.ctx(), forward);
             let enabled = history_step(app, forward).is_some();
-            let resp = ui.interact(b, ui.id().with(icon), if enabled { Sense::click() } else { Sense::hover() });
+            let resp = ui.interact(b, ui.scope_id().with(icon), if enabled { Sense::click() } else { Sense::hover() });
             ui_kit::mark(ui.layer_id(), "app_bar_button", b, icon);
             if enabled && resp.hovered() {
                 ui.painter().rect_filled(b.shrink(3.0), RADIUS_SM, t.app_bar_hover_button);
             }
             icons::paint(ui.painter(), Rect::from_center_size(b.center(), vec2(18.0, 18.0)), icon, true, if enabled { 1.0 } else { 0.35 });
-            resp.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, i18n::tr(if forward { "menu.redo" } else { "menu.undo" }))
-            });
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, i18n::tr(if forward { "menu.redo" } else { "menu.undo" })));
             if resp.tip(tip).clicked() && enabled {
                 app.step_history(forward);
             }
@@ -279,13 +277,13 @@ pub fn app_bar(app: &mut ResinApp, ui: &mut Ui, t: &Tokens) {
         let vx = r.right() - SPACE_12 - vg.size().x;
         ui.painter().galley(pos2(vx, r.center().y - vg.size().y / 2.0), vg, t.app_bar_text);
         let gear = Rect::from_center_size(pos2(vx - SPACE_12 - 16.0, r.center().y), vec2(32.0, 32.0));
-        let resp = ui.interact(gear, ui.id().with("appbar_settings"), Sense::click());
+        let resp = ui.interact(gear, ui.scope_id().with("appbar_settings"), Sense::click());
         ui_kit::mark(ui.layer_id(), "app_bar_button", gear, "settings");
         if resp.hovered() || app.prefs_open {
             ui.painter().rect_filled(gear.shrink(3.0), RADIUS_SM, t.app_bar_hover_button);
         }
         icons::paint(ui.painter(), Rect::from_center_size(gear.center(), vec2(18.0, 18.0)), "settings", true, 1.0);
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, i18n::tr("appbar.preferences")));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::tr("appbar.preferences")));
         if resp.tip(i18n::tr("appbar.preferences")).clicked() {
             app.prefs_open = !app.prefs_open;
         }
@@ -390,7 +388,7 @@ pub fn ribbon(app: &mut ResinApp, ui: &mut Ui, t: &Tokens) {
             FontId::proportional(FONT_SMALL),
             t.text_dim,
         );
-        ui.interact(ws, ui.id().with("workspace"), Sense::hover()).tip(i18n::tr("workspace.tip"));
+        ui.interact(ws, ui.scope_id().with("workspace"), Sense::hover()).tip(i18n::tr("workspace.tip"));
 
         tabs(app, ui, Rect::from_min_max(pos2(ws.right(), r.top()), pos2(r.right(), r.top() + TAB_ROW_HEIGHT)), t);
 
@@ -417,8 +415,8 @@ pub fn ribbon(app: &mut ResinApp, ui: &mut Ui, t: &Tokens) {
                 vec2((width - 2.0 * RIBBON_TAB_INSET).max(0.0), SECTION_HEIGHT),
             );
             if g.views {
-                let lresp = ui.interact(lr, ui.id().with(("group", g.name)), Sense::click());
-                lresp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, i18n::tr(g.name)));
+                let lresp = ui.interact(lr, ui.scope_id().with(("group", g.name)), Sense::click());
+                lresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::tr(g.name)));
                 ui_kit::mark(ui.layer_id(), "ribbon_group_menu", lr, i18n::tr(g.name));
                 let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&lresp));
                 if lresp.hovered() || open {
@@ -463,10 +461,10 @@ fn tabs(app: &mut ResinApp, ui: &mut Ui, row: Rect, t: &Tokens) {
         let label = i18n::tr(mode.tab());
         let width = ui.painter().layout_no_wrap(label.into(), font.clone(), t.text).size().x + 24.0;
         let tr = Rect::from_min_size(pos2(x, row.top() + RIBBON_TAB_INSET), vec2(width, TAB_ROW_HEIGHT - 2.0 * RIBBON_TAB_INSET));
-        let resp = ui.interact(tr, ui.id().with(("tab", label)), Sense::click());
+        let resp = ui.interact(tr, ui.scope_id().with(("tab", label)), Sense::click());
         ui_kit::mark(ui.layer_id(), "ribbon_tab", tr, label);
         let active = app.mode == mode;
-        resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, active, label));
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
         let (fill, ink) = match (active, resp.hovered()) {
             (true, _) => (t.accent_soft, t.selected_ink),
             (false, true) => (t.hover, t.text),
@@ -487,7 +485,7 @@ fn tabs(app: &mut ResinApp, ui: &mut Ui, row: Rect, t: &Tokens) {
 fn ribbon_button(ui: &Ui, painter: &egui::Painter, whole: Rect, cmd: Cmd, app: &ResinApp, t: &Tokens) -> bool {
     let info = cmd.state(app);
     let enabled = info.disabled.is_none();
-    let resp = ui.interact(whole, ui.id().with(("cmd", cmd as u8)), Sense::click());
+    let resp = ui.interact(whole, ui.scope_id().with(("cmd", cmd as u8)), Sense::click());
     ui_kit::mark(ui.layer_id(), "ribbon_button", whole, i18n::tr(cmd.label()));
     if info.pressed || (enabled && resp.is_pointer_button_down_on()) {
         painter.rect(whole, RADIUS_SM, t.accent_soft, Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
@@ -521,7 +519,7 @@ fn ribbon_button(ui: &Ui, painter: &egui::Painter, whole: Rect, cmd: Cmd, app: &
     if enabled && resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     resp.tip(tip).clicked() && enabled
 }
 

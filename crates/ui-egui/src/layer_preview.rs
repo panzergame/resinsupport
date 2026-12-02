@@ -234,7 +234,7 @@ pub fn slider(app: &mut ResinApp, ctx: &egui::Context, rect: Rect, t: &Tokens) {
         (f * last as f32).round() as usize
     };
     let line_scroll = ctx.options(|o| o.input_options.line_scroll_speed).max(1.0);
-    egui::Area::new(egui::Id::new("layer_slider")).order(egui::Order::Middle).fixed_pos(col.min).constrain(false).show(ctx, |ui| {
+    egui::Area::new(egui::Id::unique("layer_slider")).order(egui::Order::Middle).fixed_pos(col.min).constrain(false).show(ctx, |ui| {
         let (r, resp) = ui.allocate_exact_size(col.size(), Sense::click_and_drag());
         resp.widget_info(|| egui::WidgetInfo::slider(true, p.top as f64, i18n::tr("preview.row.layer")));
         let resp = resp.tip(i18n::tr("preview.slider.tip"));
@@ -369,7 +369,7 @@ pub fn card(app: &mut ResinApp, ctx: &egui::Context) {
     // Anchored within `bounds`, the viewport.
     let offset = vec2(CARD_LEFT, -SPACE_12);
     let card = Card {
-        id: egui::Id::new("layer_card"),
+        id: egui::Id::unique("layer_card"),
         title: i18n::tr("preview.title"),
         icon: "section",
         at: rect.left_bottom(),

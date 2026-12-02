@@ -72,7 +72,7 @@ pub fn card(app: &mut ResinApp, ctx: &egui::Context) {
     }
     let folded = app.models_card.folded;
     let card = Card {
-        id: egui::Id::new(CARD_ID),
+        id: egui::Id::unique(CARD_ID),
         title: i18n::tr("models.heading"),
         icon: "",
         at: origin(app),
@@ -339,7 +339,7 @@ mod tests {
         }
 
         fn card(&self) -> Rect {
-            self.ctx.memory(|m| m.area_rect(egui::Id::new(CARD_ID))).unwrap()
+            self.ctx.memory(|m| m.area_rect(egui::Id::unique(CARD_ID))).unwrap()
         }
 
         fn click(&mut self, at: Pos2, button: PointerButton, modifiers: Modifiers) {
@@ -374,7 +374,7 @@ mod tests {
     fn rows_select_and_their_eyes_hide_and_show() {
         let mut r = Rig::new(3);
         assert!(r.card().right() <= crate::models_card::beside(&r.app).x, "the tool cards open past it");
-        let settings = r.ctx.memory(|m| m.area_rect(egui::Id::new(crate::object_settings::CARD_ID))).unwrap();
+        let settings = r.ctx.memory(|m| m.area_rect(egui::Id::unique(crate::object_settings::CARD_ID))).unwrap();
         assert!(settings.left() >= r.card().right(), "{settings:?} beside {:?}", r.card());
 
         r.click(r.row(1, false), PointerButton::Primary, Modifiers::NONE);

@@ -148,6 +148,7 @@ fn shape_json(shape: &Shape, clip: Rect, out: &mut Vec<Value>) {
             out.push(json!({ "t": "image", "rect": rect_json(r), "texture": format!("{:?}", m.texture_id), "tint": colour(tint) }));
         }
         Shape::Callback(c) => out.push(json!({ "t": "callback", "rect": rect_json(c.rect) })),
+        Shape::Band(b) => out.push(json!({ "t": "band", "rect": rect_json(shape.visual_bounding_rect()), "fill": fill(b.fill), "stroke": stroke(b.stroke.width, b.stroke.color) })),
     }
 }
 

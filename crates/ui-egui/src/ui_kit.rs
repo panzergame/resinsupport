@@ -246,7 +246,7 @@ fn header(ui: &mut Ui, t: &Tokens, icon: &str, title: &str, buttons: Buttons) ->
     let elided = galley.elided;
     ui.painter().galley(title_rect.min, galley, t.form_ink);
     if elided {
-        ui.interact(title_rect, ui.id().with("title"), Sense::hover()).on_hover_text(title);
+        ui.interact(title_rect, ui.scope_id().with("title"), Sense::hover()).on_hover_text(title);
     }
     if fold != Some(true) {
         ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, t.dialog_rule));
@@ -272,27 +272,27 @@ fn paint_grip(painter: &egui::Painter, at: Pos2, t: &Tokens) {
 /// `folded`. Whether it was clicked.
 fn fold_button(ui: &mut Ui, t: &Tokens, at: Pos2, folded: bool) -> bool {
     let rect = Rect::from_center_size(at, vec2(FORM_CLOSE_SIZE, FORM_CLOSE_SIZE));
-    let fold = ui.interact(rect, ui.id().with("fold"), Sense::click());
+    let fold = ui.interact(rect, ui.scope_id().with("fold"), Sense::click());
     mark(ui.layer_id(), "fold_button", rect, "");
     if fold.hovered() {
         ui.painter().rect_filled(rect, RADIUS_SM, t.hover);
     }
     icons::paint_turned(ui.painter(), rect.shrink(5.0), "chevron", t.dark, 0.85, !folded);
     let name = i18n::tr(if folded { "ui.unfold" } else { "ui.fold" });
-    fold.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+    fold.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     fold.tip(name).clicked()
 }
 
 /// The 26 pt close target centred on `at`. Whether it was clicked.
 fn close_button(ui: &mut Ui, t: &Tokens, at: Pos2) -> bool {
     let close_rect = Rect::from_center_size(at, vec2(FORM_CLOSE_SIZE, FORM_CLOSE_SIZE));
-    let close = ui.interact(close_rect, ui.id().with("close"), Sense::click());
+    let close = ui.interact(close_rect, ui.scope_id().with("close"), Sense::click());
     mark(ui.layer_id(), "close_button", close_rect, "");
     if close.hovered() {
         ui.painter().rect_filled(close_rect, RADIUS_SM, t.hover);
     }
     icons::paint(ui.painter(), close_rect.shrink(6.0), "close", t.dark, 1.0);
-    close.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, i18n::tr("ui.close")));
+    close.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::tr("ui.close")));
     close.tip(i18n::tr("ui.close")).clicked()
 }
 
@@ -341,7 +341,7 @@ fn footer(ui: &mut Ui, t: &Tokens, buttons: Buttons) -> Action {
 
 /// One OK or Cancel button: OK filled with the accent, Cancel outlined.
 fn action_button(ui: &mut Ui, t: &Tokens, rect: Rect, label: &str, primary: bool, enabled: bool) -> Response {
-    let response = ui.interact(rect, ui.id().with(("action", label)), if enabled { Sense::click() } else { Sense::hover() });
+    let response = ui.interact(rect, ui.scope_id().with(("action", label)), if enabled { Sense::click() } else { Sense::hover() });
     mark(ui.layer_id(), if primary { "primary_button" } else { "secondary_button" }, rect, label);
     let hot = enabled && response.hovered();
     let (fill, stroke, ink) = if primary && enabled {
@@ -355,7 +355,7 @@ fn action_button(ui: &mut Ui, t: &Tokens, rect: Rect, label: &str, primary: bool
     if hot {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     response
 }
 
@@ -383,7 +383,7 @@ pub fn icon_label_button(ui: &mut Ui, t: &Tokens, icon: &str, label: &str, width
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     response
 }
 
@@ -398,7 +398,7 @@ pub fn icon_button(ui: &mut Ui, t: &Tokens, icon: &str, tip: &str, enabled: bool
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     icons::paint(ui.painter(), rect.shrink(SPACE_6), icon, t.dark, if enabled { 1.0 } else { 0.35 });
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, tip));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tip));
     response.on_hover_text(tip)
 }
 
@@ -423,7 +423,7 @@ pub fn page_list(ui: &mut Ui, t: &Tokens, selected: &mut usize, pages: &[(&str, 
         let ink = if on { t.form_primary } else { t.form_ink };
         let text = Rect::from_min_max(pos2(icon_rect.right() + SPACE_10, rect.top()), rect.right_bottom());
         layout::paint_text(ui, text, title, FontId::proportional(FONT_LABEL), ink);
-        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), on, *title));
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, *title));
         if response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -446,7 +446,7 @@ mod tests {
             let raw = egui::RawInput { screen_rect: Some(bounds), ..Default::default() };
             let mut out = ctx.run_ui(raw, |ui| {
                 let card = Card {
-                    id: egui::Id::new("tall"),
+                    id: egui::Id::unique("tall"),
                     title: "",
                     icon: "",
                     at: Pos2::ZERO,
@@ -462,7 +462,7 @@ mod tests {
             });
             out.textures_delta.clear();
         }
-        ctx.memory(|m| m.area_rect(egui::Id::new("tall"))).map_or(0.0, |r| r.height())
+        ctx.memory(|m| m.area_rect(egui::Id::unique("tall"))).map_or(0.0, |r| r.height())
     }
 
     #[test]
@@ -479,7 +479,7 @@ mod tests {
     /// right of `bounds`, anchored or `placed`.
     fn top_right_card(ui: &mut Ui, t: &Tokens, bounds: Rect, placed: bool) {
         let card = Card {
-            id: egui::Id::new("pinned"),
+            id: egui::Id::unique("pinned"),
             title: "",
             icon: "",
             at: Pos2::ZERO,
@@ -518,7 +518,7 @@ mod tests {
                 raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
                 let mut out = ctx.run_ui(raw, |ui| top_right_card(ui, &t, bounds, placed));
                 out.textures_delta.clear();
-                ctx.memory(|m| m.area_rect(egui::Id::new("pinned")))
+                ctx.memory(|m| m.area_rect(egui::Id::unique("pinned")))
             })
             .collect()
     }

@@ -40,7 +40,7 @@ pub fn section<R>(ui: &mut Ui, t: &Tokens, id: impl egui::AsIdSalt, title: &str,
     if rule_left < rect.right() {
         ui.painter().hline(rule_left..=rect.right(), rect.center().y, Stroke::new(1.0, t.dialog_rule));
     }
-    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::CollapsingHeader, ui.is_enabled(), open, title));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::DisclosureTriangle, ui.is_enabled(), open, title));
     if response.clicked() {
         open = !open;
     }

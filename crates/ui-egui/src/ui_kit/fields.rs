@@ -22,7 +22,7 @@ use crate::theme::metrics::*;
 /// One alignment for every kit text input: the text centred down the field, `FORM_INSET` from
 /// its sides.
 pub(super) fn text_input(edit: egui::TextEdit<'_>) -> egui::TextEdit<'_> {
-    edit.vertical_align(egui::Align::Center).margin(vec2(FORM_INSET, 0.0)).min_size(vec2(0.0, CONTROL_HEIGHT))
+    edit.align(egui::Align2::LEFT_CENTER).margin(vec2(FORM_INSET, 0.0)).min_size(vec2(0.0, CONTROL_HEIGHT))
 }
 
 /// A plain number typed into a field, with a decimal point or a decimal comma: "2.5" and "2,5"
@@ -224,7 +224,7 @@ pub fn slider<T: Numeric>(ui: &mut Ui, t: &Tokens, value: &mut T, range: RangeIn
         let response = ui.add(widget);
         super::layout::named_by_row_within(ui, response.rect);
         let slider = egui::Rect::from_min_size(response.rect.min, vec2(ui.spacing().slider_width, response.rect.height()));
-        // egui 0.36.2 paints the rail, then the round handle, then the value editor: only that
+        // egui 0.37 paints the rail, then the round handle, then the value editor: only that
         // pair, positively identified, gives way to the painted track and thumb. Anything else
         // (an invisible or clipped slider) keeps egui's own.
         ui.ctx().graphics_mut(|g| {
