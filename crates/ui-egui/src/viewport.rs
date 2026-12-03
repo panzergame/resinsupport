@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use egui::{Align2, FontId, Pos2, Rect, Sense, Stroke, pos2, vec2};
+use resin_engine::SupportSettings;
 use resin_engine::geom::Vec3;
 use resin_engine::render::{Line, Overlay, StandardView, plate_surface};
 
@@ -134,17 +135,18 @@ pub(crate) fn frame(app: &mut ResinApp, ctx: &egui::Context, rect: Rect, tokens:
     let struts: Vec<Line> = support_brace::preview_struts(app).map(|(a, b)| Line { a, b, color: linear(tokens.support_preview) }).collect();
     overlay.lines.extend(struts.iter().copied());
     let preset = *app.session.support_settings();
-    if app.routes.update(&app.session.scene, &preset) || app.routes.raft_pending() {
+    if !hold_supports(app, &preset) {
         ctx.request_repaint();
     }
     let objects = selected_objects(app);
     let selection = if app.mode == EditMode::Support { Selection::Supports } else { Selection::Models(&objects) };
     let support_mesh = app.routes.mesh(&app.session.scene, &preset, selection, crate::supports::moving(app));
     let hidden = app.session.scene.hidden_models();
+    let supports_hidden: BTreeSet<u64> = hidden.union(&app.held_supports).copied().collect();
     let colors = [tokens.support, tokens.support_selected, tokens.support_unreachable].map(linear);
     let spheres = support_spheres(app, tokens);
-    let joints = joint_spheres(&support_mesh, &hidden, &colors, supports::body_alpha(app));
-    let handles = joint_handles(app, &support_mesh, &hidden, tokens);
+    let joints = joint_spheres(&support_mesh, &supports_hidden, &colors, supports::body_alpha(app));
+    let handles = joint_handles(app, &support_mesh, &supports_hidden, tokens);
     let mut solid = app.session.scene.bounds().union(&support_mesh.bounds);
     for s in spheres.iter().chain(&joints).chain(&handles) {
         let r = f64::from(s.radius);
@@ -186,6 +188,7 @@ pub(crate) fn frame(app: &mut ResinApp, ctx: &egui::Context, rect: Rect, tokens:
         handles,
         models: model_draws(app, tokens, &objects),
         hidden,
+        supports_hidden,
         supports: Some(support_mesh),
         support_colors: colors,
         body_alpha: supports::body_alpha(app),
@@ -198,6 +201,21 @@ pub(crate) fn frame(app: &mut ResinApp, ctx: &egui::Context, rect: Rect, tokens:
         cap,
     };
     (frame, overlay.step)
+}
+
+/// Bring the routes towards the scene, but not while a transform gesture moves models: theirs
+/// are held out of sight until the gesture is over and every route and raft is redone. Whether
+/// routing is done for now.
+fn hold_supports(app: &mut ResinApp, preset: &SupportSettings) -> bool {
+    if let Some(moving) = transform::moving(app).cloned() {
+        app.held_supports.extend(moving);
+        return true;
+    }
+    let pending = app.routes.update(&app.session.scene, preset) || app.routes.raft_pending();
+    if !pending {
+        app.held_supports.clear();
+    }
+    !pending
 }
 
 /// The scene for a printer file's preview: seen from the iso view, fitted to the models and
@@ -244,6 +262,7 @@ pub(crate) fn preview_frame(app: &mut ResinApp, tokens: &Tokens, aspect: f64) ->
         joints,
         handles: Vec::new(),
         models,
+        supports_hidden: hidden.clone(),
         hidden,
         supports: Some(support_mesh),
         support_colors: colors,
@@ -416,6 +435,65 @@ mod tests {
             }
         }
         text + "endsolid cube\n"
+    }
+
+    /// A model moved by the Move tool's gizmo has its supports and raft out of sight while the
+    /// drag runs, and none rerouted; once the button is up they show again where it left them.
+    /// The other model's supports stay drawn throughout.
+    #[test]
+    fn supports_wait_for_a_transform_gesture_to_end() {
+        let mut app = ResinApp::build(Prefs::default(), &[]);
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        let tokens = Tokens::for_dark(true);
+        let path = std::env::temp_dir().join(format!("resin-ui-held-{}.stl", std::process::id()));
+        let text = "solid p\nfacet normal 0 0 0\nouter loop\nvertex 0 0 10\nvertex 0 20 10\nvertex 20 20 10\nendloop\nendfacet\nendsolid p\n";
+        std::fs::write(&path, text).unwrap();
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let m = app.run("file.import_stl", json!({ "path": path, "fit": false })).unwrap()["id"].as_u64().unwrap();
+            let at = app.session.scene.model(m).unwrap().bounds.min;
+            app.run("support.add", json!({ "model": m, "point": [at.x + 5.0, at.y + 10.0, at.z], "normal": [0, 0, -1] })).unwrap();
+            ids.push(m);
+        }
+        std::fs::remove_file(&path).ok();
+        let [a, b] = ids[..] else { panic!("two models") };
+        let support = app.session.scene.supports().iter().find(|s| s.model == a).unwrap().id;
+        let settle = |app: &mut ResinApp| {
+            for _ in 0..1000 {
+                app.routes.wait_raft();
+                let (f, _) = frame(app, &ctx, rect, &tokens);
+                if app.held_supports.is_empty() && !app.routes.update(&app.session.scene, app.session.support_settings()) {
+                    return f;
+                }
+            }
+            panic!("routing never settled");
+        };
+        settle(&mut app);
+        let head = app.routes.route(support).unwrap().head;
+
+        app.run("model.select", json!({ "ids": [a] })).unwrap();
+        transform::open(&mut app, transform::Op::Move);
+        let shift = Vec3::new(30.0, 0.0, 0.0);
+        let drag = |started, done| gizmo::Drag { handle: gizmo::Handle::Axis(0), change: gizmo::Change::Translate(shift), started, done };
+        transform::drag(&mut app, drag(true, false));
+        let (f, _) = frame(&mut app, &ctx, rect, &tokens);
+        assert!(f.supports_hidden.contains(&a) && !f.supports_hidden.contains(&b), "the moved model's supports alone are held");
+        assert!(!f.hidden.contains(&a), "the model itself is drawn");
+        let mesh = f.supports.unwrap();
+        assert!(mesh.runs.iter().any(|r| r.models == [b; 2] && r.shown(&f.supports_hidden)), "the other model's supports are drawn");
+        assert!(mesh.runs.iter().filter(|r| r.models.contains(&a)).all(|r| !r.shown(&f.supports_hidden)), "no run of the moved model");
+        assert_eq!(f.joints.len(), mesh.joints.iter().filter(|j| j.4 != a).count(), "no joint of the moved model");
+        assert_eq!(app.routes.route(support).unwrap().head, head, "nothing rerouted during the drag");
+
+        transform::drag(&mut app, drag(false, true));
+        let (f, _) = frame(&mut app, &ctx, rect, &tokens);
+        assert!(f.supports_hidden.contains(&a), "still held while the button is down");
+        app.session.end_step();
+        let f = settle(&mut app);
+        assert!(f.supports_hidden.is_empty(), "shown again once the gesture is over and rerouted");
+        let moved = app.routes.route(support).unwrap().head;
+        assert!((moved - head - shift).len() < 1e-6, "the support followed the model: {moved:?} from {head:?}");
     }
 
     #[test]

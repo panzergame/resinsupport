@@ -93,7 +93,7 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 ### Move, rotate, scale
 **As a** maker, **I want** a gizmo and a live panel for moving, rotating and scaling, **so that** I can orient a part for printing.
 - T, R, S open the tools; the gizmo is ported from SolidCraft; values are measured from the model as imported.
-- Supports follow their model.
+- Supports follow their model: while a drag, a dragged field or a typed amount moves it, its supports and raft are out of sight, and they show again where it left them once the gesture is over.
 - A whole drag is one undo step.
 - Commands: `model.move`, `model.rotate`, `model.scale`, `model.place`
 

@@ -8,6 +8,8 @@
 //! the amount (`T X 50` moves 50 mm along X, `R 90` turns 90° about Z, `S X 2` doubles X), shown
 //! live; Enter keeps it and puts the tool away, Esc puts the models back.
 
+use std::collections::BTreeSet;
+
 use egui::vec2;
 use resin_engine::MAX_EXTENT;
 use resin_engine::geom::{Affine3, EPS, Placement, Vec3};
@@ -229,6 +231,14 @@ fn placed(start: &[(u64, Placement, bool)], centre: Vec3, change: Change, unifor
             json!({ "id": id, "position": p.position, "rotation": p.rotation, "scale": p.scale, "lifted": lifted })
         })
         .collect()
+}
+
+/// The models a gesture of the tool is moving: a gizmo drag, a dragged field or a typed amount,
+/// while its undo step is open. Their supports wait for it to end: rerouted every frame within
+/// the budget, they would trail behind the models.
+pub(crate) fn moving(app: &ResinApp) -> Option<&BTreeSet<u64>> {
+    active(app)?;
+    app.session.step_open().then_some(&app.session.scene.selected_models)
 }
 
 /// Whether an amount is being typed: its undo step stays open meanwhile.

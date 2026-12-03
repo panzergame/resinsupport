@@ -127,6 +127,9 @@ pub struct ResinApp {
     pub(crate) boxsel: Option<box_select::BoxDrag>,
     /// Every support's route to the plate, and the solids it is drawn with.
     pub(crate) routes: support_routes::RouteCache,
+    /// The models whose supports are not drawn: moved by a transform gesture, until their routes
+    /// and raft are redone where the gesture left them.
+    pub(crate) held_supports: std::collections::BTreeSet<u64>,
     pub(crate) viewport_rect: Option<egui::Rect>,
     anim: Option<CameraAnim>,
     /// egui's clock this frame, for camera animations.
@@ -214,6 +217,7 @@ impl ResinApp {
             brace,
             boxsel: None,
             routes: Default::default(),
+            held_supports: Default::default(),
             viewport_rect: None,
             anim: None,
             time: 0.0,

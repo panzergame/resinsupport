@@ -183,6 +183,8 @@ pub struct ViewFrame {
     pub models: Vec<ModelDraw>,
     /// The hidden models: neither they, their supports nor their rafts are drawn.
     pub hidden: BTreeSet<u64>,
+    /// The models whose supports and rafts are not drawn: the hidden ones and those being moved.
+    pub supports_hidden: BTreeSet<u64>,
     /// The supports' solids, already in the scene, and the colour of each [`Look`].
     pub supports: Option<Arc<SupportMesh>>,
     pub support_colors: [[f32; 4]; 3],
@@ -1044,7 +1046,7 @@ impl Renderer {
         pass.set_vertex_buffer(0, buffer.slice(..));
         // Per look, its tips then its bodies: neighbouring runs of one colour go in one draw.
         let mut draws: Vec<(std::ops::Range<u32>, usize)> = Vec::new();
-        for run in mesh.runs.iter().filter(|r| r.shown(&f.hidden)) {
+        for run in mesh.runs.iter().filter(|r| r.shown(&f.supports_hidden)) {
             let instance = if run.tip { run.look.index() } else { Look::ALL.len() + run.look.index() };
             match draws.last_mut() {
                 Some((range, i)) if *i == instance && range.end == run.range.start => range.end = run.range.end,
