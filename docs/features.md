@@ -143,9 +143,12 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 - Commands: `support.add`, `support.select`, `support.delete`
 
 ### Choose how strong supports are
-**As a** maker, **I want** Light, Medium and Heavy presets for tip, body, base and raft sizes, **so that** I can match supports to the part's weight.
+**As a** maker, **I want** Light, Medium and Heavy presets for tip, body and base sizes, **so that** I can match supports to the part's weight.
 - Edited on the support settings card, checked against each other (a tip never wider than its body), kept in the preferences; never an undo step.
-- Commands: `support.configure`, `support.reset_preset`
+- Each support follows a preset: the one picked on the card when I place it (a branch its parent's). Editing a preset resizes every support following it, and no other.
+- Assign, under the preset strip, makes the selected supports (and the tips sharing their bodies) follow the picked preset: it says how many will change, is dimmed when none would, and is one undo step. Saved in projects; one saved before follows the preset picked when it opens.
+- The raft is one for every preset, on the Raft tab; there Restore defaults puts back the raft alone.
+- Commands: `support.configure`, `support.reset_preset`, `support.reset_raft`, `support.assign_preset`
 
 ### Get a support down to the plate
 **As a** maker, **I want** every tip to get a body down to the plate that keeps clear of my models, **so that** I only have to choose where to touch the model.
@@ -186,7 +189,7 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 ### Stand everything on a raft
 **As a** maker, **I want** a raft under each model's bases, **so that** the print sticks to the plate and comes off in one piece.
 - The bases' outline widened by a margin, with gaps up to a merge distance filled; straight, undercut or chamfered edge; optional rim. Drawn and printed.
-- Each model has its own raft, never joined with another model's; where two overlap they print as one.
+- Each model has its own raft, never joined with another model's; where two overlap they print as one. One set of raft settings for every preset; a model whose supports follow several presets gets the raft of its widest base.
 
 ### Label prints on the raft
 **As a** maker, **I want** a model's name or number standing out of its raft, **so that** I can tell calibration prints apart once they're off the plate.

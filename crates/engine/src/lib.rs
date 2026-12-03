@@ -42,7 +42,7 @@ pub use session::{DEFAULT_LIFT_HEIGHT, LIFT_RANGE, MAX_EXTENT, MAX_NAME_CHARS, M
 pub use slice_job::{Job, SliceSource};
 pub use support_line::{DEFAULT_LINE_SPACING, DEFAULT_TIPS_PER_BODY, LinePoint, MAX_LINE_TIPS, line_points};
 pub use support_settings::{
-    Base, Body, BodyShape, ContactShape, GROUPS, PresetId, Raft, RaftEdge, SEGMENTS, SupportPreset, SupportSettings, Tip, range,
+    Base, Body, BodyShape, ContactShape, GROUPS, PresetId, PresetSizes, Raft, RaftEdge, SEGMENTS, SupportPreset, SupportSettings, Tip, range,
 };
 pub use support_solids::{Owner, Primitive, SupportTessellator, strut_primitives, support_primitives};
 

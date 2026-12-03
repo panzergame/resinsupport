@@ -162,7 +162,7 @@ pub fn refresh(app: &mut ResinApp) {
         return;
     }
     let scene = &app.session.scene;
-    let preset = app.session.support_settings().current();
+    let settings = app.session.support_settings();
     let replaced = scene.braces().iter().filter(|b| supports.contains(&b.a) && supports.contains(&b.b)).count();
     let feet: Vec<(u64, Vec3)> = supports
         .iter()
@@ -177,8 +177,12 @@ pub fn refresh(app: &mut ResinApp) {
     let mut braces = Vec::new();
     let mut skipped = 0;
     for (a, b) in pairs {
-        let (Some(ra), Some(rb)) = (app.routes.route(a), app.routes.route(b)) else { continue };
-        let (struts, _) = brace_solids(scene, ra, rb, &app.brace.params, preset);
+        let (Some(ra), Some(rb), Some(preset)) =
+            (app.routes.route(a), app.routes.route(b), crate::support_routes::brace_preset(scene, settings, a, b))
+        else {
+            continue;
+        };
+        let (struts, _) = brace_solids(scene, ra, rb, &app.brace.params, &preset);
         if struts.is_empty() {
             skipped += 1;
         } else {
@@ -307,7 +311,7 @@ mod tests {
             app.run("support.add", json!({ "model": m, "point": [x, 10, 20], "normal": [0, 0, -1] })).unwrap()["id"].as_u64().unwrap()
         };
         let (a, b, c) = (add(&mut app, 2.0), add(&mut app, 10.0), add(&mut app, 18.0));
-        let preset = *app.session.support_settings().current();
+        let preset = *app.session.support_settings();
         while app.routes.update(&app.session.scene, &preset) {}
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
         app.viewport_rect = Some(rect);

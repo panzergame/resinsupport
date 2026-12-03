@@ -1,5 +1,5 @@
-//! `support.configure`, `support.reset_preset`, `support.settings`: the support settings on the
-//! session. They never touch the scene, so they make no undo step.
+//! `support.configure`, `support.reset_preset`, `support.reset_raft`, `support.settings`: the
+//! support settings on the session. They never touch the scene, so they make no undo step.
 
 use serde_json::Value;
 
@@ -22,5 +22,10 @@ pub(crate) fn configure(s: &mut Session, p: &Value) -> Result<Value> {
 pub(crate) fn reset_preset(s: &mut Session, p: &Value) -> Result<Value> {
     let id = preset_param(p, "preset")?.unwrap_or(s.support_settings.active);
     s.support_settings.reset(id);
+    settings_value(s)
+}
+
+pub(crate) fn reset_raft(s: &mut Session, _: &Value) -> Result<Value> {
+    s.support_settings.reset_raft();
     settings_value(s)
 }

@@ -5,15 +5,17 @@
 //!
 //! A project is a ZIP with nothing in front of it:
 //! - `container.json`: `{"format": "resinsupport-container/1"}`, the package layout;
-//! - `document.json`: `{"format": "resinsupport/6", "models": […], "supports": […], "braces": […]}`,
+//! - `document.json`: `{"format": "resinsupport/7", "models": […], "supports": […], "braces": […]}`,
 //!   Deflated (`resinsupport/1` and `/2`, read too, have no braces and no model slicing settings,
-//!   `/3` no labels, `/4` no label presets, `/5` no hidden models: all shown);
+//!   `/3` no labels, `/4` no label presets, `/5` no hidden models: all shown, `/6` no support
+//!   presets: the reader picks the one they follow);
 //! - `blobs/<lowercase SHA-256>.mesh`: each distinct mesh once, stored, hashed over its bytes.
 //!
 //! A mesh blob is `RSMESH01`, a little-endian `u64` triangle count, then nine little-endian `f32`
 //! per triangle: the model's own triangle soup, exactly. Supports name their model by its index
 //! in `models` and keep their tip and normal in the model's own coordinates; placed corners are in
 //! the scene. A branch names the support it joins by its index in `supports`, always an earlier one.
+//! A support names the preset it follows (`light`, `medium`, `heavy`).
 //! A brace names its two supports by their index in `supports`, neither a branch. A file of a
 //! newer format than this build knows is refused, never guessed at.
 //!
@@ -37,8 +39,10 @@ use crate::stl::MAX_TRIANGLES;
 pub const EXTENSION: &str = "rsup";
 const CONTAINER_FORMAT: &str = "resinsupport-container/1";
 const FORMAT_NAME: &str = "resinsupport/";
-const FORMAT_VERSION: u64 = 6;
+const FORMAT_VERSION: u64 = 7;
 const MESH_MAGIC: &[u8; 8] = b"RSMESH01";
+/// Longer than any support preset's name: a longer one is junk, refused before it is copied.
+const MAX_PRESET_NAME: usize = 32;
 const MESH_HEADER: usize = 16;
 const TRIANGLE_BYTES: usize = 36;
 const MAX_ENTRIES: usize = 10_000;
@@ -83,6 +87,9 @@ pub struct ProjectSupport {
     /// For a branch, the index into [`Project::supports`] of the support it joins: always lower
     /// than its own.
     pub parent: Option<usize>,
+    /// The name of the support preset it follows (a branch: its parent's); `None` in a file from
+    /// before supports had their own, whose reader picks one. The engine knows the names.
+    pub preset: Option<String>,
 }
 
 /// How a brace's struts run. Here rather than in the engine because the project file names it.
@@ -159,6 +166,9 @@ struct SupportEntry {
     corners: Option<Vec<Vec3>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     parent: Option<usize>,
+    /// Since `resinsupport/7`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preset: Option<String>,
 }
 
 fn invalid(message: impl std::fmt::Display) -> IoError {
@@ -291,7 +301,14 @@ pub fn write_project(project: &Project) -> Result<Vec<u8>, IoError> {
     let mut supports = Vec::with_capacity(project.supports.len());
     for (i, s) in project.supports.iter().enumerate() {
         check_support(s, i, project.models.len())?;
-        supports.push(SupportEntry { model: s.model, tip: s.tip, normal: s.normal, corners: s.corners.clone(), parent: s.parent });
+        supports.push(SupportEntry {
+            model: s.model,
+            tip: s.tip,
+            normal: s.normal,
+            corners: s.corners.clone(),
+            parent: s.parent,
+            preset: s.preset.clone(),
+        });
     }
     for b in &project.braces {
         check_brace(b, &project.supports)?;
@@ -316,6 +333,9 @@ fn check_support(s: &ProjectSupport, index: usize, models: usize) -> Result<(), 
     // Only an earlier one: no branch can then lead round to itself.
     if s.parent.is_some_and(|p| p >= index) {
         return Err(invalid(format!("support {index} branches from a support that is not before it")));
+    }
+    if s.preset.as_ref().is_some_and(|p| p.is_empty() || p.len() > MAX_PRESET_NAME || !p.bytes().all(|b| b.is_ascii_lowercase())) {
+        return Err(invalid(format!("support {index} names no support preset")));
     }
     let corners_ok = s.corners.as_ref().is_none_or(|c| c.iter().all(|p| p.is_finite()));
     if !s.tip.is_finite() || !s.normal.is_finite() || !corners_ok {
@@ -457,7 +477,7 @@ pub fn read_project(bytes: &[u8]) -> Result<Project, IoError> {
     let supports: Vec<ProjectSupport> = document
         .supports
         .into_iter()
-        .map(|s| ProjectSupport { model: s.model, tip: s.tip, normal: s.normal, corners: s.corners, parent: s.parent })
+        .map(|s| ProjectSupport { model: s.model, tip: s.tip, normal: s.normal, corners: s.corners, parent: s.parent, preset: s.preset })
         .collect();
     for (i, s) in supports.iter().enumerate() {
         check_support(s, i, models.len())?;
@@ -524,15 +544,30 @@ mod tests {
                 },
             ],
             supports: vec![
-                ProjectSupport { model: 0, tip: Vec3::new(5.0, 5.0, 0.0), normal: Vec3::new(0.0, 0.0, -1.0), corners: None, parent: None },
+                ProjectSupport {
+                    model: 0,
+                    tip: Vec3::new(5.0, 5.0, 0.0),
+                    normal: Vec3::new(0.0, 0.0, -1.0),
+                    corners: None,
+                    parent: None,
+                    preset: Some("heavy".into()),
+                },
                 ProjectSupport {
                     model: 1,
                     tip: Vec3::new(1.0, 2.0, 0.0),
                     normal: Vec3::new(0.0, 0.0, -1.0),
                     corners: Some(vec![Vec3::new(41.0, -2.0, 4.0), Vec3::new(45.0, -2.0, 2.0)]),
                     parent: Some(0),
+                    preset: Some("heavy".into()),
                 },
-                ProjectSupport { model: 0, tip: Vec3::new(1.0, 1.0, 0.0), normal: Vec3::new(0.0, 0.0, -1.0), corners: None, parent: None },
+                ProjectSupport {
+                    model: 0,
+                    tip: Vec3::new(1.0, 1.0, 0.0),
+                    normal: Vec3::new(0.0, 0.0, -1.0),
+                    corners: None,
+                    parent: None,
+                    preset: Some("light".into()),
+                },
             ],
             braces: vec![ProjectBrace { a: 0, b: 2, pattern: BracePattern::Cross, angle: 50.0, diameter_ratio: 0.4, head_gap: 1.5, foot_gap: 0.5 }],
         }
@@ -603,12 +638,23 @@ mod tests {
     #[test]
     fn newer_formats_are_refused_with_a_reason() {
         let mut d = document();
-        d["format"] = "resinsupport/7".into();
+        d["format"] = "resinsupport/8".into();
         assert!(refused(&with_document(&d)).contains("newer"));
         let bytes = write_project(&sample()).unwrap();
         let mut list: Vec<(String, Vec<u8>)> = parts(&bytes).into_iter().filter(|(n, _)| n != "container.json").collect();
         list.push(("container.json".into(), br#"{"format":"resinsupport-container/9"}"#.to_vec()));
         assert!(refused(&package(&list.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect::<Vec<_>>())).contains("newer"));
+    }
+
+    #[test]
+    fn a_sixth_format_project_reads_with_supports_naming_no_preset() {
+        let mut d = document();
+        d["format"] = "resinsupport/6".into();
+        for s in d["supports"].as_array_mut().unwrap() {
+            s.as_object_mut().unwrap().remove("preset");
+        }
+        let back = read_project(&with_document(&d)).unwrap();
+        assert!(back.supports.iter().all(|s| s.preset.is_none()));
     }
 
     #[test]
@@ -654,6 +700,11 @@ mod tests {
         let mut d = document();
         d["supports"][0]["model"] = 7.into();
         refused(&with_document(&d));
+        for preset in [serde_json::json!(""), serde_json::json!("Light"), serde_json::json!(2), serde_json::json!("x".repeat(33))] {
+            let mut d = document();
+            d["supports"][2]["preset"] = preset;
+            refused(&with_document(&d));
+        }
         for (key, value) in [
             ("size", serde_json::json!(0)),
             ("depth", serde_json::json!(1e308)),

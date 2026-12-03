@@ -5,9 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{ids_param, num_param, select_ids, vec3_param};
 use crate::session::MAX_EXTENT;
 use crate::support_line::{DEFAULT_TIPS_PER_BODY, MAX_LINE_TIPS, line_points};
+use crate::support_settings::preset_param;
 use crate::{
-    BracePairing, BraceParams, BracePattern, DEFAULT_MAX_DISTANCE, EngineError, MAX_BRACES, MAX_DISTANCE_RANGE, Result, Route, Session, SupportPart,
-    brace_pairs, brace_solids, route,
+    BracePairing, BraceParams, BracePattern, DEFAULT_MAX_DISTANCE, EngineError, MAX_BRACES, MAX_DISTANCE_RANGE, PresetId, Result, Route, Session,
+    SupportPart, brace_pairs, brace_solids, route,
 };
 use resin_geom::Vec3;
 
@@ -47,7 +48,7 @@ pub(crate) fn add(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => None,
         Some(v) => Some(v.as_u64().ok_or_else(|| EngineError::BadParams("`parent` must be a support id".into()))?),
     };
-    let id = s.scene.add_support(model, point, normal, parent)?;
+    let id = s.scene.add_support(model, point, normal, parent, s.support_settings.active)?;
     Ok(json!({ "id": id }))
 }
 
@@ -89,6 +90,7 @@ pub(crate) fn add_line(s: &mut Session, p: &Value) -> Result<Value> {
     let points = line_points(&s.scene, model, a, b, spacing)
         .ok_or_else(|| EngineError::BadParams(format!("`spacing` must be positive and make at most {MAX_LINE_TIPS} tips")))?;
     let mut ids = Vec::new();
+    let preset = s.support_settings.active;
     // A new destination is a body of its own, never `from`'s.
     let to_root = to.as_u64().and_then(|id| s.scene.root_of(id));
     let hits: Vec<(u64, Vec3, Vec3)> = points.iter().filter_map(|q| q.hit).collect();
@@ -96,7 +98,7 @@ pub(crate) fn add_line(s: &mut Session, p: &Value) -> Result<Value> {
     match s.scene.root_of(from).filter(|r| Some(*r) == to_root) {
         Some(root) => {
             for &(model, point, normal) in &hits {
-                ids.push(s.scene.add_support(model, point, normal, Some(root))?);
+                ids.push(s.scene.add_support(model, point, normal, Some(root), preset)?);
             }
         }
         None => {
@@ -107,11 +109,11 @@ pub(crate) fn add_line(s: &mut Session, p: &Value) -> Result<Value> {
                     let mid = run.len() / 2;
                     let Some(&(model, point, normal)) = run.get(mid) else { continue };
                     // Before its branches, as a parent must be.
-                    let root = s.scene.add_support(model, point, normal, None)?;
+                    let root = s.scene.add_support(model, point, normal, None, preset)?;
                     ids.push(root);
                     for (i, &(model, point, normal)) in run.iter().enumerate() {
                         if i != mid {
-                            ids.push(s.scene.add_support(model, point, normal, Some(root))?);
+                            ids.push(s.scene.add_support(model, point, normal, Some(root), preset)?);
                         }
                     }
                 }
@@ -120,7 +122,7 @@ pub(crate) fn add_line(s: &mut Session, p: &Value) -> Result<Value> {
     }
     // Last, so the newest support is where the line ended and the next line can start there.
     if surface {
-        ids.push(s.scene.add_support(model, b.0, b.1, None)?);
+        ids.push(s.scene.add_support(model, b.0, b.1, None, preset)?);
     }
     Ok(json!({ "ids": ids, "skipped": skipped }))
 }
@@ -150,8 +152,8 @@ pub(crate) fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     let before: Vec<u64> = s.scene.supports().iter().map(|t| t.id).collect();
     let braces_before: Vec<u64> = s.scene.braces().iter().map(|b| b.id).collect();
     s.scene.remove_braces(&braces);
-    let preset = *s.support_settings.current();
-    s.scene.remove_supports(&ids, &preset);
+    let settings = s.support_settings;
+    s.scene.remove_supports(&ids, &settings);
     let removed: Vec<u64> = before.into_iter().filter(|id| !s.scene.supports().iter().any(|t| t.id == *id)).collect();
     let removed_braces: Vec<u64> = braces_before.into_iter().filter(|id| !s.scene.braces().iter().any(|b| b.id == *id)).collect();
     Ok(json!({ "removed": removed, "removed_braces": removed_braces }))
@@ -207,16 +209,16 @@ pub(crate) fn add_braces(s: &mut Session, p: &Value) -> Result<Value> {
         let r = MAX_DISTANCE_RANGE;
         return Err(EngineError::BadParams(format!("`max_distance` must be a number from {} to {}", r.start(), r.end())));
     }
-    let preset = *s.support_settings.current();
+    let settings = s.support_settings;
     let scene = &s.scene;
-    let routes: BTreeMap<u64, Route> = scene
+    let routes: BTreeMap<u64, (Route, PresetId)> = scene
         .supports()
         .iter()
         .filter(|t| roots.contains(&t.id))
-        .map(|t| (t.id, route(scene, t, &preset)))
-        .filter(|(_, r)| r.reachable() && r.foot)
+        .map(|t| (t.id, (route(scene, t, &settings.of(t)), t.preset)))
+        .filter(|(_, (r, _))| r.reachable() && r.foot)
         .collect();
-    let feet: Vec<(u64, Vec3)> = routes.iter().filter_map(|(id, r)| r.body.last().map(|f| (*id, *f))).collect();
+    let feet: Vec<(u64, Vec3)> = routes.iter().filter_map(|(id, (r, _))| r.body.last().map(|f| (*id, *f))).collect();
     let pairs = brace_pairs(&feet, pairing, max_distance);
     if pairs.len() > MAX_BRACES {
         return Err(EngineError::BadParams(format!("{} braces asked for, at most {MAX_BRACES} at once", pairs.len())));
@@ -224,8 +226,8 @@ pub(crate) fn add_braces(s: &mut Session, p: &Value) -> Result<Value> {
     let mut braced = Vec::with_capacity(pairs.len());
     let mut skipped = 0;
     for (a, b) in pairs {
-        let (Some(ra), Some(rb)) = (routes.get(&a), routes.get(&b)) else { continue };
-        if brace_solids(scene, ra, rb, &params, &preset).0.is_empty() {
+        let (Some((ra, pa)), Some((rb, pb))) = (routes.get(&a), routes.get(&b)) else { continue };
+        if brace_solids(scene, ra, rb, &params, &settings.brace_preset(*pa, *pb)).0.is_empty() {
             skipped += 1;
         } else {
             braced.push((a, b, params));
@@ -235,12 +237,12 @@ pub(crate) fn add_braces(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "ids": ids, "skipped": skipped, "replaced": replaced }))
 }
 
-/// Each support with its route under the preset in use: `path` runs from the contact through the
+/// Each support with the preset it follows and its route under it: `path` runs from the contact through the
 /// tip's upper end to the foot on the plate (a branch's stops at the head it shares), or stops at
 /// the tip when the route has no body. `reachable`: the route reaches the plate, a branch's through its
 /// parents, as the slicer prints it. The selected joints and segments are those the route still has.
 pub(crate) fn list(s: &mut Session, _: &Value) -> Result<Value> {
-    let preset = *s.support_settings.current();
+    let settings = s.support_settings;
     // A parent comes before its branches.
     let mut grounded = std::collections::BTreeSet::new();
     let supports: Vec<Value> = s
@@ -248,7 +250,7 @@ pub(crate) fn list(s: &mut Session, _: &Value) -> Result<Value> {
         .supports()
         .iter()
         .map(|t| {
-            let r = route(&s.scene, t, &preset);
+            let r = route(&s.scene, t, &settings.of(t));
             let reachable = r.reachable() && t.parent.is_none_or(|p| grounded.contains(&p));
             if reachable {
                 grounded.insert(t.id);
@@ -265,6 +267,7 @@ pub(crate) fn list(s: &mut Session, _: &Value) -> Result<Value> {
                 "id": t.id,
                 "model": t.model,
                 "parent": t.parent,
+                "preset": t.preset.id(),
                 "tip": t.tip,
                 "normal": t.normal,
                 "selected": s.scene.selected.contains(&t.id),
@@ -277,11 +280,11 @@ pub(crate) fn list(s: &mut Session, _: &Value) -> Result<Value> {
             })
         })
         .collect();
-    let mut routes: BTreeMap<u64, Route> = BTreeMap::new();
+    let mut routes: BTreeMap<u64, (Route, PresetId)> = BTreeMap::new();
     for b in s.scene.braces() {
         for id in [b.a, b.b] {
             if let (None, Some(t)) = (routes.get(&id), s.scene.supports().iter().find(|t| t.id == id)) {
-                routes.insert(id, route(&s.scene, t, &preset));
+                routes.insert(id, (route(&s.scene, t, &settings.of(t)), t.preset));
             }
         }
     }
@@ -291,7 +294,7 @@ pub(crate) fn list(s: &mut Session, _: &Value) -> Result<Value> {
         .iter()
         .map(|b| {
             let struts = match (routes.get(&b.a), routes.get(&b.b)) {
-                (Some(ra), Some(rb)) => brace_solids(&s.scene, ra, rb, &b.params, &preset).0,
+                (Some((ra, pa)), Some((rb, pb))) => brace_solids(&s.scene, ra, rb, &b.params, &settings.brace_preset(*pa, *pb)).0,
                 _ => Vec::new(),
             };
             let pr = b.params;
@@ -317,7 +320,7 @@ pub(crate) fn list(s: &mut Session, _: &Value) -> Result<Value> {
 pub(crate) fn place_joints(s: &mut Session, p: &Value) -> Result<Value> {
     let bad = || EngineError::BadParams("`joints` must be [{ support, joint, position: [x, y, z] }]".into());
     let list = p.get("joints").and_then(Value::as_array).ok_or_else(bad)?;
-    let preset = *s.support_settings.current();
+    let settings = s.support_settings;
     let mut corners: BTreeMap<u64, Vec<Vec3>> = BTreeMap::new();
     for j in list {
         let id = j.get("support").and_then(Value::as_u64).ok_or_else(bad)?;
@@ -335,7 +338,7 @@ pub(crate) fn place_joints(s: &mut Session, p: &Value) -> Result<Value> {
                     // The route as worked out; with no way down, the head alone, which the user
                     // can then move to where there is one.
                     None => {
-                        let r = route(&s.scene, t, &preset);
+                        let r = route(&s.scene, t, &settings.of(t));
                         match r.body.split_last() {
                             Some((_, c)) => c.to_vec(),
                             None => vec![r.head],
@@ -349,6 +352,19 @@ pub(crate) fn place_joints(s: &mut Session, p: &Value) -> Result<Value> {
     }
     s.scene.set_corners(corners.into_iter().map(|(id, c)| (id, Some(c))).collect())?;
     Ok(json!({}))
+}
+
+/// Make supports follow preset `preset` (default the one in use): `ids`, or the selected supports
+/// and those with selected parts; each with every support sharing its body. The supports whose
+/// preset changed.
+pub(crate) fn assign_preset(s: &mut Session, p: &Value) -> Result<Value> {
+    let preset = preset_param(p, "preset")?.unwrap_or(s.support_settings.active);
+    let ids: Vec<u64> = match ids_param(p, "support")? {
+        Some(ids) => ids,
+        None => s.scene.selected.iter().copied().chain(s.scene.selected_parts.iter().map(|(id, _)| *id)).collect(),
+    };
+    let changed = s.scene.assign_preset(&ids, preset)?;
+    Ok(json!({ "changed": changed, "preset": preset.id() }))
 }
 
 /// Give supports their worked-out route back.

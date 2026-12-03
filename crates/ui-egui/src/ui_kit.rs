@@ -34,7 +34,7 @@ pub use fields::{
     text_field,
 };
 pub use figure::{FigureField, FigureRow, FigureSlot, figure_height, figure_rows};
-pub use layout::{StatusTone, action_row, caption, hint, row, scope, sized_row, status_line, value_row, warning_caption};
+pub use layout::{StatusTone, action_row, caption, hint, row, scope, sized_row, status_line, value_row, warning_caption, wide_button};
 pub use list::{BrowserRow, BrowserRowResponse, RenameEnd, browser_row, rename_row};
 pub use menu::{MenuItem, menu_list, menu_separator};
 pub use preset_row::{PresetAction, PresetRow, PresetRowState, PresetRows};

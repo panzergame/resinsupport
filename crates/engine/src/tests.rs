@@ -239,7 +239,7 @@ fn supports_are_added_selected_and_deleted() {
 #[test]
 fn a_tip_moves_on_the_surface_and_keeps_its_body_and_branches() {
     let (mut s, wall, high, a_id, a, b) = branch_scene();
-    let p = *s.support_settings().current();
+    let p = s.support_settings().current();
     s.execute("support.place_joints", &json!({ "joints": [{ "support": a, "joint": 0, "position": [6, 10, 4] }] })).unwrap();
     let depth = s.undo_depth();
     let before = s.scene.clone();
@@ -609,8 +609,8 @@ fn check_route(s: &Session, r: &crate::Route) {
 }
 
 fn routes(s: &Session) -> Vec<crate::Route> {
-    let p = *s.support_settings().current();
-    s.scene.supports().iter().map(|t| crate::route(&s.scene, t, &p)).collect()
+    let settings = *s.support_settings();
+    s.scene.supports().iter().map(|t| crate::route(&s.scene, t, &settings.of(t))).collect()
 }
 
 #[test]
@@ -634,7 +634,7 @@ fn each_model_stands_on_its_own_raft() {
     let b = s.scene.add("b".into(), boxes(&[([10.5, 0.0, 10.0], [20.0, 10.0, 12.0])]));
     s.execute("support.add", &json!({ "model": a, "point": [7, 5, 10], "normal": [0, 0, -1] })).unwrap();
     s.execute("support.add", &json!({ "model": b, "point": [13, 5, 10], "normal": [0, 0, -1] })).unwrap();
-    let p = *s.support_settings().current();
+    let p = s.support_settings().current();
     let (input, unreachable) = s.slice_input();
     assert_eq!(unreachable, 0);
     let supports: Vec<&resin_slice::Solid> = input.solids.iter().filter(|x| x.kind == SolidKind::Support).collect();
@@ -777,7 +777,7 @@ fn branch_scene() -> (Session, u64, u64, u64, Value, Value) {
 #[test]
 fn a_branch_is_a_straight_tip_to_its_parents_head() {
     let (mut s, wall, high, a_id, a, b) = branch_scene();
-    let p = *s.support_settings().current();
+    let p = s.support_settings().current();
     let [parent, branch] = &routes(&s)[..] else { panic!() };
     check_route(&s, parent);
     assert_eq!(Some(parent.head), crate::support_head(&s.scene, &s.scene.supports()[0], &p), "a head is known without a route");
@@ -1055,7 +1055,9 @@ fn sample(id: &str, f: &Fixture) -> Option<Option<Value>> {
         "support.configure" => {
             Some(json!({ "preset": "light", "active": "heavy", "tip": { "contact_diameter": 0.3 }, "raft": { "enabled": false } }))
         }
+        "support.assign_preset" => Some(json!({ "preset": "heavy", "ids": [tip] })),
         "support.reset_preset" => Some(json!({ "preset": "medium" })),
+        "support.reset_raft" => Some(json!({})),
         "support.place_joints" => Some(json!({ "joints": [{ "support": tip, "joint": 0, "position": [6, 5, 3] }] })),
         "support.reset_route" => Some(json!({ "ids": [tip] })),
         "support.select" => Some(json!({ "parts": [{ "support": tip, "joint": 0 }], "mode": "add" })),
@@ -1201,7 +1203,7 @@ fn a_models_label_is_printed_beside_its_raft_and_goes_with_it() {
     // a plate as thick as the raft and letters standing out of it.
     s.execute("model.lift", &json!({ "ids": [a], "lifted": true })).unwrap();
     let (input, _) = s.slice_input();
-    let preset = *s.support_settings().current();
+    let preset = s.support_settings().current();
     let routes: Vec<(u64, crate::Route)> = s.scene.supports().iter().map(|t| (t.model, route(&s.scene, t, &preset))).collect();
     let sites = label_sites(&s.scene, routes.iter().map(|(m, r)| (*m, r)));
     assert_eq!(sites.iter().map(|(l, _)| l.text.as_str()).collect::<Vec<_>>(), ["A\n1", "3"], "the slab's too");
@@ -1560,21 +1562,22 @@ fn support_settings_merge_validate_and_round_trip() {
     let m = s.support_settings().medium;
     assert_eq!((m.tip.length, m.body.shape, m.body.segments), (2.5, BodyShape::Prism, 6));
     assert_eq!(m.tip.contact_diameter, PresetId::Medium.defaults().tip.contact_diameter);
-    assert_eq!(s.support_settings().light, PresetId::Light.defaults());
-    // `preset` defaults to the new active one.
+    assert_eq!(s.support_settings().light, PresetId::Light.defaults().sizes());
+    // `preset` defaults to the new active one; the raft is every preset's.
     s.execute("support.configure", &json!({ "active": "light", "raft": { "margin": 3 } })).unwrap();
-    assert_eq!((s.support_settings().active, s.support_settings().light.raft.margin), (PresetId::Light, 3.0));
+    assert_eq!((s.support_settings().active, s.support_settings().raft.margin), (PresetId::Light, 3.0));
+    assert_eq!(s.support_settings().preset(PresetId::Heavy).raft.margin, 3.0);
     s.execute("support.configure", &json!({ "raft": { "edge": "undercut", "edge_angle": 60, "rim_height": 1.5, "merge_distance": 8 } })).unwrap();
-    let raft = s.support_settings().light.raft;
+    let raft = s.support_settings().raft;
     assert_eq!((raft.edge, raft.edge_angle, raft.rim_height, raft.merge_distance), (crate::RaftEdge::Undercut, 60.0, 1.5, 8.0));
     assert!(raft.slope() < 0.0, "an undercut widens going up");
-    // Light's 0.6 mm raft, undercut at 30°, would reach 1.04 mm in: under a 0.5 mm margin it
-    // goes steeper and reaches in 0.5 mm; with none it is a straight wall.
+    // The 1 mm raft, undercut at 30°, would reach 1 / tan 30° = 1.73 mm in: under a 0.5 mm
+    // margin it goes steeper and reaches in 0.5 mm; with none it is a straight wall.
     s.execute("support.configure", &json!({ "raft": { "edge_angle": 30, "margin": 0.5 } })).unwrap();
-    let raft = s.support_settings().light.raft;
+    let raft = s.support_settings().raft;
     assert!((raft.thickness * -raft.slope() - 0.5).abs() < 1e-12, "{}", raft.slope());
     s.execute("support.configure", &json!({ "raft": { "margin": 0 } })).unwrap();
-    assert_eq!(s.support_settings().light.raft.slope(), 0.0);
+    assert_eq!(s.support_settings().raft.slope(), 0.0);
     let (back, problems) = SupportSettings::from_stored(&s.execute("support.settings", &json!({})).unwrap());
     assert_eq!((back, problems), (*s.support_settings(), vec![]));
 
@@ -1600,15 +1603,19 @@ fn support_settings_merge_validate_and_round_trip() {
         assert!(matches!(s.execute("support.configure", &bad), Err(EngineError::BadParams(_))), "{bad}");
         assert_eq!(*s.support_settings(), before, "{bad}");
     }
-    assert!(s.set_support_settings(SupportSettings { light: PresetId::Heavy.defaults(), ..before }).is_ok());
+    assert!(s.set_support_settings(SupportSettings { light: PresetId::Heavy.defaults().sizes(), ..before }).is_ok());
     let mut broken = before;
     broken.heavy.tip.length = f64::NAN;
     assert!(s.set_support_settings(broken).is_err());
 
-    // Restore defaults: one preset only.
-    s.execute("support.configure", &json!({ "preset": "heavy", "base": { "height": 2 } })).unwrap();
+    // Restore defaults: one preset only, and not the raft; the raft's alone.
+    s.execute("support.configure", &json!({ "preset": "heavy", "base": { "height": 2 }, "raft": { "thickness": 2 } })).unwrap();
     s.execute("support.reset_preset", &json!({ "preset": "heavy" })).unwrap();
-    assert_eq!(s.support_settings().heavy, PresetId::Heavy.defaults());
+    assert_eq!(s.support_settings().heavy, PresetId::Heavy.defaults().sizes());
+    assert_eq!(s.support_settings().medium.tip.length, 2.5);
+    assert_eq!(s.support_settings().raft.thickness, 2.0);
+    s.execute("support.reset_raft", &json!({})).unwrap();
+    assert_eq!(s.support_settings().raft, crate::Raft::default());
     assert_eq!(s.support_settings().medium.tip.length, 2.5);
     assert!(matches!(s.execute("support.reset_preset", &json!({ "preset": 3 })), Err(EngineError::BadParams(_))));
 }
@@ -1629,12 +1636,125 @@ fn stored_support_settings_fall_back_field_by_field() {
     assert_eq!(s.active, PresetId::Heavy);
     assert_eq!(s.light.tip.length, 3.0);
     assert_eq!(s.light.tip.contact_diameter, PresetId::Light.defaults().tip.contact_diameter);
-    assert_eq!(s.medium, PresetId::Medium.defaults(), "fields that read but don't fit together: the whole preset");
+    assert_eq!(s.medium, PresetId::Medium.defaults().sizes(), "fields that read but don't fit together: the whole preset");
     assert!(s.validate().is_ok());
     // Through serde too, which is how preferences read it; nothing makes it fail.
     let s2: SupportSettings = serde_json::from_value(stored).unwrap();
     assert_eq!(s2, s);
     assert_eq!(serde_json::from_value::<SupportSettings>(json!("junk")).unwrap(), SupportSettings::default());
+}
+
+/// Each support follows the preset in use when it was made, a branch its parent's; editing a
+/// preset resizes its supports alone, and assigning one is an undo step for a whole body. A tip
+/// pointing straight down has its head `tip.length` below its contact: Medium's 2 mm, Light's
+/// 1.5 mm.
+#[test]
+fn supports_follow_their_own_preset() {
+    use crate::{PresetId, Scene};
+    let mut s = Session::new();
+    let m = s.scene.add("slab".into(), boxes(&[([0.0, 0.0, 10.0], [40.0, 20.0, 12.0])]));
+    let add = |s: &mut Session, x: f64, parent: Option<u64>| {
+        let p = json!({ "model": m, "point": [x, 10, 10], "normal": [0, 0, -1], "parent": parent });
+        s.execute("support.add", &p).unwrap()["id"].as_u64().unwrap()
+    };
+    let a = add(&mut s, 5.0, None);
+    s.execute("support.configure", &json!({ "active": "light" })).unwrap();
+    let b = add(&mut s, 20.0, None);
+    let c = add(&mut s, 8.0, Some(a));
+    let listed = |s: &mut Session| -> Vec<(String, f64)> {
+        let l = s.execute("support.list", &json!({})).unwrap();
+        l["supports"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| (t["preset"].as_str().unwrap().to_string(), t["path"][0][2].as_f64().unwrap() - t["path"][1][2].as_f64().unwrap()))
+            .collect()
+    };
+    let near = |got: &[(String, f64)], want: &[(&str, f64)]| {
+        got.len() == want.len() && got.iter().zip(want).all(|((p, l), (wp, wl))| p == wp && (l - wl).abs() < 1e-9)
+    };
+    // The branch's tip runs to its parent's head, 2 mm under the slab, whatever its own place.
+    let got = listed(&mut s);
+    assert!(near(&got, &[("medium", 2.0), ("light", 1.5), ("medium", 2.0)]), "{got:?}");
+
+    // Editing Light resizes Light's supports alone, and is no step; the slice is stale. Picking
+    // another preset to use leaves every placed support, and the slice, as they are.
+    let depth = s.undo_depth();
+    let stamp = s.slice_stamp();
+    s.execute("support.configure", &json!({ "active": "heavy" })).unwrap();
+    assert_eq!(s.slice_stamp(), stamp);
+    s.execute("support.configure", &json!({ "preset": "light", "tip": { "length": 1.8 }, "active": "light" })).unwrap();
+    assert_ne!(s.slice_stamp(), stamp);
+    let got = listed(&mut s);
+    assert!(near(&got, &[("medium", 2.0), ("light", 1.8), ("medium", 2.0)]), "{got:?}");
+    assert_eq!(s.undo_depth(), depth);
+
+    // Assigning the selected support takes its branch along: one step, undone and redone.
+    s.execute("support.select", &json!({ "ids": [a] })).unwrap();
+    let r = s.execute("support.assign_preset", &json!({})).unwrap();
+    assert_eq!((r["changed"].clone(), r["preset"].clone()), (json!([a, c]), json!("light")));
+    let got = listed(&mut s);
+    assert!(near(&got, &[("light", 1.8), ("light", 1.8), ("light", 1.8)]), "{got:?}");
+    assert_eq!((s.undo_depth(), s.undo_command()), (depth + 1, Some("support.assign_preset")));
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert!(near(&listed(&mut s), &[("medium", 2.0), ("light", 1.8), ("medium", 2.0)]));
+    s.execute("edit.redo", &json!({})).unwrap();
+    // Nothing to change: no step. A branch named stands for its whole body.
+    assert_eq!(s.execute("support.assign_preset", &json!({ "ids": [b] })).unwrap()["changed"], json!([]));
+    assert_eq!(s.undo_depth(), depth + 1);
+    assert_eq!(s.execute("support.assign_preset", &json!({ "ids": [c], "preset": "heavy" })).unwrap()["changed"], json!([a, c]));
+    for bad in [json!({ "preset": "huge" }), json!({ "ids": [999] }), json!({ "ids": "all" }), json!({ "preset": 1 })] {
+        assert!(matches!(s.execute("support.assign_preset", &bad), Err(EngineError::BadParams(_))), "{bad}");
+    }
+    let presets = |scene: &Scene| scene.supports().iter().map(|t| t.preset).collect::<Vec<_>>();
+    assert_eq!(presets(&s.scene), [PresetId::Heavy, PresetId::Light, PresetId::Heavy]);
+    // Shared by several presets: a raft is sized by the widest base, a brace by the thicker body,
+    // both on the one raft.
+    let set = *s.support_settings();
+    let raft = set.raft_preset([PresetId::Light, PresetId::Heavy, PresetId::Medium]);
+    assert_eq!((raft.base, raft.raft), (set.heavy.base, set.raft));
+    assert_eq!(set.brace_preset(PresetId::Light, PresetId::Medium).body, set.medium.body);
+    assert_eq!(set.raft_preset([]).base, set.current().base, "none: the one in use");
+
+    // A project keeps them; one from before names none and its supports follow the one given.
+    let mut back = Scene::default();
+    back.adopt(s.scene.project(), PresetId::Medium).unwrap();
+    assert_eq!(presets(&back), presets(&s.scene));
+    let mut old = s.scene.project();
+    for t in &mut old.supports {
+        t.preset = None;
+    }
+    back.adopt(old, PresetId::Light).unwrap();
+    assert_eq!(presets(&back), [PresetId::Light; 3]);
+    // A branch follows its parent's, whatever the file says.
+    let mut odd = s.scene.project();
+    odd.supports[2].preset = Some("medium".into());
+    back.adopt(odd, PresetId::Light).unwrap();
+    assert_eq!(presets(&back), presets(&s.scene));
+    let mut junk = s.scene.project();
+    junk.supports[1].preset = Some("huge".into());
+    assert!(back.adopt(junk, PresetId::Light).is_err());
+}
+
+/// Settings stored when each preset had its own raft keep what was built: the raft of the preset
+/// in use, as stored over that preset's old defaults (Heavy's: 1.4 mm thick, 2.5 mm margin).
+#[test]
+fn settings_stored_with_a_raft_per_preset_take_the_one_in_use() {
+    use crate::{Raft, SupportSettings};
+    let (s, problems) = SupportSettings::from_stored(
+        &json!({ "active": "heavy", "heavy": { "raft": { "margin": 4.0 } }, "light": { "raft": { "thickness": 3.0 } } }),
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!((s.raft.thickness, s.raft.margin, s.raft.merge_distance), (1.4, 4.0, 6.0));
+    let (s, _) = SupportSettings::from_stored(&json!({ "active": "light" }));
+    assert_eq!((s.raft.thickness, s.raft.margin, s.raft.merge_distance), (0.6, 1.5, 4.0));
+    // Stored since: the one raft, whatever the presets say.
+    let (s, problems) = SupportSettings::from_stored(
+        &json!({ "active": "heavy", "heavy": { "raft": { "margin": 4.0 } }, "raft": { "thickness": 2.0, "edge": "round" } }),
+    );
+    assert_eq!(problems, ["raft.edge"]);
+    assert_eq!(s.raft, Raft { thickness: 2.0, ..Raft::default() });
+    assert_eq!(SupportSettings::from_stored(&json!(null)).0.raft, Raft::default());
 }
 
 #[test]
@@ -2447,7 +2567,7 @@ fn braces_join_selected_supports_until_one_is_edited() {
     let b = s.execute("support.add", &json!({ "model": slab, "point": [12, 10, 20] })).unwrap()["id"].as_u64().unwrap();
     let r = s.execute("support.add_braces", &json!({ "ids": [a, b], "angle": 15, "foot_gap": 0 })).unwrap();
     let list = s.execute("support.list", &json!({})).unwrap();
-    let preset = *s.support_settings().current();
+    let preset = s.support_settings().current();
     let all = crate::brace_struts(&routes(&s)[0], &routes(&s)[1], &crate::BraceParams { angle: 15.0, foot_gap: 0.0, ..Default::default() }, &preset);
     let kept = list["braces"][0]["struts"].as_array().map_or(0, Vec::len);
     assert!(r["ids"].as_array().map(Vec::len) == Some(1) && kept > 0 && kept < all.len(), "{r} {kept} of {}", all.len());

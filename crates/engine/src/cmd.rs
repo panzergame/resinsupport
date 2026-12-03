@@ -172,8 +172,11 @@ pub fn commands() -> &'static [CommandSpec] {
         CommandSpec::new("support.add_line", "Add Support Line", support::add_line).params(
             "from: integer, to: integer (another support) | { model: integer, point: [x, y, z] on its surface, normal?: [x, y, z] outward (default down) } (a new support there, made last), on `from`'s model, spacing: mm (the gaps are equal and at most this, at most 1000 tips), per_body?: integer (default 3); the points between the two tips are cast onto that model's surface along the normal blended from theirs, those landing nowhere skipped (and ending a run); ends sharing a body get every new tip as a branch of it, otherwise each run of `per_body` tips is a new support (its middle tip) and its branches. Returns the new `ids` and how many points were `skipped`",
         ),
+        CommandSpec::new("support.assign_preset", "Assign Support Preset", support::assign_preset).params(
+            "preset?: light | medium | heavy (default the active one), ids?: [integer] (default the selected supports and those with selected parts); each support, with every support sharing its body, follows that preset from then on and is sized by it. Returns the supports whose preset `changed` and the `preset`",
+        ),
         CommandSpec::new("support.configure", "Support Settings", support_settings::configure).params(
-            "preset?: light | medium | heavy (default the active one), active?: light | medium | heavy, tip?: { contact_shape: cone | sphere, contact_diameter, penetration, length, upper_diameter mm, max_angle degrees }, body?: { shape: cylinder | prism, diameter mm, max_angle degrees, segments }, base?: { diameter, height } mm, raft?: { enabled, thickness, margin, merge_distance mm, edge: straight | undercut | chamfer, edge_angle degrees, rim_height, rim_width mm }; each partial, the result validated as a whole",
+            "preset?: light | medium | heavy (default the active one, which new supports follow), active?: light | medium | heavy, tip?: { contact_shape: cone | sphere, contact_diameter, penetration, length, upper_diameter mm, max_angle degrees }, body?: { shape: cylinder | prism, diameter mm, max_angle degrees, segments }, base?: { diameter, height } mm, raft?: { enabled, thickness, margin, merge_distance mm, edge: straight | undercut | chamfer, edge_angle degrees, rim_height, rim_width mm } (the one raft every support stands on, whatever `preset`); each partial, the result validated as a whole; an edited preset resizes every support following it",
         ),
         CommandSpec::new("support.delete", "Delete Supports", support::delete).params("ids?: [integer], braces?: [integer] (with neither, the selected supports and braces); a body goes with its last tip, a deleted support's first remaining branch takes its body, and a brace goes with either of its supports"),
         CommandSpec::new("support.list", "List Supports", support::list),
@@ -184,7 +187,8 @@ pub fn commands() -> &'static [CommandSpec] {
             "joints: [{ support: integer, joint: integer, position: [x, y, z] mm, Z from 0 }] in the scene; a support whose route was worked out keeps that route as placed corners first; a moved support's braces are removed",
         ),
         CommandSpec::new("support.reset_preset", "Restore Support Preset", support_settings::reset_preset)
-            .params("preset?: light | medium | heavy (default the active one)"),
+            .params("preset?: light | medium | heavy (default the active one); its tip, body and base, not the raft"),
+        CommandSpec::new("support.reset_raft", "Restore Raft Settings", support_settings::reset_raft).params("none; the raft's settings back to their defaults"),
         CommandSpec::new("support.reset_route", "Reset Support Path", support::reset_route)
             .params("ids?: [integer] (default the selected supports and those with selected parts); a reset support's braces are removed"),
         CommandSpec::new("support.select", "Select Supports", support::select).params(

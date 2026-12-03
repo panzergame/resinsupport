@@ -22,7 +22,7 @@ pub(crate) fn open(s: &mut Session, p: &Value) -> Result<Value> {
     {
         let project = resin_io::read_project_file(std::path::Path::new(path)).map_err(|e| EngineError::Failed(format!("{path}: {e}")))?;
         let (models, supports) = (project.models.len(), project.supports.len());
-        s.scene.adopt(project)?;
+        s.scene.adopt(project, s.support_settings.active)?;
         // A project starts its own history: undo never brings back the scene it replaced.
         s.clear_history();
         if !s.scene.models().is_empty() {

@@ -1,5 +1,5 @@
 //! The supports' routes and the solids they are drawn with, kept between frames. Routes are
-//! derived from the scene and the preset in use. They are worked out again when either changes,
+//! derived from the scene and the support presets, each support's from the one it follows. They are worked out again when either changes,
 //! a bounded amount of search per frame: a gizmo drag changes the scene every frame, and
 //! re-routing hundreds of supports in one frame would stall the window. Routes not yet redone
 //! are drawn where they were, the oldest redone first. Braces' struts are worked out once every
@@ -16,8 +16,8 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use resin_engine::geom::{Aabb3, Label, Mesh, MeshIndex, ShadedVertex, Vec3, frustum, ray_capsule, ray_sphere, smooth_shaded};
 use resin_engine::{
-    Owner, Primitive, Raft, Route, Scene, SupportPart, SupportPreset, brace_solids, label_sites, label_triangles, raft_feet, raft_triangles, route,
-    strut_primitives, support_primitives,
+    Owner, PresetId, Primitive, Raft, Route, Scene, SupportPart, SupportPreset, SupportSettings, brace_solids, label_sites, label_triangles,
+    raft_feet, raft_triangles, route, strut_primitives, support_primitives,
 };
 
 /// How far round a joint a press picks it, as a multiple of the body's radius: the joint is drawn
@@ -141,11 +141,10 @@ pub enum Piece {
     Joint(u32),
 }
 
-/// The preset is part of it: a base or a raft setting changes the solids and no route. So is
-/// the raft drawn, which arrives later.
-/// Route changes, rafts drawn, the preset, what is lit and the tip left out. Not the hidden
-/// models: the mesh holds theirs too.
-type MeshKey = (u64, u64, SupportPreset, Lit, Option<u64>);
+/// Route changes, rafts drawn, the presets, what is lit and the tip left out. The presets are part
+/// of it: a base setting changes the solids and no route. Not the hidden models: the mesh holds
+/// theirs too.
+type MeshKey = (u64, u64, SupportSettings, Lit, Option<u64>);
 
 /// Which supports, braces and rafts a mesh draws in the selected look.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -171,8 +170,8 @@ pub enum Selection<'a> {
     Models(&'a BTreeSet<u64>),
 }
 
-/// What a model's raft is built from: its settings, the bases' diameter and the model's feet, as
-/// bits; and its label with those feet.
+/// What a model's raft is built from: its settings, its widest base's diameter and the model's
+/// feet, as bits; and its label with those feet.
 type RaftKey = (Raft, u64, Vec<[u64; 2]>, Vec<(Label, Vec<[f64; 2]>)>);
 
 /// A model's raft with its label: as drawn, and indexed for picking.
@@ -193,7 +192,7 @@ pub type Struts = Vec<(Vec3, Vec3)>;
 
 #[derive(Default)]
 pub struct RouteCache {
-    key: Option<(u64, SupportPreset)>,
+    key: Option<(u64, SupportSettings)>,
     /// Each support's route, and the generation of the key it was made under.
     routes: HashMap<u64, (Route, u64)>,
     todo: VecDeque<u64>,
@@ -214,11 +213,13 @@ pub struct RouteCache {
 }
 
 impl RouteCache {
-    /// Bring the routes towards `scene` under `preset`, within this frame's budget. Whether some
+    /// Bring the routes towards `scene` under `settings`, within this frame's budget. Whether some
     /// are still out of date.
-    pub fn update(&mut self, scene: &Scene, preset: &SupportPreset) -> bool {
-        // Not the revision: showing or hiding a model moves no route.
-        let key = (scene.shape_revision(), *preset);
+    pub fn update(&mut self, scene: &Scene, settings: &SupportSettings) -> bool {
+        // Not the revision: showing or hiding a model moves no route. Nor the preset in use: it
+        // sizes no support placed.
+        let settings = settings.built();
+        let key = (scene.shape_revision(), settings);
         if self.key != Some(key) {
             self.key = Some(key);
             self.generation += 1;
@@ -245,7 +246,7 @@ impl RouteCache {
         while budget.left() {
             let Some(id) = self.todo.pop_front() else { break };
             let Some(s) = scene.supports().iter().find(|s| s.id == id) else { continue };
-            let r = route(scene, s, preset);
+            let r = route(scene, s, &settings.of(s));
             budget.spend(r.tests);
             if self.routes.get(&id).is_none_or(|(old, _)| *old != r) {
                 self.changed += 1;
@@ -256,8 +257,8 @@ impl RouteCache {
         while self.todo.is_empty() && budget.left() {
             let Some(id) = self.brace_todo.pop_front() else { break };
             let Some(b) = scene.braces().iter().find(|b| b.id == id) else { continue };
-            let (struts, tests) = match (self.route(b.a), self.route(b.b)) {
-                (Some(ra), Some(rb)) => brace_solids(scene, ra, rb, &b.params, preset),
+            let (struts, tests) = match (self.route(b.a), self.route(b.b), brace_preset(scene, &settings, b.a, b.b)) {
+                (Some(ra), Some(rb), Some(preset)) => brace_solids(scene, ra, rb, &b.params, &preset),
                 _ => (Vec::new(), 0),
             };
             budget.spend(tests);
@@ -269,7 +270,7 @@ impl RouteCache {
         self.poll_raft(false);
         // Not while routes are being redone, so a drag does not rebuild it for every route it moves.
         if self.todo.is_empty() {
-            self.refresh_raft(scene, preset);
+            self.refresh_raft(scene, &settings);
         }
         !self.todo.is_empty() || !self.brace_todo.is_empty()
     }
@@ -284,28 +285,29 @@ impl RouteCache {
         self.poll_raft(true);
     }
 
-    /// Each model's raft key and feet: of its supports that reach the plate, shown or not. None
-    /// for a model with no foot, or without a raft.
-    fn raft_inputs(&self, scene: &Scene, preset: &SupportPreset) -> BTreeMap<u64, (RaftKey, Vec<Vec3>)> {
-        if !preset.raft.enabled {
+    /// Each model's raft key, the preset it is sized by and its feet: of its supports that reach
+    /// the plate, shown or not. None for a model with no foot, or without a raft.
+    fn raft_inputs(&self, scene: &Scene, settings: &SupportSettings) -> BTreeMap<u64, (RaftKey, SupportPreset, Vec<Vec3>)> {
+        if !settings.raft.enabled {
             return BTreeMap::new();
         }
         let grounded = self.grounded(scene);
-        let mut held: BTreeMap<u64, Vec<&Route>> = BTreeMap::new();
+        let mut held: BTreeMap<u64, Vec<(&Route, PresetId)>> = BTreeMap::new();
         for s in scene.supports().iter().filter(|s| grounded.contains(&s.id)) {
             if let Some((r, _)) = self.routes.get(&s.id) {
-                held.entry(s.model).or_default().push(r);
+                held.entry(s.model).or_default().push((r, s.preset));
             }
         }
         held.into_iter()
             .filter_map(|(m, routes)| {
-                let feet = raft_feet(routes.iter().copied());
+                let feet = raft_feet(routes.iter().map(|(r, _)| *r));
                 if feet.is_empty() {
                     return None;
                 }
-                let sites = label_sites(scene, routes.iter().map(|r| (m, *r)));
+                let preset = settings.raft_preset(routes.iter().map(|(_, p)| *p));
+                let sites = label_sites(scene, routes.iter().map(|(r, _)| (m, *r)));
                 let bits = feet.iter().map(|f| [f.x.to_bits(), f.y.to_bits()]).collect();
-                Some((m, ((preset.raft, preset.base.diameter.to_bits(), bits, sites), feet)))
+                Some((m, ((preset.raft, preset.base.diameter.to_bits(), bits, sites), preset, feet)))
             })
             .collect()
     }
@@ -313,13 +315,13 @@ impl RouteCache {
     /// Start building the rafts of the models whose feet, label or raft settings changed, and
     /// their labels. One job at a time: while one runs, the feet are looked at again once it is
     /// in, so a drag builds the latest rafts rather than one per frame.
-    fn refresh_raft(&mut self, scene: &Scene, preset: &SupportPreset) {
+    fn refresh_raft(&mut self, scene: &Scene, settings: &SupportSettings) {
         let seen = (self.generation, self.changed);
         if self.raft_checked == Some(seen) {
             return;
         }
-        let inputs = self.raft_inputs(scene, preset);
-        let keys: BTreeMap<u64, RaftKey> = inputs.iter().map(|(m, (k, _))| (*m, k.clone())).collect();
+        let inputs = self.raft_inputs(scene, settings);
+        let keys: BTreeMap<u64, RaftKey> = inputs.iter().map(|(m, (k, ..))| (*m, k.clone())).collect();
         if self.raft.len() == keys.len() && keys.iter().all(|(m, k)| self.raft.get(m).is_some_and(|(d, _)| d == k)) {
             // A job for other feet would bring back rafts older than these.
             self.raft_job = None;
@@ -341,18 +343,20 @@ impl RouteCache {
         if self.raft.len() != before {
             self.rafts += 1;
         }
-        let todo: Vec<(u64, Vec<Vec3>, Vec<(Label, Vec<[f64; 2]>)>)> =
-            inputs.into_iter().filter(|(m, (k, _))| self.raft.get(m).is_none_or(|(d, _)| d != k)).map(|(m, (k, feet))| (m, feet, k.3)).collect();
+        let todo: Vec<(u64, SupportPreset, Vec<Vec3>, Vec<(Label, Vec<[f64; 2]>)>)> = inputs
+            .into_iter()
+            .filter(|(m, (k, ..))| self.raft.get(m).is_none_or(|(d, _)| d != k))
+            .map(|(m, (k, preset, feet))| (m, preset, feet, k.3))
+            .collect();
         if todo.is_empty() {
             return;
         }
         let (tx, done) = mpsc::channel();
-        let preset = *preset;
         // Its walls are cut in many small faces: flat, each would shade apart from its neighbours.
         let job = move || {
             let built = todo
                 .into_iter()
-                .map(|(m, feet, sites)| {
+                .map(|(m, preset, feet, sites)| {
                     let mut solid = raft_triangles(&feet, &sites, &preset);
                     solid.extend(label_triangles(&sites, &preset));
                     let vertices = smooth_shaded(&solid, RAFT_CREASE_DEGREES);
@@ -435,7 +439,8 @@ impl RouteCache {
     /// The solids of every routed support and every model's raft, hidden models' too, those
     /// `selection` takes in the selected look, and support `hidden`'s tip left out, rebuilt only
     /// when a route, a raft, the selection or `hidden` changed.
-    pub fn mesh(&mut self, scene: &Scene, preset: &SupportPreset, selection: Selection<'_>, hidden: Option<u64>) -> Arc<SupportMesh> {
+    pub fn mesh(&mut self, scene: &Scene, settings: &SupportSettings, selection: Selection<'_>, hidden: Option<u64>) -> Arc<SupportMesh> {
+        let settings = settings.built();
         let lit = match selection {
             Selection::None => Lit::default(),
             Selection::Supports => {
@@ -447,7 +452,7 @@ impl RouteCache {
                 Lit { models: models.clone(), wholes, braces, ..Lit::default() }
             }
         };
-        let key = (self.changed, self.rafts, *preset, lit, hidden);
+        let key = (self.changed, self.rafts, settings, lit, hidden);
         if let Some((k, mesh)) = &self.mesh
             && *k == key
         {
@@ -475,7 +480,8 @@ impl RouteCache {
                 Some(whole)
             };
             let look = |part: SupportPart| if lit.parts.contains(&(s.id, part)) { Look::Selected } else { whole };
-            solids(r, preset, tip, whole, look, groups.entry([s.model; 2]).or_default());
+            let preset = settings.of(s);
+            solids(r, &preset, tip, whole, look, groups.entry([s.model; 2]).or_default());
             let radius = (preset.body.diameter / 2.0) as f32;
             for (i, c) in joints(r) {
                 handles.push(Handle { center: c, radius, selected: look(SupportPart::Joint(i)) == Look::Selected, model: s.model });
@@ -483,10 +489,14 @@ impl RouteCache {
         }
         let model_of = |id: u64| scene.supports().iter().find(|s| s.id == id).map(|s| s.model);
         for b in scene.braces() {
-            let (Some((struts, _)), Some(ma), Some(mb)) = (self.braces.get(&b.id), model_of(b.a), model_of(b.b)) else { continue };
+            let (Some((struts, _)), Some(ma), Some(mb), Some(preset)) =
+                (self.braces.get(&b.id), model_of(b.a), model_of(b.b), brace_preset(scene, &settings, b.a, b.b))
+            else {
+                continue;
+            };
             let look = if lit.braces.contains(&b.id) { Look::Selected } else { Look::Plain };
             let Some(g) = groups.entry([ma.min(mb), ma.max(mb)]).or_default().get_mut(look.index()) else { continue };
-            strut_primitives(struts, b.params.diameter_ratio, preset, |prim| {
+            strut_primitives(struts, b.params.diameter_ratio, &preset, |prim| {
                 if let Primitive::Frustum { a, b, ra, rb, sides, smooth, caps } = prim {
                     frustum(a, b, ra, rb, sides, smooth, caps, &mut g.body);
                 }
@@ -534,10 +544,10 @@ impl RouteCache {
 
     /// The nearest selected joint along the ray from `origin` along unit `dir`: its support, the
     /// joint and the distance. Their handles are drawn over everything, so nothing hides one.
-    pub fn joint_hit(&self, scene: &Scene, preset: &SupportPreset, origin: Vec3, dir: Vec3) -> Option<(u64, u32, f64)> {
-        let radius = preset.body.diameter / 2.0 * JOINT_PICK_SCALE;
+    pub fn joint_hit(&self, scene: &Scene, settings: &SupportSettings, origin: Vec3, dir: Vec3) -> Option<(u64, u32, f64)> {
         self.routed(scene)
-            .flat_map(|(id, r)| {
+            .flat_map(|(s, r)| {
+                let (id, radius) = (s.id, settings.of(s).body.diameter / 2.0 * JOINT_PICK_SCALE);
                 joints(r)
                     .filter(move |(i, _)| scene.selected_parts.contains(&(id, SupportPart::Joint(*i))))
                     .filter_map(move |(i, c)| ray_sphere(origin, dir, c, radius).map(|t| (id, i, t)))
@@ -548,12 +558,13 @@ impl RouteCache {
     /// The nearest support solid along the ray: its support, the piece and the distance. The
     /// tip stands for the whole support, the base for the segment above it. Without `bodies`,
     /// the tips alone.
-    pub fn piece_hit(&self, scene: &Scene, preset: &SupportPreset, origin: Vec3, dir: Vec3, bodies: bool) -> Option<(u64, Piece, f64)> {
-        let body = preset.body.diameter / 2.0;
-        let tip = preset.tip.upper_diameter.max(preset.tip.contact_diameter) / 2.0;
-        let base = preset.base.diameter / 2.0;
+    pub fn piece_hit(&self, scene: &Scene, settings: &SupportSettings, origin: Vec3, dir: Vec3, bodies: bool) -> Option<(u64, Piece, f64)> {
         self.routed(scene)
-            .flat_map(|(id, r)| {
+            .flat_map(|(s, r)| {
+                let (id, preset) = (s.id, settings.of(s));
+                let body = preset.body.diameter / 2.0;
+                let tip = preset.tip.upper_diameter.max(preset.tip.contact_diameter) / 2.0;
+                let base = preset.base.diameter / 2.0;
                 let foot = r.body.last().filter(|_| r.foot && bodies).map(|&f| (f + Vec3::Z * preset.foot_z(), f + Vec3::Z * preset.base_top()));
                 let bottom = bottom_segment(r).map_or(Piece::Whole, Piece::Segment);
                 let whole = std::iter::once((r.contact, r.head, tip, Piece::Whole)).chain(foot.map(|(a, b)| (a, b, base, bottom)));
@@ -583,14 +594,15 @@ impl RouteCache {
 
     /// The nearest brace strut along the ray: its brace and the distance. Picked a body's width
     /// at least, so a thin strut is no harder to hit than a column.
-    pub fn brace_hit(&self, scene: &Scene, preset: &SupportPreset, origin: Vec3, dir: Vec3) -> Option<(u64, f64)> {
-        self.brace_hits(scene, preset, origin, dir).min_by(|a, b| a.1.total_cmp(&b.1))
+    pub fn brace_hit(&self, scene: &Scene, settings: &SupportSettings, origin: Vec3, dir: Vec3) -> Option<(u64, f64)> {
+        self.brace_hits(scene, settings, origin, dir).min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
     /// Every brace the ray hits, as [`Self::brace_hit`] picks them, in no order.
-    pub fn brace_hits<'a>(&'a self, scene: &'a Scene, preset: &SupportPreset, origin: Vec3, dir: Vec3) -> impl Iterator<Item = (u64, f64)> + 'a {
-        let body = preset.body.diameter;
+    pub fn brace_hits<'a>(&'a self, scene: &'a Scene, settings: &SupportSettings, origin: Vec3, dir: Vec3) -> impl Iterator<Item = (u64, f64)> + 'a {
+        let settings = *settings;
         scene.braces().iter().filter(|b| scene.shows_support(b.a) && scene.shows_support(b.b)).filter_map(move |b| {
+            let body = brace_preset(scene, &settings, b.a, b.b)?.body.diameter;
             let r = (body * b.params.diameter_ratio).max(body) / 2.0;
             let struts = &self.braces.get(&b.id)?.0;
             struts.iter().filter_map(|(p, q)| ray_capsule(origin, dir, *p, *q, r)).min_by(f64::total_cmp).map(|t| (b.id, t))
@@ -598,9 +610,16 @@ impl RouteCache {
     }
 
     /// Each support of a shown model with its route, as last worked out.
-    fn routed<'a>(&'a self, scene: &'a Scene) -> impl Iterator<Item = (u64, &'a Route)> + 'a {
-        scene.supports().iter().filter(|s| scene.shows(s.model)).filter_map(|s| self.routes.get(&s.id).map(|(r, _)| (s.id, r)))
+    fn routed<'a>(&'a self, scene: &'a Scene) -> impl Iterator<Item = (&'a resin_engine::Support, &'a Route)> + 'a {
+        scene.supports().iter().filter(|s| scene.shows(s.model)).filter_map(|s| self.routes.get(&s.id).map(|(r, _)| (s, r)))
     }
+}
+
+/// What the brace between supports `a` and `b` is sized by ([`SupportSettings::brace_preset`]);
+/// None when either is gone.
+pub fn brace_preset(scene: &Scene, settings: &SupportSettings, a: u64, b: u64) -> Option<SupportPreset> {
+    let preset = |id: u64| scene.supports().iter().find(|s| s.id == id).map(|s| s.preset);
+    Some(settings.brace_preset(preset(a)?, preset(b)?))
 }
 
 /// A route's joints, numbered as [`SupportPart::Joint`]: every corner of the body but the foot,
@@ -650,7 +669,7 @@ fn solids(r: &Route, p: &SupportPreset, tip: Option<Look>, whole: Look, look: im
 #[cfg(test)]
 mod tests {
     use super::*;
-    use resin_engine::{PresetId, Session};
+    use resin_engine::Session;
     use serde_json::json;
 
     /// A floating triangle facing down, imported where it is, with a support under it.
@@ -665,12 +684,39 @@ mod tests {
         m
     }
 
+    /// Each support is routed by its own preset: editing one reroutes its followers alone,
+    /// picking the preset in use reroutes none, and assigning one reroutes the support assigned.
+    /// A tip pointing down from the triangle at Z 10 has its head `tip.length` under it: Medium's
+    /// 2 mm, Light's 1.5 mm.
+    #[test]
+    fn each_support_is_routed_by_its_own_preset() {
+        let mut s = Session::new();
+        floating(&mut s, "medium", 5.0);
+        s.execute("support.configure", &json!({ "active": "light" })).unwrap();
+        floating(&mut s, "light", 15.0);
+        let (a, b) = (s.scene.supports()[0].id, s.scene.supports()[1].id);
+        let mut cache = RouteCache::default();
+        let heads = |s: &Session, cache: &mut RouteCache| {
+            while cache.update(&s.scene, s.support_settings()) {}
+            [a, b].map(|id| cache.route(id).unwrap().head.z)
+        };
+        assert_eq!(heads(&s, &mut cache), [8.0, 8.5]);
+        s.execute("support.configure", &json!({ "preset": "medium", "tip": { "length": 3.0 } })).unwrap();
+        assert_eq!(heads(&s, &mut cache), [7.0, 8.5]);
+        let changes = cache.changes();
+        s.execute("support.configure", &json!({ "active": "heavy" })).unwrap();
+        assert_eq!(heads(&s, &mut cache), [7.0, 8.5]);
+        assert_eq!(cache.changes(), changes, "nothing rerouted");
+        s.execute("support.assign_preset", &json!({ "ids": [b], "preset": "medium" })).unwrap();
+        assert_eq!(heads(&s, &mut cache), [7.0, 7.0]);
+    }
+
     /// A hidden model's supports are not drawn, picked or counted, and its raft is not drawn.
     #[test]
     fn a_hidden_models_supports_are_out_of_sight() {
         let mut s = Session::new();
         let m = floating(&mut s, "hidden", 5.0);
-        let preset = PresetId::Medium.defaults();
+        let preset = resin_engine::SupportSettings::default();
         let mut cache = RouteCache::default();
         while cache.update(&s.scene, &preset) {}
         cache.wait_raft();
@@ -696,7 +742,7 @@ mod tests {
     fn hiding_a_model_rebuilds_nothing() {
         let mut s = Session::new();
         let (a, b) = (floating(&mut s, "a", 5.0), floating(&mut s, "b", 15.0));
-        let preset = PresetId::Medium.defaults();
+        let preset = resin_engine::SupportSettings::default();
         let mut cache = RouteCache::default();
         while cache.update(&s.scene, &preset) {}
         cache.wait_raft();
@@ -732,7 +778,7 @@ mod tests {
     fn a_selected_objects_raft_is_lit() {
         let mut s = Session::new();
         let (a, b) = (floating(&mut s, "lit-a", 5.0), floating(&mut s, "lit-b", 15.0));
-        let preset = PresetId::Medium.defaults();
+        let preset = resin_engine::SupportSettings::default();
         let mut cache = RouteCache::default();
         while cache.update(&s.scene, &preset) {}
         cache.wait_raft();
@@ -757,14 +803,14 @@ mod tests {
     fn a_raft_picks_its_model() {
         let mut s = Session::new();
         let m = floating(&mut s, "raft-hit", 5.0);
-        let preset = PresetId::Medium.defaults();
+        let preset = resin_engine::SupportSettings::default();
         let mut cache = RouteCache::default();
         while cache.update(&s.scene, &preset) {}
         cache.wait_raft();
         let foot = cache.route(s.scene.supports()[0].id).and_then(|r| r.body.last().copied()).unwrap();
         let down = Vec3::new(0.0, 0.0, -1.0);
         // Beside the base, on the raft's margin: no support there.
-        let o = Vec3::new(foot.x + preset.base.diameter / 2.0 + preset.raft.margin / 2.0, foot.y, 50.0);
+        let o = Vec3::new(foot.x + preset.current().base.diameter / 2.0 + preset.raft.margin / 2.0, foot.y, 50.0);
         assert!(cache.piece_hit(&s.scene, &preset, o, down, true).is_none());
         let (id, t) = cache.raft_hit(&s.scene, o, down).unwrap();
         assert!(id == m && t > 50.0 - preset.raft.thickness - preset.raft.rim_height - 1e-6 && t <= 50.0, "{t}");
@@ -795,7 +841,7 @@ mod tests {
         for i in 0..5 {
             s.execute("support.add", &json!({ "model": m, "point": [2 + 3 * i, 5, 10], "normal": [0, 0, -1] })).unwrap();
         }
-        let preset = PresetId::Medium.defaults();
+        let preset = resin_engine::SupportSettings::default();
         let mut cache = RouteCache::default();
         while cache.update(&s.scene, &preset) {}
         assert_eq!(cache.routes.len(), 5);
@@ -808,7 +854,7 @@ mod tests {
         s.execute("support.select", &json!({ "ids": [1] })).unwrap();
         let mesh = cache.mesh(&s.scene, &preset, Selection::Supports, None);
         let mut tip = Vec::new();
-        support_primitives(cache.route(1).unwrap(), &preset, |owner, prim| {
+        support_primitives(cache.route(1).unwrap(), &preset.current(), |owner, prim| {
             if let (Owner::Tip, Primitive::Frustum { a, b, ra, rb, sides, smooth, caps }) = (owner, prim) {
                 frustum(a, b, ra, rb, sides, smooth, caps, &mut tip);
             }
@@ -823,7 +869,7 @@ mod tests {
         s.execute("support.select", &json!({ "parts": [{ "support": 3, "segment": 0 }, { "support": 3, "joint": 0 }] })).unwrap();
         let mesh = cache.mesh(&s.scene, &preset, Selection::Supports, None);
         let mut column = Vec::new();
-        support_primitives(cache.route(3).unwrap(), &preset, |owner, prim| {
+        support_primitives(cache.route(3).unwrap(), &preset.current(), |owner, prim| {
             if let (Owner::Part(SupportPart::Segment(0)) | Owner::Base, Primitive::Frustum { a, b, ra, rb, sides, smooth, caps }) = (owner, prim) {
                 frustum(a, b, ra, rb, sides, smooth, caps, &mut column);
             }
@@ -861,7 +907,7 @@ mod tests {
         s.execute("support.select", &json!({ "braces": [brace] })).unwrap();
         let mesh = cache.mesh(&s.scene, &preset, Selection::Supports, None);
         let mut struts = Vec::new();
-        strut_primitives(cache.struts(brace).unwrap(), 0.5, &preset, |prim| {
+        strut_primitives(cache.struts(brace).unwrap(), 0.5, &preset.current(), |prim| {
             if let Primitive::Frustum { a, b, ra, rb, sides, smooth, caps } = prim {
                 frustum(a, b, ra, rb, sides, smooth, caps, &mut struts);
             }

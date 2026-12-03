@@ -255,14 +255,14 @@ fn on_tip(app: &ResinApp, proj: &Proj, at: Pos2, id: u64) -> bool {
 pub fn tip_preview(app: &ResinApp) -> Option<(Vec3, Vec3)> {
     let Some(Hover::Surface { point, normal, .. }) = app.supports.hover else { return None };
     let scene = &app.session.scene;
-    let preset = app.session.support_settings().current();
+    let settings = app.session.support_settings();
     if let Some(parent) = branching(app) {
         let s = scene.supports().iter().find(|s| s.id == parent)?;
-        return Some((point, resin_engine::support_head(scene, s, preset)?));
+        return Some((point, resin_engine::support_head(scene, s, &settings.of(s))?));
     }
     let mut s = scene.supports().iter().find(|s| Some(s.id) == moving(app))?.clone();
     (s.tip, s.normal) = (point, normal);
-    Some((point, resin_engine::support_head(scene, &s, preset)?))
+    Some((point, resin_engine::support_head(scene, &s, &settings.of(&s))?))
 }
 
 /// The contact handles: on each selected support's tip, in Support edition, while no tip is being
@@ -271,9 +271,9 @@ pub fn tip_handles(app: &ResinApp) -> Vec<(u64, Vec3, f64)> {
     if app.mode != crate::EditMode::Support || matches!(app.tool, Some(ActiveTool::Branch(_) | ActiveTool::MoveTip(_) | ActiveTool::Line(_))) {
         return Vec::new();
     }
-    let radius = app.session.support_settings().current().tip.contact_diameter / 2.0;
+    let settings = app.session.support_settings();
     let scene = &app.session.scene;
-    scene.supports().iter().filter(|s| scene.selected.contains(&s.id)).map(|s| (s.id, s.tip, radius)).collect()
+    scene.supports().iter().filter(|s| scene.selected.contains(&s.id)).map(|s| (s.id, s.tip, settings.of(s).tip.contact_diameter / 2.0)).collect()
 }
 
 /// A left press over the viewport that picks rather than navigates: where it happened and the
@@ -310,10 +310,11 @@ fn body_alpha_at(back_z: f64) -> f32 {
     ((1.0 - t) * (1.0 - t)) as f32
 }
 
-/// The radius a tip is picked in: its widest part.
+/// The radius a tip is picked in: the widest part of any preset's, so no tip is harder to pick
+/// than it looks.
 pub(crate) fn tip_radius(app: &ResinApp) -> f64 {
-    let tip = app.session.support_settings().current().tip;
-    tip.upper_diameter.max(tip.contact_diameter) / 2.0
+    let settings = app.session.support_settings();
+    resin_engine::PresetId::ALL.iter().map(|id| settings.sizes(*id).tip).map(|t| t.upper_diameter.max(t.contact_diameter) / 2.0).fold(0.0, f64::max)
 }
 
 fn part_param(id: u64, part: SupportPart) -> Value {
@@ -334,7 +335,7 @@ fn pick(app: &ResinApp, proj: &Proj, p: Pos2) -> Option<Hover> {
     }
     let (o, d) = proj.ray(p);
     let scene = &app.session.scene;
-    let preset = app.session.support_settings().current();
+    let settings = app.session.support_settings();
     let surface = scene.ray_hit(o, d);
     let on_surface = |(model, h): (u64, resin_engine::geom::RayHit)| {
         // In the scene, as `support.add` takes it: the mesh's own normal is off for a turned model.
@@ -350,19 +351,19 @@ fn pick(app: &ResinApp, proj: &Proj, p: Pos2) -> Option<Hover> {
     if let Some((id, _)) = handle.min_by(|a, b| a.1.total_cmp(&b.1)) {
         return Some(Hover::TipHandle(id));
     }
-    if let Some((id, joint, _)) = app.routes.joint_hit(scene, preset, o, d) {
+    if let Some((id, joint, _)) = app.routes.joint_hit(scene, settings, o, d) {
         return Some(Hover::Part(id, SupportPart::Joint(joint)));
     }
     let radius = tip_radius(app);
     let tip = scene.support_hit(o, d, radius).map(|(id, t)| (Hover::Support(id), t));
     // Bodies faded this far take no pick: a press goes through them to the surface.
     let bodies = body_alpha(app) >= BODY_PICK_ALPHA;
-    let piece = app.routes.piece_hit(scene, preset, o, d, bodies).map(|(id, piece, t)| match piece {
+    let piece = app.routes.piece_hit(scene, settings, o, d, bodies).map(|(id, piece, t)| match piece {
         Piece::Whole => (Hover::Support(id), t),
         Piece::Segment(i) => (Hover::Part(id, SupportPart::Segment(i)), t),
         Piece::Joint(i) => (Hover::Part(id, SupportPart::Joint(i)), t),
     });
-    let brace = app.routes.brace_hit(scene, preset, o, d).filter(|_| bodies).map(|(id, t)| (Hover::Brace(id), t));
+    let brace = app.routes.brace_hit(scene, settings, o, d).filter(|_| bodies).map(|(id, t)| (Hover::Brace(id), t));
     let support = [tip, piece, brace].into_iter().flatten().min_by(|a, b| a.1.total_cmp(&b.1));
     match (surface, support) {
         (Some((_, h)), Some((hover, t))) if t <= h.t + radius => Some(hover),
@@ -391,7 +392,7 @@ mod tests {
         let m = app.run("file.import_stl", json!({ "path": path, "fit": false })).unwrap()["id"].as_u64().unwrap();
         std::fs::remove_dir_all(dir).ok();
         let id = app.run("support.add", json!({ "model": m, "point": [5, 5, 10], "normal": [0, 0, -1] })).unwrap()["id"].as_u64().unwrap();
-        let preset = *app.session.support_settings().current();
+        let preset = *app.session.support_settings();
         while app.routes.update(&app.session.scene, &preset) {}
         let head = app.routes.route(id).unwrap().head;
 
@@ -429,7 +430,7 @@ mod tests {
         let m = app.run("file.import_stl", json!({ "path": path, "fit": false })).unwrap()["id"].as_u64().unwrap();
         std::fs::remove_dir_all(dir).ok();
         let id = app.run("support.add", json!({ "model": m, "point": [5, 5, 10], "normal": [0, 0, -1] })).unwrap()["id"].as_u64().unwrap();
-        let preset = *app.session.support_settings().current();
+        let preset = *app.session.support_settings();
         while app.routes.update(&app.session.scene, &preset) {}
         app.mode = crate::EditMode::Support;
         app.run("view.standard", json!({ "view": "bottom" })).unwrap();
@@ -519,7 +520,7 @@ mod tests {
         let m = app.run("file.import_stl", json!({ "path": path, "fit": false })).unwrap()["id"].as_u64().unwrap();
         std::fs::remove_dir_all(dir).ok();
         let id = app.run("support.add", json!({ "model": m, "point": [5, 5, 10], "normal": [0, 0, -1] })).unwrap()["id"].as_u64().unwrap();
-        let preset = *app.session.support_settings().current();
+        let preset = *app.session.support_settings();
         while app.routes.update(&app.session.scene, &preset) {}
         app.mode = crate::EditMode::Support;
         app.run("view.standard", json!({ "view": "bottom" })).unwrap();
@@ -583,7 +584,7 @@ mod tests {
         let m = app.run("file.import_stl", json!({ "path": path, "fit": false })).unwrap()["id"].as_u64().unwrap();
         std::fs::remove_dir_all(dir).ok();
         let id = app.run("support.add", json!({ "model": m, "point": [10, 10, 10], "normal": [0, 0, -1] })).unwrap()["id"].as_u64().unwrap();
-        let preset = *app.session.support_settings().current();
+        let preset = *app.session.support_settings();
         while app.routes.update(&app.session.scene, &preset) {}
         app.mode = crate::EditMode::Support;
         app.run("view.standard", json!({ "view": "bottom" })).unwrap();
@@ -624,7 +625,7 @@ mod tests {
         let m = app.run("file.import_stl", json!({ "path": path, "fit": false })).unwrap()["id"].as_u64().unwrap();
         std::fs::remove_dir_all(dir).ok();
         let id = app.run("support.add", json!({ "model": m, "point": [5, 5, 10], "normal": [0, 0, -1] })).unwrap()["id"].as_u64().unwrap();
-        let preset = *app.session.support_settings().current();
+        let preset = *app.session.support_settings();
         while app.routes.update(&app.session.scene, &preset) {}
         app.mode = crate::EditMode::Support;
         app.run("view.standard", json!({ "view": "bottom" })).unwrap();

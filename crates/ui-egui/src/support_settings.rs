@@ -1,8 +1,10 @@
 //! The support settings card, shown for as long as Support edition lasts: a tab per part of a
 //! support (Tip, Body, Base, Raft) beside a side view whose dimensions light up with their field,
-//! Restore defaults, and the strip that picks the preset in use. Every edit runs
-//! `support.configure` at once; settings are not undo steps, and `ResinApp::run` keeps them in
-//! the preferences.
+//! Restore defaults, the strip that picks the preset in use (the one edited, and the one new
+//! supports follow) and Assign, which makes the selected supports follow it. Every edit runs
+//! `support.configure` at once and resizes every support following the preset (the Raft tab:
+//! the one raft); settings are not undo steps, and `ResinApp::run` keeps them in the
+//! preferences. Assign is an undo step.
 
 use egui::{Painter, Pos2, Rect, Stroke, pos2, vec2};
 use resin_engine::{BodyShape, ContactShape, GROUPS, PresetId, RaftEdge, SEGMENTS, SupportPreset, range};
@@ -18,6 +20,7 @@ pub const TABS: [&str; 4] = ["supports.tab.tip", "supports.tab.body", "supports.
 const TIP: usize = 0;
 const BODY: usize = 1;
 const BASE: usize = 2;
+const RAFT: usize = 3;
 
 pub fn preset_label(id: PresetId) -> &'static str {
     match id {
@@ -47,13 +50,20 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
     let at = crate::models_card::beside(app);
     let settings = *app.session.support_settings();
     let active = settings.active;
-    let before = *settings.current();
+    let before = settings.current();
     let mut p = before;
     let mut tab = app.settings_tab.min(TABS.len() - 1);
     let mut preset = PresetId::ALL.iter().position(|id| *id == active).unwrap_or(0);
     let mut reset = false;
     let mut new_active = None;
+    let mut assign = false;
     let preset_name = i18n::tr(preset_label(active));
+    let to_assign = assignable(app, active);
+    let assign_label = if to_assign == 0 {
+        i18n::format("supports.assign_selection", &[("preset", &preset_name)])
+    } else {
+        i18n::count("supports.assign", to_assign, &[("preset", &preset_name)])
+    };
     let card = Card {
         id: egui::Id::unique(CARD_ID),
         title: i18n::tr("supports.title"),
@@ -80,6 +90,7 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
         if ui_kit::segmented(ui, &t, &mut preset, &presets) {
             new_active = PresetId::ALL.get(preset).copied().filter(|id| *id != active);
         }
+        assign = ui_kit::wide_button(ui, &assign_label, to_assign > 0).clicked();
     });
     app.settings_tab = tab;
     if let Some(edit) = changes(&before, &p) {
@@ -88,11 +99,20 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
     if let Some(id) = new_active {
         configure(app, json!({ "active": id.id() }));
     }
+    if assign {
+        app.run("support.assign_preset", json!({ "preset": active.id() }));
+    }
     if reset {
         app.confirm_reset = true;
     }
+    // The raft is every preset's: on its tab, Restore puts back the raft alone.
+    let raft = tab == RAFT;
     if app.confirm_reset {
-        let message = i18n::format("supports.reset_confirm", &[("preset", &preset_name)]);
+        let message = if raft {
+            i18n::tr("supports.reset_raft_confirm").to_string()
+        } else {
+            i18n::format("supports.reset_confirm", &[("preset", &preset_name)])
+        };
         let confirm = Confirm {
             id: egui::Id::unique(CONFIRM_ID),
             icon: "undo",
@@ -103,7 +123,11 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
         match confirm.show(ctx, &t) {
             Action::Ok => {
                 app.confirm_reset = false;
-                app.run("support.reset_preset", json!({ "preset": active.id() }));
+                if raft {
+                    app.run("support.reset_raft", json!({}));
+                } else {
+                    app.run("support.reset_preset", json!({ "preset": active.id() }));
+                }
             }
             Action::Cancel => app.confirm_reset = false,
             Action::Reset | Action::Fold | Action::None => {}
@@ -112,6 +136,15 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
 }
 
 /// `support.configure`'s parameters for what differs from `before` to `after`.
+/// How many supports Assign would make follow `preset`: the selected ones and those with selected
+/// parts, with every support sharing their bodies, that follow another.
+fn assignable(app: &ResinApp, preset: PresetId) -> usize {
+    let scene = &app.session.scene;
+    let roots: std::collections::BTreeSet<u64> =
+        scene.selected.iter().chain(scene.selected_parts.iter().map(|(id, _)| id)).filter_map(|id| scene.root_of(*id)).collect();
+    scene.supports().iter().filter(|s| roots.contains(&s.parent.unwrap_or(s.id)) && s.preset != preset).count()
+}
+
 fn changes(before: &SupportPreset, after: &SupportPreset) -> Option<Value> {
     let (Ok(a), Ok(b)) = (serde_json::to_value(before), serde_json::to_value(after)) else { return None };
     let mut out = serde_json::Map::new();
@@ -643,7 +676,7 @@ mod tests {
         let (mut app, id) = app_with_a_model();
         app.run("support.add", json!({ "model": id, "point": [1, 1, 0] }));
         let (undo, redo) = (app.session.undo_depth(), app.session.redo_depth());
-        let mut p = *app.session.support_settings().current();
+        let mut p = app.session.support_settings().current();
         let before = p;
         p.tip.length = 2.9;
         p.body.shape = BodyShape::Prism;
@@ -683,15 +716,71 @@ mod tests {
         frame(&ctx, &mut app, vec![key(egui::Key::Enter)]);
         assert!(!app.confirm_reset);
         let s = *app.session.support_settings();
-        assert_eq!(s.medium, PresetId::Medium.defaults());
+        assert_eq!(s.medium, PresetId::Medium.defaults().sizes());
         assert_eq!(s.light, edited.light);
         assert_eq!(app.prefs.support_settings, s);
     }
 
+    /// Assign, the card's last row, makes the selected supports follow the preset in use: one
+    /// step, then dimmed with nothing left to change.
+    #[test]
+    fn assign_makes_the_selected_supports_follow_the_preset_in_use() {
+        let (mut app, id) = app_with_a_model();
+        let add = |app: &mut ResinApp, x: f64| app.run("support.add", json!({ "model": id, "point": [x, 1, 0] })).unwrap()["id"].as_u64().unwrap();
+        let (a, b) = (add(&mut app, 1.0), add(&mut app, 2.0));
+        app.set_mode(EditMode::Support);
+        app.run("support.configure", json!({ "active": "light" }));
+        assert_eq!(assignable(&app, PresetId::Light), 0, "nothing selected");
+        app.run("support.select", json!({ "ids": [a] }));
+        assert_eq!(assignable(&app, PresetId::Light), 1);
+        assert_eq!(assignable(&app, PresetId::Medium), 0, "it follows Medium already");
+
+        let ctx = egui::Context::default();
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, vec![]);
+        let card = ctx.memory(|m| m.area_rect(egui::Id::unique(CARD_ID))).unwrap();
+        let at = pos2(card.center().x, card.bottom() - SPACE_12 - CONTROL_HEIGHT / 2.0);
+        let button =
+            |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let click = |ctx: &egui::Context, app: &mut ResinApp| {
+            frame(ctx, app, vec![egui::Event::PointerMoved(at)]);
+            frame(ctx, app, vec![button(true)]);
+            frame(ctx, app, vec![button(false)]);
+            frame(ctx, app, vec![]);
+        };
+        let depth = app.session.undo_depth();
+        click(&ctx, &mut app);
+        let presets = |app: &ResinApp| app.session.scene.supports().iter().map(|s| (s.id, s.preset)).collect::<Vec<_>>();
+        assert_eq!(presets(&app), [(a, PresetId::Light), (b, PresetId::Medium)]);
+        assert_eq!((app.session.undo_depth(), app.session.undo_command()), (depth + 1, Some("support.assign_preset")));
+        assert_eq!(app.session.support_settings().active, PresetId::Light, "the strip is left alone");
+        // Dimmed now: a click does nothing.
+        click(&ctx, &mut app);
+        assert_eq!(app.session.undo_depth(), depth + 1);
+    }
+
+    /// On the Raft tab, Restore defaults puts back the raft, which is every preset's, and no preset.
+    #[test]
+    fn restore_on_the_raft_tab_restores_the_raft_alone() {
+        let (mut app, _) = app_with_a_model();
+        app.set_mode(EditMode::Support);
+        app.run("support.configure", json!({ "tip": { "length": 2.9 }, "raft": { "thickness": 2.0 } }));
+        app.settings_tab = RAFT;
+        let ctx = egui::Context::default();
+        app.confirm_reset = true;
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, vec![key(egui::Key::Enter)]);
+        let s = *app.session.support_settings();
+        assert_eq!((s.raft, s.medium.tip.length), (resin_engine::Raft::default(), 2.9));
+    }
+
     #[test]
     fn every_card_word_is_in_the_catalog() {
-        for id in TABS.into_iter().chain(PresetId::ALL.map(preset_label)) {
+        for id in TABS.into_iter().chain(PresetId::ALL.map(preset_label)).chain(["supports.assign_selection", "supports.reset_raft_confirm"]) {
             assert!(i18n::has(id), "{id}");
+        }
+        for form in ["supports.assign.one", "supports.assign.other"] {
+            assert!(i18n::has(form), "{form}");
         }
         for s in ContactShape::ALL {
             assert!(i18n::has(contact_name(s).1));

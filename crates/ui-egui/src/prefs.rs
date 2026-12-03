@@ -665,10 +665,10 @@ mod tests {
         let s = p.support_settings;
         let light = resin_engine::PresetId::Light.defaults();
         assert_eq!(
-            (s.active, s.light.tip.length, s.light.tip.contact_diameter, s.light.raft.enabled),
+            (s.active, s.light.tip.length, s.light.tip.contact_diameter, s.raft.enabled),
             (resin_engine::PresetId::Light, 2.5, light.tip.contact_diameter, true)
         );
-        assert_eq!(s.heavy, resin_engine::PresetId::Heavy.defaults());
+        assert_eq!(s.heavy, resin_engine::PresetId::Heavy.defaults().sizes());
         assert_eq!(s.medium.base.height, 0.9);
         assert!(s.validate().is_ok());
 

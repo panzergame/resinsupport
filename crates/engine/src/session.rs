@@ -8,7 +8,7 @@ use resin_render::Camera;
 use resin_slice::SlicingOverride;
 use serde_json::Value;
 
-use crate::{Brace, BraceParams, CommandSpec, EngineError, PresetLibraries, PrintConfig, Result, SupportPreset, SupportSettings, cmd};
+use crate::{Brace, BraceParams, CommandSpec, EngineError, PresetId, PresetLibraries, PrintConfig, Result, SupportSettings, cmd};
 
 /// How far from the origin a model may be moved or grown, in millimetres: well past any build
 /// plate, and still exact enough in the f32 the mesh is stored in.
@@ -116,6 +116,9 @@ pub struct Support {
     /// For a branch, the support whose head its tip runs straight to, sharing that support's body:
     /// never itself a branch, and always one before it in [`Scene::supports`].
     pub parent: Option<u64>,
+    /// The preset that sizes it ([`SupportSettings::preset`]): a branch's is always its parent's,
+    /// as they share one body.
+    pub preset: PresetId,
     /// The same in the model's own coordinates: what the tip keeps as the model is placed.
     local_tip: Vec3,
     local_normal: Vec3,
@@ -355,11 +358,11 @@ impl Scene {
     }
     /// The scene without its hidden models and their supports, as [`Scene::remove_models`]
     /// leaves it: what is sliced.
-    pub(crate) fn shown(&self, preset: &SupportPreset) -> Scene {
+    pub(crate) fn shown(&self, settings: &SupportSettings) -> Scene {
         let mut out = self.clone();
         let hidden = self.hidden_models();
         if !hidden.is_empty() {
-            out.remove_models(|id| hidden.contains(&id), preset);
+            out.remove_models(|id| hidden.contains(&id), settings);
         }
         out
     }
@@ -471,13 +474,16 @@ impl Scene {
         self.bump();
         Ok(())
     }
-    /// A tip at scene point `tip` with scene normal `normal` on `model`, which must exist; when
-    /// `parent` is given, which must exist too, a branch sharing its body (a branch of a branch
-    /// shares the same one).
-    pub(crate) fn add_support(&mut self, model: u64, tip: Vec3, normal: Vec3, parent: Option<u64>) -> Result<u64> {
-        let parent = match parent {
-            Some(p) => Some(self.root_of(p).ok_or_else(|| EngineError::BadParams(format!("no support {p}")))?),
-            None => None,
+    /// A tip at scene point `tip` with scene normal `normal` on `model`, which must exist,
+    /// following `preset`; when `parent` is given, which must exist too, a branch sharing its body
+    /// (a branch of a branch shares the same one) and following its preset instead.
+    pub(crate) fn add_support(&mut self, model: u64, tip: Vec3, normal: Vec3, parent: Option<u64>, preset: PresetId) -> Result<u64> {
+        let (parent, preset) = match parent {
+            Some(p) => {
+                let root = self.root_of(p).ok_or_else(|| EngineError::BadParams(format!("no support {p}")))?;
+                (Some(root), self.supports.iter().find(|s| s.id == root).map_or(preset, |s| s.preset))
+            }
+            None => (None, preset),
         };
         let m = self.model(model).ok_or_else(|| EngineError::BadParams(format!("no model {model}")))?;
         let inv = m.transform.inverse().ok_or_else(|| EngineError::Failed(format!("model {model} is degenerate")))?;
@@ -485,8 +491,27 @@ impl Scene {
         let local_normal = inv.normal(normal).unwrap_or(normal);
         self.next_support_id += 1;
         self.bump();
-        self.supports.push(Support { id: self.next_support_id, model, tip, normal, corners: None, parent, local_tip, local_normal });
+        self.supports.push(Support { id: self.next_support_id, model, tip, normal, corners: None, parent, preset, local_tip, local_normal });
         Ok(self.next_support_id)
+    }
+    /// Make supports `ids`, with every support sharing a body with one of them, follow `preset`.
+    /// The supports that changed, in scene order; none changing makes no step. All or nothing: an
+    /// unknown support changes nothing.
+    pub(crate) fn assign_preset(&mut self, ids: &[u64], preset: PresetId) -> Result<Vec<u64>> {
+        let mut roots = BTreeSet::new();
+        for id in ids {
+            roots.insert(self.root_of(*id).ok_or_else(|| EngineError::BadParams(format!("no support {id}")))?);
+        }
+        let root_of = |s: &Support| s.parent.unwrap_or(s.id);
+        let changed: Vec<u64> = self.supports.iter().filter(|s| roots.contains(&root_of(s)) && s.preset != preset).map(|s| s.id).collect();
+        if changed.is_empty() {
+            return Ok(changed);
+        }
+        for s in self.supports.iter_mut().filter(|s| changed.contains(&s.id)) {
+            s.preset = preset;
+        }
+        self.bump();
+        Ok(changed)
     }
     /// Put support `id`'s tip at scene point `tip` with scene normal `normal` on `model`, which
     /// may be another model than its own. Its placed corners and its branches stay.
@@ -532,9 +557,9 @@ impl Scene {
         Ok(())
     }
     /// Remove these models and their supports, as [`Scene::remove_supports`]; whether any model went.
-    pub(crate) fn remove_models(&mut self, gone: impl Fn(u64) -> bool, preset: &SupportPreset) -> bool {
+    pub(crate) fn remove_models(&mut self, gone: impl Fn(u64) -> bool, settings: &SupportSettings) -> bool {
         let before = self.models.len();
-        self.drop_supports(|s| gone(s.model), preset);
+        self.drop_supports(|s| gone(s.model), settings);
         self.models.retain(|m| !gone(m.id));
         self.prune_selection();
         // Removing nothing must not bump: it would make an empty undo step.
@@ -545,11 +570,11 @@ impl Scene {
         removed
     }
     /// Remove these tips. A body goes with its last tip: when a support goes and some of its
-    /// branches stay, the first of them takes its body, as placed corners under `preset`, and the
+    /// branches stay, the first of them takes its body, as placed corners under its preset, and the
     /// others branch from it.
-    pub(crate) fn remove_supports(&mut self, ids: &[u64], preset: &SupportPreset) {
+    pub(crate) fn remove_supports(&mut self, ids: &[u64], settings: &SupportSettings) {
         let before = self.supports.len();
-        self.drop_supports(|s| ids.contains(&s.id), preset);
+        self.drop_supports(|s| ids.contains(&s.id), settings);
         self.prune_selection();
         if self.supports.len() != before {
             self.bump();
@@ -640,7 +665,7 @@ impl Scene {
         self.selected_braces.retain(|id| braces.iter().any(|b| b.id == *id));
     }
     /// What a project file keeps: each model's mesh, name, placement, slicing settings and label, each support's tip and
-    /// normal on its model and placed corners, and the braces. Not the lift (a model setting), ids
+    /// normal on its model, placed corners and preset, and the braces. Not the lift (a model setting), ids
     /// or the selection.
     pub fn project(&self) -> Project {
         self.project_of(|_| true)
@@ -673,7 +698,14 @@ impl Scene {
                 },
             };
             kept_supports.push(s.id);
-            supports.push(ProjectSupport { model, tip: s.local_tip, normal: s.local_normal, corners: s.corners.clone(), parent });
+            supports.push(ProjectSupport {
+                model,
+                tip: s.local_tip,
+                normal: s.local_normal,
+                corners: s.corners.clone(),
+                parent,
+                preset: Some(s.preset.id().into()),
+            });
         }
         let index = |id: u64| kept_supports.iter().position(|k| *k == id);
         let braces = self
@@ -696,20 +728,21 @@ impl Scene {
     }
     /// Become the project `p`: everything in the scene goes, its models and
     /// supports come in with new ids, unlifted, exactly where they were saved. The lift height
-    /// stays. Fails, half done, on a placement or support the scene would refuse: the caller puts
-    /// the scene back, as [`Session::execute`] does.
-    pub(crate) fn adopt(&mut self, p: Project) -> Result<()> {
+    /// stays. A support the file names no preset for (one saved before supports had their own)
+    /// follows `legacy`. Fails, half done, on a placement or support the scene would refuse: the
+    /// caller puts the scene back, as [`Session::execute`] does.
+    pub(crate) fn adopt(&mut self, p: Project, legacy: PresetId) -> Result<()> {
         self.models.clear();
         self.supports.clear();
         self.braces.clear();
         self.prune_selection();
         self.bump();
-        self.append(p).map(|_| ())
+        self.append(p, legacy).map(|_| ())
     }
     /// Add the project `p`'s models and supports beside what is there, with new ids, unlifted,
     /// exactly where they were saved; returns the new models' ids in `p`'s order. Fails half done,
-    /// as [`Scene::adopt`].
-    pub(crate) fn append(&mut self, p: Project) -> Result<Vec<u64>> {
+    /// as [`Scene::adopt`], whose `legacy` this takes too.
+    pub(crate) fn append(&mut self, p: Project, legacy: PresetId) -> Result<Vec<u64>> {
         let mut ids = Vec::with_capacity(p.models.len());
         for pm in p.models {
             pm.slicing.validate().map_err(|e| EngineError::Failed(format!("model {}: {e}", pm.name)))?;
@@ -732,12 +765,17 @@ impl Scene {
         let mut support_ids: Vec<u64> = Vec::with_capacity(p.supports.len());
         for ps in p.supports {
             let bad = |why: &str| EngineError::Failed(format!("a support in the file {why}"));
+            let preset = match &ps.preset {
+                None => legacy,
+                Some(name) => PresetId::parse(name).ok_or_else(|| bad("names no support preset"))?,
+            };
             // Only an earlier support: `resin_io` checks that too, but a project need not come from a file.
-            let parent = match ps.parent {
-                None => None,
+            let (parent, preset) = match ps.parent {
+                None => (None, preset),
                 Some(i) => {
                     let p = support_ids.get(i).copied().ok_or_else(|| bad("branches from no support before it"))?;
-                    Some(self.root_of(p).ok_or_else(|| bad("branches from no support before it"))?)
+                    let root = self.root_of(p).ok_or_else(|| bad("branches from no support before it"))?;
+                    (Some(root), self.supports.iter().find(|s| s.id == root).map_or(preset, |s| s.preset))
                 }
             };
             let model = *ids.get(ps.model).ok_or_else(|| bad("names no model"))?;
@@ -757,6 +795,7 @@ impl Scene {
                 normal,
                 corners: ps.corners,
                 parent,
+                preset,
                 local_tip: ps.tip,
                 local_normal,
             });
@@ -797,12 +836,12 @@ impl Scene {
         }
     }
     /// [`Scene::remove_supports`] for the supports `gone` takes, without the bump.
-    fn drop_supports(&mut self, gone: impl Fn(&Support) -> bool, preset: &SupportPreset) {
+    fn drop_supports(&mut self, gone: impl Fn(&Support) -> bool, settings: &SupportSettings) {
         let mut heirs: Vec<(u64, u64, Vec<Vec3>)> = Vec::new();
         for root in self.supports.iter().filter(|s| s.parent.is_none() && gone(s)) {
             // The first in order: it comes before the other branches, as a parent must.
             if let Some(heir) = self.supports.iter().find(|b| b.parent == Some(root.id) && !gone(b)) {
-                heirs.push((root.id, heir.id, crate::route::placed_corners(self, root, preset)));
+                heirs.push((root.id, heir.id, crate::route::placed_corners(self, root, &settings.of(root))));
             }
         }
         for (root, heir, corners) in heirs {

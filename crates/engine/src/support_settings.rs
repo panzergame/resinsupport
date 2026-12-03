@@ -2,8 +2,10 @@
 // Apache-2.0), crates/ui-egui/src/hole_presets.rs at 4bdffef0; see ATTRIBUTION.md.
 
 //! The settings for manually placed supports: three presets (Light, Medium, Heavy), each sizing
-//! a support's tip, body, base and raft, and which one is in use. They live on the session beside
-//! the camera, outside the scene, so changing them is never an undo step.
+//! a support's tip, body and base, which one new supports take, and the one raft every support
+//! stands on. They live on the session beside the camera, outside the scene, so changing them is
+//! never an undo step; which preset each support follows is the scene's
+//! ([`crate::Support::preset`]), so editing a preset changes every support that follows it.
 //!
 //! The ranges and the cross-field rules are in one place, [`SupportPreset::validate`]: the
 //! `support.*` commands and the stored preferences go through them alike. Stored settings are read
@@ -42,28 +44,29 @@ impl PresetId {
         PresetId::ALL.into_iter().find(|p| p.id() == s)
     }
 
-    /// The built-in values: what Restore defaults puts back.
+    /// The built-in sizes, on the default raft: what Restore defaults puts back.
     pub fn defaults(self) -> SupportPreset {
-        let (contact, penetration, length, upper, body, segments, base, base_h, raft, margin, merge) = match self {
-            PresetId::Light => (0.25, 0.1, 1.5, 0.5, 0.7, 8, 3.0, 0.6, 0.6, 1.5, 4.0),
-            PresetId::Medium => (0.35, 0.15, 2.0, 0.7, 1.0, 12, 4.2, 0.8, 1.0, 2.0, 5.0),
-            PresetId::Heavy => (0.5, 0.25, 2.6, 1.0, 1.4, 16, 5.6, 1.0, 1.4, 2.5, 6.0),
+        let (contact, penetration, length, upper, body, segments, base, base_h) = match self {
+            PresetId::Light => (0.25, 0.1, 1.5, 0.5, 0.7, 8, 3.0, 0.6),
+            PresetId::Medium => (0.35, 0.15, 2.0, 0.7, 1.0, 12, 4.2, 0.8),
+            PresetId::Heavy => (0.5, 0.25, 2.6, 1.0, 1.4, 16, 5.6, 1.0),
         };
         SupportPreset {
             tip: Tip { contact_shape: ContactShape::Cone, contact_diameter: contact, penetration, length, upper_diameter: upper, max_angle: 80.0 },
             body: Body { shape: BodyShape::Cylinder, diameter: body, max_angle: 40.0, clearance: 0.5, segments },
             base: Base { diameter: base, height: base_h },
-            raft: Raft {
-                enabled: true,
-                thickness: raft,
-                margin,
-                merge_distance: merge,
-                edge: RaftEdge::Chamfer,
-                edge_angle: 45.0,
-                rim_height: 0.0,
-                rim_width: 1.0,
-            },
+            raft: Raft::default(),
         }
+    }
+
+    /// The raft this preset had when each preset had one: what settings stored then read as.
+    fn legacy_raft(self) -> Raft {
+        let (thickness, margin, merge_distance) = match self {
+            PresetId::Light => (0.6, 1.5, 4.0),
+            PresetId::Medium => (1.0, 2.0, 5.0),
+            PresetId::Heavy => (1.4, 2.5, 6.0),
+        };
+        Raft { thickness, margin, merge_distance, ..Raft::default() }
     }
 }
 
@@ -176,6 +179,21 @@ pub struct Raft {
     pub rim_width: f64,
 }
 
+impl Default for Raft {
+    fn default() -> Self {
+        Raft {
+            enabled: true,
+            thickness: 1.0,
+            margin: 2.0,
+            merge_distance: 5.0,
+            edge: RaftEdge::Chamfer,
+            edge_angle: 45.0,
+            rim_height: 0.0,
+            rim_width: 1.0,
+        }
+    }
+}
+
 impl Raft {
     /// How far the edge moves out per millimetre down: [`resin_geom::RaftProfile::slope`]. An
     /// undercut reaches in no further than the margin, steeper than its angle if need be: past
@@ -190,6 +208,8 @@ impl Raft {
     }
 }
 
+/// What a support is built with: its preset's sizes on the shared raft
+/// ([`SupportSettings::preset`]).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct SupportPreset {
     pub tip: Tip,
@@ -198,7 +218,23 @@ pub struct SupportPreset {
     pub raft: Raft,
 }
 
+/// What one preset sizes. The raft is no preset's: every support stands on the same one.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct PresetSizes {
+    pub tip: Tip,
+    pub body: Body,
+    pub base: Base,
+}
+
 impl SupportPreset {
+    pub fn sizes(&self) -> PresetSizes {
+        PresetSizes { tip: self.tip, body: self.body, base: self.base }
+    }
+
+    fn on(sizes: PresetSizes, raft: Raft) -> SupportPreset {
+        SupportPreset { tip: sizes.tip, body: sizes.body, base: sizes.base, raft }
+    }
+
     /// Where the bases stand: on the raft, or on the plate without one.
     pub fn foot_z(&self) -> f64 {
         if self.raft.enabled { self.raft.thickness } else { 0.0 }
@@ -343,7 +379,8 @@ impl SupportPreset {
     /// its default and is named in `problems` (`light.tip.length`); a preset whose fields read
     /// but don't fit together falls back whole.
     fn from_stored(id: PresetId, v: &Value, problems: &mut Vec<String>) -> SupportPreset {
-        let mut p = id.defaults();
+        let defaults = SupportPreset { raft: id.legacy_raft(), ..id.defaults() };
+        let mut p = defaults;
         let Some(o) = v.as_object() else {
             problems.push(id.id().into());
             return p;
@@ -363,34 +400,56 @@ impl SupportPreset {
         }
         if p.validate().is_err() {
             problems.push(id.id().into());
-            return id.defaults();
+            return defaults;
         }
         p
     }
 }
 
-/// The three presets and which one is in use.
+/// A stored raft, read field by field over the default as [`SupportPreset::from_stored`] reads a
+/// preset; problems are named `raft.<key>`.
+fn raft_from_stored(v: &Value, problems: &mut Vec<String>) -> Raft {
+    let mut p = PresetId::Medium.defaults();
+    let Some(fields) = v.as_object() else {
+        problems.push("raft".into());
+        return p.raft;
+    };
+    for (key, value) in fields.iter().take(64) {
+        if let Err(FieldError::Bad(_)) = p.set("raft", key, value) {
+            problems.push(format!("raft.{key}"));
+        }
+    }
+    if p.validate().is_err() {
+        problems.push("raft".into());
+        return Raft::default();
+    }
+    p.raft
+}
+
+/// The three presets, the one new supports take and the edits go to, and the raft.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct SupportSettings {
     pub active: PresetId,
-    pub light: SupportPreset,
-    pub medium: SupportPreset,
-    pub heavy: SupportPreset,
+    pub light: PresetSizes,
+    pub medium: PresetSizes,
+    pub heavy: PresetSizes,
+    pub raft: Raft,
 }
 
 impl Default for SupportSettings {
     fn default() -> Self {
         SupportSettings {
             active: PresetId::default(),
-            light: PresetId::Light.defaults(),
-            medium: PresetId::Medium.defaults(),
-            heavy: PresetId::Heavy.defaults(),
+            light: PresetId::Light.defaults().sizes(),
+            medium: PresetId::Medium.defaults().sizes(),
+            heavy: PresetId::Heavy.defaults().sizes(),
+            raft: Raft::default(),
         }
     }
 }
 
 impl SupportSettings {
-    pub fn preset(&self, id: PresetId) -> &SupportPreset {
+    pub fn sizes(&self, id: PresetId) -> &PresetSizes {
         match id {
             PresetId::Light => &self.light,
             PresetId::Medium => &self.medium,
@@ -398,7 +457,7 @@ impl SupportSettings {
         }
     }
 
-    fn preset_mut(&mut self, id: PresetId) -> &mut SupportPreset {
+    fn sizes_mut(&mut self, id: PresetId) -> &mut PresetSizes {
         match id {
             PresetId::Light => &mut self.light,
             PresetId::Medium => &mut self.medium,
@@ -406,9 +465,41 @@ impl SupportSettings {
         }
     }
 
-    /// The preset in use.
-    pub fn current(&self) -> &SupportPreset {
+    /// What a support following preset `id` is built with.
+    pub fn preset(&self, id: PresetId) -> SupportPreset {
+        SupportPreset::on(*self.sizes(id), self.raft)
+    }
+
+    /// The preset in use: what new supports take.
+    pub fn current(&self) -> SupportPreset {
         self.preset(self.active)
+    }
+
+    /// What support `s` is built with.
+    pub fn of(&self, s: &crate::Support) -> SupportPreset {
+        self.preset(s.preset)
+    }
+
+    /// Of `ids`, the preset whose `key` is largest; the one in use when there is none. What a
+    /// thing shared by supports of several presets is sized by: a raft by their widest base, a
+    /// brace by its thicker body.
+    fn widest(&self, ids: impl IntoIterator<Item = PresetId>, key: fn(&SupportPreset) -> f64) -> SupportPreset {
+        ids.into_iter().map(|id| self.preset(id)).max_by(|a, b| key(a).total_cmp(&key(b))).unwrap_or_else(|| self.current())
+    }
+
+    /// What a raft under supports following `ids` is sized by: their widest base.
+    pub fn raft_preset(&self, ids: impl IntoIterator<Item = PresetId>) -> SupportPreset {
+        self.widest(ids, |p| p.base.diameter)
+    }
+
+    /// What a brace between supports following `a` and `b` is sized by: the thicker body.
+    pub fn brace_preset(&self, a: PresetId, b: PresetId) -> SupportPreset {
+        self.widest([a, b], |p| p.body.diameter)
+    }
+
+    /// Everything but which preset is in use: what supports already placed are built from.
+    pub fn built(&self) -> SupportSettings {
+        SupportSettings { active: PresetId::default(), ..*self }
     }
 
     /// The rules the commands and the stored preferences share.
@@ -437,7 +528,7 @@ impl SupportSettings {
             next.active = active;
         }
         let target = preset_param(p, "preset")?.unwrap_or(next.active);
-        let preset = next.preset_mut(target);
+        let mut preset = next.preset(target);
         for group in GROUPS {
             match o.get(group) {
                 None | Some(Value::Null) => {}
@@ -452,19 +543,27 @@ impl SupportSettings {
                 Some(_) => return Err(EngineError::BadParams(format!("`{group}` must be an object of settings"))),
             }
         }
+        *next.sizes_mut(target) = preset.sizes();
+        next.raft = preset.raft;
         next.validate()?;
         *self = next;
         Ok(())
     }
 
-    /// Put preset `id` back to its built-in values.
+    /// Put preset `id`'s sizes back to their built-in values.
     pub(crate) fn reset(&mut self, id: PresetId) {
-        *self.preset_mut(id) = id.defaults();
+        *self.sizes_mut(id) = id.defaults().sizes();
+    }
+
+    /// Put the raft back to its built-in values.
+    pub(crate) fn reset_raft(&mut self) {
+        self.raft = Raft::default();
     }
 
     /// Settings read leniently from storage, and what could not be read (`active`,
-    /// `light.tip.length`, `heavy` for a whole preset), which fell back to defaults. Unknown keys
-    /// are ignored.
+    /// `light.tip.length`, `heavy` for a whole preset, `raft.thickness`), which fell back to
+    /// defaults. Unknown keys are ignored. Settings stored when each preset had its own raft have
+    /// no `raft`: they take the raft of the preset that was in use, which is what was built.
     pub fn from_stored(v: &Value) -> (SupportSettings, Vec<String>) {
         let mut s = SupportSettings::default();
         let mut problems = Vec::new();
@@ -480,10 +579,18 @@ impl SupportSettings {
                 None => problems.push("active".into()),
             }
         }
+        s.raft = s.active.legacy_raft();
         for id in PresetId::ALL {
             if let Some(pv) = o.get(id.id()) {
-                *s.preset_mut(id) = SupportPreset::from_stored(id, pv, &mut problems);
+                let p = SupportPreset::from_stored(id, pv, &mut problems);
+                *s.sizes_mut(id) = p.sizes();
+                if id == s.active {
+                    s.raft = p.raft;
+                }
             }
+        }
+        if let Some(raft) = o.get("raft") {
+            s.raft = raft_from_stored(raft, &mut problems);
         }
         (s, problems)
     }

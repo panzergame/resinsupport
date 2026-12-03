@@ -133,7 +133,7 @@ pub(crate) fn frame(app: &mut ResinApp, ctx: &egui::Context, rect: Rect, tokens:
     overlay.lines.extend(line);
     let struts: Vec<Line> = support_brace::preview_struts(app).map(|(a, b)| Line { a, b, color: linear(tokens.support_preview) }).collect();
     overlay.lines.extend(struts.iter().copied());
-    let preset = *app.session.support_settings().current();
+    let preset = *app.session.support_settings();
     if app.routes.update(&app.session.scene, &preset) || app.routes.raft_pending() {
         ctx.request_repaint();
     }
@@ -204,7 +204,7 @@ pub(crate) fn frame(app: &mut ResinApp, ctx: &egui::Context, rect: Rect, tokens:
 /// supports, every model in its plain colour, without the grid, the plate's outline, the
 /// selection or any handle.
 pub(crate) fn preview_frame(app: &mut ResinApp, tokens: &Tokens, aspect: f64) -> ViewFrame {
-    let preset = *app.session.support_settings().current();
+    let preset = *app.session.support_settings();
     app.routes.update(&app.session.scene, &preset);
     app.routes.wait_raft();
     let support_mesh = app.routes.mesh(&app.session.scene, &preset, Selection::None, None);

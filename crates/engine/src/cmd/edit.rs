@@ -55,7 +55,7 @@ pub(crate) fn paste(s: &mut Session, _: &Value) -> Result<Value> {
 /// Add `clip`'s models and supports, shown, arranged on the plate around the other models at the
 /// height they were copied at, and select them: what `edit.paste` and `model.duplicate` do.
 pub(super) fn add_copies(s: &mut Session, clip: Clipboard) -> Result<Value> {
-    let ids = s.scene.append(clip.project)?;
+    let ids = s.scene.append(clip.project, s.support_settings.active)?;
     let lifted: Vec<_> = ids.iter().zip(&clip.lifted).filter_map(|(&id, &l)| s.scene.model(id).map(|m| (id, m.placement, Some(l)))).collect();
     s.scene.place(&lifted)?;
     s.scene.set_hidden(&ids, false)?;

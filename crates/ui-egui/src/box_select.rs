@@ -230,7 +230,7 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
         app.run("model.move", json!({ "ids": [b], "by": [30, 0, 0] })).unwrap();
         let tip = app.run("support.add", json!({ "model": a, "point": [2, 2, 5], "normal": [0, 0, -1] })).unwrap()["id"].as_u64().unwrap();
-        let preset = *app.session.support_settings().current();
+        let preset = *app.session.support_settings();
         while app.routes.update(&app.session.scene, &preset) {}
         let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0));
         app.run("view.standard", json!({ "view": "top" })).unwrap();

@@ -3,7 +3,7 @@
 // (`label_column`, `label_gap`) and crates/ui-kit/src/text.rs (`paint_text`) at a34756830; see
 // ATTRIBUTION.md. Reduced: no fixed or growing
 // label grids, preferences search, help icons, label scrubbing, indented labels or scenario
-// handles. `value_row`, `action_row` and `hint` are ResinSupport's.
+// handles. `value_row`, `action_row`, `wide_button` and `hint` are ResinSupport's.
 
 //! A card body's form: a label column and a control column that every row of the card shares.
 
@@ -196,6 +196,15 @@ pub fn action_row(ui: &mut Ui, t: &Tokens, label: &str) -> Response {
         super::mark(ui.layer_id(), "button", response.rect, label);
         response
     })
+}
+
+/// A button across the whole form, label column too, under the full-width control it acts with
+/// (Assign under the preset strip); dimmed and inert when not `enabled`. Its response, for its
+/// click.
+pub fn wide_button(ui: &mut Ui, label: &str, enabled: bool) -> Response {
+    let response = ui.add_enabled(enabled, egui::Button::new(label).min_size(vec2(ui.available_width(), CONTROL_HEIGHT)));
+    super::mark(ui.layer_id(), "button", response.rect, label);
+    response
 }
 
 /// What a [`status_line`] says.
