@@ -590,15 +590,25 @@ fn boxes(list: &[([f64; 3], [f64; 3])]) -> resin_geom::Mesh {
 }
 
 /// Every body segment and the base keep the clearance from every triangle, measured without
-/// the index; no segment leans past the limit; the foot is on the plate.
+/// the index; no segment leans past the limit; the foot is on the plate. The body's first
+/// `body_r` below the head keeps the tip's clearance, the rest the body's.
 fn check_route(s: &Session, r: &crate::Route) {
     let p = s.support_settings().current();
     let tris: Vec<[Vec3; 3]> =
         s.scene.models().iter().flat_map(|m| m.mesh.triangles.iter().map(|t| t.map(|c| m.transform.point(Vec3::from(c))))).collect();
     let near = |a: Vec3, b: Vec3| tris.iter().map(|t| resin_geom::segment_triangle_distance(a, b, *t)).fold(f64::INFINITY, f64::min);
     let body_r = p.body.diameter / 2.0 + p.body.clearance;
+    let neck_r = p.body.diameter / 2.0 + p.tip.clearance;
+    // Test change: the body's whole length kept `body_r` before the tip had a clearance of its
+    // own. With `tip.clearance == body.clearance` (every test but the neck's) that is still so.
+    let mut along = 0.0;
     for w in r.body.windows(2) {
-        assert!(near(w[0], w[1]) >= body_r - 1e-9, "{:?} comes within {} of a model", w, near(w[0], w[1]));
+        let len = w[0].dist(w[1]);
+        let cut = (body_r - along).clamp(0.0, len);
+        let m = w[0] + (w[1] - w[0]) * if len > 0.0 { cut / len } else { 0.0 };
+        assert!(near(w[0], m) >= neck_r.min(body_r) - 1e-9, "{:?} comes within {} of a model below the head", w, near(w[0], m));
+        assert!(near(m, w[1]) >= body_r - 1e-9, "{:?} comes within {} of a model", w, near(m, w[1]));
+        along += len;
         let lean = (w[0] - w[1]).normalized().unwrap().dot(Vec3::Z).acos().to_degrees();
         assert!(lean <= p.body.max_angle + 1e-6, "{lean}° leans past the limit");
     }
@@ -929,6 +939,43 @@ fn a_support_bends_round_what_is_below_it() {
     check_route(&s, wide);
     let out = |r: &crate::Route| Vec3::new(r.body[2].x - 10.0, r.body[2].y - 10.0, 0.0).len();
     assert!(out(wide) > out(r));
+}
+
+/// A head beside a lip: Medium's 2 mm tip from the slab's underside at z 10 puts its head at
+/// (10, 10, 8), and the lip's lower edge at x 10.8, z 8.5 is sqrt(0.8² + 0.5²) = 0.94 mm from it,
+/// inside the body's 0.5 + 0.5 mm. Every body starts at the head, so none keeps that clearance.
+/// With a 0.3 mm tip clearance the first 1 mm below the head need only keep 0.8 mm; past it the
+/// drop is sqrt(0.8² + 1.5²) = 1.7 mm from the lip, so it goes straight down.
+#[test]
+fn a_tip_clearance_lets_a_head_beside_a_lip_start_its_body() {
+    let mut s = Session::new();
+    let m = s.scene.add("lip".into(), boxes(&[([0.0, 0.0, 10.0], [20.0, 20.0, 12.0]), ([10.8, 0.0, 8.5], [12.0, 20.0, 10.0])]));
+    s.execute("support.add", &json!({ "model": m, "point": [10, 10, 10], "normal": [0, 0, -1] })).unwrap();
+    assert!(!routes(&s)[0].reachable());
+    s.execute("support.configure", &json!({ "tip": { "clearance": 0.3 } })).unwrap();
+    let r = &routes(&s)[0];
+    assert_eq!(r.body, vec![Vec3::new(10.0, 10.0, 8.0), Vec3::new(10.0, 10.0, 0.0)]);
+    check_route(&s, r);
+    // A corner placed by hand is checked the same way.
+    let joint = json!({ "joints": [{ "support": s.scene.supports()[0].id, "joint": 0, "position": [10, 10, 8] }] });
+    s.execute("support.place_joints", &joint).unwrap();
+    assert!(s.scene.supports()[0].corners.is_some());
+    assert!(!routes(&s)[0].fault);
+    s.execute("support.configure", &json!({ "tip": { "clearance": 0.5 } })).unwrap();
+    assert!(routes(&s)[0].fault);
+}
+
+/// Settings stored before the tip had a clearance read with the body's, which was then kept up
+/// to the head: their routes stay as they were.
+#[test]
+fn settings_stored_without_a_tip_clearance_take_the_body_s() {
+    use crate::{PresetId, SupportSettings};
+    let (s, problems) =
+        SupportSettings::from_stored(&json!({ "medium": { "body": { "clearance": 1.2 } }, "light": { "tip": { "clearance": 0.1 } } }));
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!((s.medium.tip.clearance, s.medium.body.clearance), (1.2, 1.2));
+    assert_eq!((s.light.tip.clearance, s.light.body.clearance), (0.1, 0.5));
+    assert_eq!(s.heavy, PresetId::Heavy.defaults().sizes());
 }
 
 #[test]

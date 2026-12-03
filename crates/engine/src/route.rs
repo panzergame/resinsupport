@@ -1,6 +1,8 @@
 //! A support's path from its tip to the build plate. The support touches a model only at its
 //! tip: the body and the base keep `body.clearance` from every model, and no part of the body
-//! leans more than `body.max_angle` from vertical. Supports may cross each other.
+//! leans more than `body.max_angle` from vertical. Supports may cross each other. The body's
+//! first stretch below the head, as long as its clearance radius, keeps `tip.clearance`
+//! instead, so a head beside a lip can still start a body that keeps the full clearance below.
 //!
 //! The idea is the support cone of Vanek, Galicia and Benes, "Clever Support" (SGP 2014): the
 //! places a straight strut from a point may go lie in a cone opening downwards from it, with the
@@ -82,6 +84,36 @@ impl<'a> Obstacles<'a> {
     }
 }
 
+/// The clearance a body keeps: `tip.clearance` for its first `length` below the head, which is
+/// as far as the head's own body clearance reaches, and `body.clearance` past it.
+struct Neck {
+    length: f64,
+    neck_r: f64,
+    body_r: f64,
+}
+
+impl Neck {
+    fn of(p: &SupportPreset) -> Neck {
+        let body_r = p.body.diameter / 2.0 + p.body.clearance;
+        Neck { length: body_r, neck_r: p.body.diameter / 2.0 + p.tip.clearance, body_r }
+    }
+
+    /// Whether body segment `a b`, starting `along` down the body from the head, keeps its clearance.
+    fn clear(&self, obs: &mut Obstacles, a: Vec3, b: Vec3, along: f64) -> bool {
+        let len = a.dist(b);
+        let cut = (self.length - along).min(len);
+        // The same radius on both sides of the cut is one capsule: one test, as before the neck.
+        if cut <= 0.0 || self.neck_r == self.body_r {
+            return obs.clear(a, b, self.body_r);
+        }
+        if cut >= len {
+            return obs.clear(a, b, self.neck_r);
+        }
+        let m = a + (b - a) * (cut / len);
+        obs.clear(a, m, self.neck_r) && obs.clear(m, b, self.body_r)
+    }
+}
+
 /// The tip's axis: the surface normal, turned towards straight down until it leans no more than
 /// `max_degrees` from it. `None` when no such axis leaves the surface (a face looking straight
 /// up, a normal that is not a direction).
@@ -132,21 +164,21 @@ pub fn route(scene: &Scene, s: &Support, p: &SupportPreset) -> Route {
         return out;
     }
     let mut obs = Obstacles { models: models.iter().filter_map(|m| Some((m, m.transform.inverse()?))).collect(), tests: 0 };
-    let body_r = p.body.diameter / 2.0 + p.body.clearance;
+    let neck = Neck::of(p);
     let base_r = p.base.diameter / 2.0 + p.body.clearance;
     let tip_clear = obs.clear(s.tip + axis * (p.tip.length * TIP_FREE), head, TOUCH);
-    // Straight down from `k` to the plate, with the base around the foot. The base is a short,
-    // wide cone; a capsule of its radius ending at its top holds it.
-    let drop = |obs: &mut Obstacles, k: Vec3| {
+    // Straight down from `k`, `along` down the body, to the plate, with the base around the foot.
+    // The base is a short, wide cone; a capsule of its radius ending at its top holds it.
+    let drop = |obs: &mut Obstacles, k: Vec3, along: f64| {
         let foot = Vec3::new(k.x, k.y, 0.0);
-        let clear = obs.clear(k, foot, body_r) && obs.clear(foot, foot + Vec3::Z * (base_top - base_r).max(0.0), base_r);
+        let clear = neck.clear(obs, k, foot, along) && obs.clear(foot, foot + Vec3::Z * (base_top - base_r).max(0.0), base_r);
         clear.then_some(foot)
     };
     if !tip_clear {
         out.tests = obs.tests;
         return out;
     }
-    if let Some(foot) = drop(&mut obs, head) {
+    if let Some(foot) = drop(&mut obs, head, 0.0) {
         out.body = vec![head, foot];
         out.tests = obs.tests;
         return out;
@@ -167,6 +199,7 @@ pub fn route(scene: &Scene, s: &Support, p: &SupportPreset) -> Route {
             let d = Vec3::new(sin * phi.cos(), sin * phi.sin(), -cos);
             let (mut prev, mut along) = (head, 0.0);
             while along < end {
+                let from = along;
                 along = (along + step).min(end);
                 let knee = head + d * along;
                 // The length grows along `d`: past the best so far, nothing further can win.
@@ -174,10 +207,10 @@ pub fn route(scene: &Scene, s: &Support, p: &SupportPreset) -> Route {
                 if best.is_some_and(|(c, ..)| length >= c) {
                     break;
                 }
-                if !obs.clear(prev, knee, body_r) {
+                if !neck.clear(&mut obs, prev, knee, from) {
                     break;
                 }
-                if let Some(foot) = drop(&mut obs, knee) {
+                if let Some(foot) = drop(&mut obs, knee, along) {
                     let cost = length * (1.0 + LEAN_COST * theta);
                     if best.is_none_or(|(c, ..)| cost < c) {
                         best = Some((cost, knee, foot));
@@ -232,7 +265,7 @@ fn placed(models: &[Model], s: &Support, corners: &[Vec3], p: &SupportPreset) ->
     out.head = head;
     out.body = corners.iter().copied().chain(std::iter::once(Vec3::new(last.x, last.y, 0.0))).collect();
     let mut obs = Obstacles { models: models.iter().filter_map(|m| Some((m, m.transform.inverse()?))).collect(), tests: 0 };
-    let body_r = p.body.diameter / 2.0 + p.body.clearance;
+    let neck = Neck::of(p);
     let base_r = p.base.diameter / 2.0 + p.body.clearance;
     let base_top = p.base_top();
     let steep = p.body.max_angle.to_radians().cos() - 1e-9;
@@ -242,10 +275,17 @@ fn placed(models: &[Model], s: &Support, corners: &[Vec3], p: &SupportPreset) ->
     });
     let foot = Vec3::new(last.x, last.y, 0.0);
     let clear = obs.clear(s.tip + out.axis * (s.tip.dist(head) * TIP_FREE), head, TOUCH)
-        && out.body.windows(2).all(|w| match w {
-            [a, b] => obs.clear(*a, *b, body_r),
-            _ => true,
-        })
+        && {
+            let mut along = 0.0;
+            out.body.windows(2).all(|w| match w {
+                [a, b] => {
+                    let ok = neck.clear(&mut obs, *a, *b, along);
+                    along += a.dist(*b);
+                    ok
+                }
+                _ => true,
+            })
+        }
         && obs.clear(foot, foot + Vec3::Z * (base_top - base_r).max(0.0), base_r);
     out.fault = !(leans_ok && clear && last.z > base_top);
     out.tests = obs.tests;

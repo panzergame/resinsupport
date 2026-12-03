@@ -452,6 +452,7 @@
   "supports.tab.body": "Body",
   "supports.tab.raft": "Raft",
   "supports.tab.tip": "Tip",
+  "supports.tip.clearance": "Tip clearance",
   "supports.tip.contact": "Contact diameter",
   "supports.tip.length": "Tip length",
   "supports.tip.max_angle": "Normal max tilt",

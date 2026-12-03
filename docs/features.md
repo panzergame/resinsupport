@@ -153,6 +153,7 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 ### Get a support down to the plate
 **As a** maker, **I want** every tip to get a body down to the plate that keeps clear of my models, **so that** I only have to choose where to touch the model.
 - Straight down, or with one knee no steeper than the preset's max tilt, keeping `body.clearance` from every model.
+- Just below the head the body keeps the tip's own clearance (`tip.clearance`), so a tip beside a lip or a step still gets a body: lower it on the card instead of the body's.
 - A tip with no valid path is kept and shown in a warning colour, never refused: I may still move the model.
 
 ### Edit a support's path
