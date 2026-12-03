@@ -6,7 +6,7 @@
 //! slicing tabs' one slicing preset row, the Resin tab's resin presets. While the user has no
 //! preset of the tab's kind, the row's Create preset is all the tab shows: the first preset is
 //! made from the kind's built-in settings, which is how a kind goes back to them. The plate's
-//! travel shows each phase's value side by side, fast then slow. Every edit runs
+//! travel shows each phase's value side by side, slow then fast. Every edit runs
 //! `print.configure` at once; the configuration is not an undo step, and `ResinApp::run` keeps it
 //! in the preferences. Shown for as long as the Slice edit mode lasts, and only then: nothing
 //! else opens or closes it.
@@ -358,7 +358,7 @@ enum Phase {
     Derived(fn(&Motion) -> f64),
 }
 
-/// A travel row: its fast phase's value and its slow phase's, under the Fast and Slow heading.
+/// A travel row: its slow phase's value and its fast phase's, under the Slow and Fast heading.
 struct Pair {
     label: &'static str,
     help: Option<&'static str>,
@@ -387,8 +387,8 @@ impl Pair {
     fn row(&self, ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig) {
         ui_kit::row(ui, t, i18n::tr(self.label), |ui| {
             let width = phase_width(ui);
-            self.phase(ui, width, c, self.fast, None);
             self.phase(ui, width, c, self.slow, self.slow_max);
+            self.phase(ui, width, c, self.fast, None);
         });
     }
 
@@ -471,7 +471,7 @@ const REGULAR_MOTION: &[Pair] = &[
 ];
 
 /// The phases' heading, in the order a [`Pair`] shows them.
-const PHASES: [&str; 2] = ["printing.motion.fast", "printing.motion.slow"];
+const PHASES: [&str; 2] = ["printing.motion.slow", "printing.motion.fast"];
 
 fn pairs(ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig, pairs: &[Pair]) {
     ui_kit::row(ui, t, "", |ui| {
