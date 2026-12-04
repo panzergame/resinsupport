@@ -697,6 +697,15 @@ fn joints_and_segments_are_selected_with_their_supports() {
     assert!(s.scene.selected_parts.iter().all(|(id, _)| json!(id) == b));
     s.execute("edit.undo", &json!({})).unwrap();
     assert_eq!(fingerprint(&s), before);
+    // With no ids, a selected part deletes its whole support, once however many of its parts
+    // are selected, as one step.
+    s.execute("support.select", &json!({ "parts": [{ "support": a, "segment": 0 }, { "support": a, "joint": 1 }] })).unwrap();
+    let (depth, before) = (s.undo_depth(), fingerprint(&s));
+    assert_eq!(s.execute("support.delete", &json!({})).unwrap()["removed"], json!([a]));
+    assert_eq!(s.undo_depth(), depth + 1);
+    assert!(s.scene.selected_parts.is_empty());
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(fingerprint(&s), before);
     s.execute("support.select", &json!({ "ids": [] })).unwrap();
     assert!(s.scene.selected.is_empty() && s.scene.selected_parts.is_empty());
 }
@@ -857,6 +866,14 @@ fn a_branch_is_a_straight_tip_to_its_parents_head() {
     s.execute("support.delete", &json!({ "ids": [a, b, c] })).unwrap();
     assert!(s.scene.supports().is_empty());
     s.execute("edit.undo", &json!({})).unwrap();
+    // A selected part of the body takes every tip on it, branches included, in one step.
+    s.execute("support.select", &json!({ "parts": [{ "support": a, "segment": 0 }] })).unwrap();
+    let (depth, before) = (s.undo_depth(), content(&s));
+    assert_eq!(s.execute("support.delete", &json!({})).unwrap()["removed"], json!([a, b, c]));
+    assert!(s.scene.supports().is_empty());
+    assert_eq!(s.undo_depth(), depth + 1);
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(content(&s), before);
     // Deleting the model under the original tip leaves the body to the branches on the other.
     s.execute("model.delete", &json!({ "id": wall })).unwrap();
     assert_eq!(s.scene.supports().iter().map(|t| (t.id, t.parent)).collect::<Vec<_>>(), vec![(b_id, None), (c_id, Some(b_id))]);

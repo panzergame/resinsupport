@@ -148,8 +148,9 @@ pub(crate) fn move_tip(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({}))
 }
 
-/// Supports `ids` and braces `braces`; with neither, the selected ones of both. A brace goes with
-/// either of its supports.
+/// Supports `ids` and braces `braces`; with neither, the selected ones of both and, for each
+/// selected part, its whole body: the support and every branch on it. A brace goes with either of
+/// its supports.
 pub(crate) fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     let (ids, braces) = (ids_param(p, "support")?, braces_param(p)?);
     if let Some(ids) = &ids {
@@ -159,7 +160,13 @@ pub(crate) fn delete(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(EngineError::BadParams(format!("no brace {bad}")));
     }
     let (ids, braces) = match (ids, braces) {
-        (None, None) => (s.scene.selected.iter().copied().collect(), s.scene.selected_braces.iter().copied().collect()),
+        (None, None) => {
+            let scene = &s.scene;
+            let roots: BTreeSet<u64> = scene.selected_parts.iter().filter_map(|(id, _)| scene.root_of(*id)).collect();
+            let bodies = scene.supports().iter().filter(|t| roots.contains(&t.id) || t.parent.is_some_and(|p| roots.contains(&p))).map(|t| t.id);
+            let ids: BTreeSet<u64> = scene.selected.iter().copied().chain(bodies).collect();
+            (ids.into_iter().collect(), scene.selected_braces.iter().copied().collect())
+        }
         (ids, braces) => (ids.unwrap_or_default(), braces.unwrap_or_default()),
     };
     let before: Vec<u64> = s.scene.supports().iter().map(|t| t.id).collect();

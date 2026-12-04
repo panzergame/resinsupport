@@ -160,6 +160,7 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 ### Edit a support's path
 **As a** maker, **I want** to select a support's joints and segments and drag them, **so that** I can route around a feature by hand.
 - Handles at the head and each knee, drawn over everything; move arrows on the selection.
+- Del on a selected joint or segment deletes its whole body: every tip on it, branches included, with its base and braces.
 - An edited support keeps its corners (only its tip follows the model); it is checked and flagged but never routed again.
 - Commands: `support.place_joints`, `support.reset_route`
 

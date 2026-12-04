@@ -854,7 +854,11 @@ impl ResinApp {
                 let ids: Vec<u64> = self.session.scene.selected_models.iter().copied().collect();
                 models_card::delete(self, ids);
             }
-            EditMode::Support if !self.session.scene.selected.is_empty() || !self.session.scene.selected_braces.is_empty() => {
+            EditMode::Support
+                if !self.session.scene.selected.is_empty()
+                    || !self.session.scene.selected_parts.is_empty()
+                    || !self.session.scene.selected_braces.is_empty() =>
+            {
                 if let Some(v) = self.run("support.delete", json!({})) {
                     let n = v["removed"].as_array().map_or(0, Vec::len);
                     let braces = v["removed_braces"].as_array().map_or(0, Vec::len);

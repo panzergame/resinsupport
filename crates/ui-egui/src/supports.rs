@@ -2,7 +2,7 @@
 //! would go, a left press places it, a left press on a placed tip selects the support, one
 //! on a body segment or a joint's handle selects that part (the base goes with the segment
 //! above it), one on a brace's strut the brace
-//! (Shift toggles), Delete removes the selected supports and braces; a drag from empty space selects with a box (`box_select`). A double press
+//! (Shift toggles), Delete removes the selected supports and braces and, for a selected part, every tip on its body; a drag from empty space selects with a box (`box_select`). A double press
 //! on a tip starts placing branches from that support's head: each press on a model's surface
 //! places a branch's tip (`support.add` with its `parent`) until Esc; meanwhile only the models'
 //! surface is picked, so a press over a support reaches the model behind it. A
