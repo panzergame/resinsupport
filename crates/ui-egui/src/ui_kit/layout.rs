@@ -202,7 +202,8 @@ pub fn action_row(ui: &mut Ui, t: &Tokens, label: &str) -> Response {
 /// (Assign under the preset strip); dimmed and inert when not `enabled`. Its response, for its
 /// click.
 pub fn wide_button(ui: &mut Ui, label: &str, enabled: bool) -> Response {
-    let response = ui.add_enabled(enabled, egui::Button::new(label).min_size(vec2(ui.available_width(), CONTROL_HEIGHT)));
+    // Sized, not a minimum size: the label is centred, as on the preset strip above it.
+    let response = ui.add_enabled_ui(enabled, |ui| ui.add_sized([ui.available_width(), CONTROL_HEIGHT], egui::Button::new(label))).inner;
     super::mark(ui.layer_id(), "button", response.rect, label);
     response
 }

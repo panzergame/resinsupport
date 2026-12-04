@@ -33,7 +33,7 @@ pub use fields::{
     choice_row, choice_row_help, dropdown, dropdown_item, dropdown_menu, multiline_text_field, number_field, number_fields, parse_number, slider,
     text_field,
 };
-pub use figure::{FigureField, FigureRow, FigureSlot, figure_height, figure_rows};
+pub use figure::{FigureCheck, FigureField, FigureSlot, MARKER_RADIUS, figure_grid, figure_marker};
 pub use layout::{StatusTone, action_row, caption, hint, row, scope, sized_row, status_line, value_row, warning_caption, wide_button};
 pub use list::{BrowserRow, BrowserRowResponse, RenameEnd, browser_row, rename_row};
 pub use menu::{MenuItem, menu_list, menu_separator};

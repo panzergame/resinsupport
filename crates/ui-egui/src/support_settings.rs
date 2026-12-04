@@ -1,6 +1,7 @@
 //! The support settings card, shown for as long as Support edition lasts: a tab per part of a
-//! support (Tip, Body, Base, Raft) beside a side view whose dimensions light up with their field,
-//! Restore defaults, the strip that picks the preset in use (the one edited, and the one new
+//! support (Tip, Body, Base, Raft) drawing its part close up, its dimensions numbered as the
+//! fields under it and lit with the field in use, then the part's constraints as rows, Restore
+//! defaults, the strip that picks the preset in use (the one edited, and the one new
 //! supports follow) and Assign, which makes the selected supports follow it. Every edit runs
 //! `support.configure` at once and resizes every support following the preset (the Raft tab:
 //! the one raft); settings are not undo steps, and `ResinApp::run` keeps them in the
@@ -13,7 +14,7 @@ use serde_json::{Value, json};
 use crate::theme::Tokens;
 use crate::theme::metrics::*;
 use crate::ui_kit::Tip as _;
-use crate::ui_kit::{self, Action, Buttons, Card, Confirm, FigureField, FigureRow, FigureSlot};
+use crate::ui_kit::{self, Action, Buttons, Card, Confirm, FigureCheck, FigureField, FigureSlot};
 use crate::{EditMode, ResinApp, i18n};
 
 /// The card's tabs: the catalog ids of their names, in order.
@@ -33,8 +34,6 @@ pub fn preset_label(id: PresetId) -> &'static str {
 
 pub(crate) const CARD_ID: &str = "support_settings";
 const CONFIRM_ID: &str = "support_settings_reset";
-/// The side view is as tall on every tab as on Tip, the tab with most dimensions.
-const TIP_DIMENSIONS: usize = 4;
 
 /// Run `support.configure` with `params`: what every field of the card does.
 pub(crate) fn configure(app: &mut ResinApp, params: Value) {
@@ -83,7 +82,7 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
             BASE => base_rows(ui, &t, &mut p),
             _ => raft_rows(ui, &t, &mut p),
         }
-        if ui_kit::action_row(ui, &t, i18n::tr("ui.restore_defaults")).clicked() {
+        if ui_kit::wide_button(ui, i18n::tr("ui.restore_defaults"), true).clicked() {
             reset = true;
         }
         ui_kit::hint(ui, &t, i18n::tr("supports.preset"));
@@ -218,29 +217,29 @@ fn body_name(s: BodyShape) -> (&'static str, &'static str) {
     }
 }
 
+/// The figures' heights: each tab draws its part close up, as tall as it needs.
+const TIP_FIGURE: f32 = 136.0;
+const BODY_FIGURE: f32 = 124.0;
+const BASE_FIGURE: f32 = 137.0;
+const RAFT_FIGURE: f32 = 128.0;
+
 fn tip_rows(ui: &mut egui::Ui, t: &Tokens, p: &mut SupportPreset) {
     let shown = *p;
     let tip = &mut p.tip;
-    ui_kit::figure_rows(
+    // In the figure's order, top down.
+    ui_kit::figure_grid(
         ui,
         t,
         "tip",
-        ui_kit::figure_height(TIP_DIMENSIONS),
+        TIP_FIGURE,
+        None,
         &mut [
-            field("supports.tip.contact", &mut tip.contact_diameter, "tip", "contact_diameter", " mm").into(),
-            field("supports.tip.length", &mut tip.length, "tip", "length", " mm").into(),
-            field("supports.tip.upper", &mut tip.upper_diameter, "tip", "upper_diameter", " mm").into(),
-            field("supports.tip.penetration", &mut tip.penetration, "tip", "penetration", " mm").into(),
+            field("supports.tip.contact", &mut tip.contact_diameter, "tip", "contact_diameter", " mm"),
+            field("supports.tip.penetration", &mut tip.penetration, "tip", "penetration", " mm"),
+            field("supports.tip.length", &mut tip.length, "tip", "length", " mm"),
+            field("supports.tip.upper", &mut tip.upper_diameter, "tip", "upper_diameter", " mm"),
         ],
-        |painter, rect, slots| {
-            let s = Side::new(&shown, rect);
-            s.paint(painter, t);
-            let mid = s.x;
-            s.width_dim(painter, t, slot(slots, 0), s.tip_top, s.contact / 2.0, mid);
-            s.height_dim(painter, t, slot(slots, 1), mid + s.upper / 2.0 + SPACE_6, s.tip_top, s.tip_bottom);
-            s.width_dim(painter, t, slot(slots, 2), s.tip_bottom, s.upper / 2.0, mid);
-            s.height_dim(painter, t, slot(slots, 3), mid - s.upper / 2.0 - SPACE_6, s.tip_top, s.model_bottom);
-        },
+        |painter, rect, slots| tip_figure(&Fig { p: painter, t, rect, slots }, &shown),
     );
     shape_row(ui, t, "supports.tip.shape", "contact_shape", &mut p.tip.contact_shape, &ContactShape::ALL, contact_name);
     number_row(ui, t, "supports.tip.max_angle", &mut p.tip.max_angle, "tip", "max_angle", "°").tip(i18n::tr("supports.tip.max_angle.help"));
@@ -251,17 +250,14 @@ fn tip_rows(ui: &mut egui::Ui, t: &Tokens, p: &mut SupportPreset) {
 
 fn body_rows(ui: &mut egui::Ui, t: &Tokens, p: &mut SupportPreset) {
     let shown = *p;
-    ui_kit::figure_rows(
+    ui_kit::figure_grid(
         ui,
         t,
         "body",
-        ui_kit::figure_height(TIP_DIMENSIONS),
-        &mut [field("supports.body.diameter", &mut p.body.diameter, "body", "diameter", " mm").into()],
-        |painter, rect, slots| {
-            let s = Side::new(&shown, rect);
-            s.paint(painter, t);
-            s.width_dim(painter, t, slot(slots, 0), (s.tip_bottom + s.base_top) / 2.0, s.body / 2.0, s.x);
-        },
+        BODY_FIGURE,
+        None,
+        &mut [field("supports.body.diameter", &mut p.body.diameter, "body", "diameter", " mm")],
+        |painter, rect, slots| body_figure(&Fig { p: painter, t, rect, slots }, &shown),
     );
     shape_row(ui, t, "supports.body.shape", "body_shape", &mut p.body.shape, &BodyShape::ALL, body_name);
     number_row(ui, t, "supports.body.max_angle", &mut p.body.max_angle, "body", "max_angle", "°");
@@ -272,21 +268,17 @@ fn body_rows(ui: &mut egui::Ui, t: &Tokens, p: &mut SupportPreset) {
 fn base_rows(ui: &mut egui::Ui, t: &Tokens, p: &mut SupportPreset) {
     let shown = *p;
     let base = &mut p.base;
-    ui_kit::figure_rows(
+    ui_kit::figure_grid(
         ui,
         t,
         "base",
-        ui_kit::figure_height(TIP_DIMENSIONS),
+        BASE_FIGURE,
+        None,
         &mut [
-            field("supports.base.diameter", &mut base.diameter, "base", "diameter", " mm").into(),
-            field("supports.base.height", &mut base.height, "base", "height", " mm").into(),
+            field("supports.base.height", &mut base.height, "base", "height", " mm"),
+            field("supports.base.diameter", &mut base.diameter, "base", "diameter", " mm"),
         ],
-        |painter, rect, slots| {
-            let s = Side::new(&shown, rect);
-            s.paint(painter, t);
-            s.width_dim(painter, t, slot(slots, 0), s.base_bottom + SPACE_4, s.base / 2.0, s.x);
-            s.height_dim(painter, t, slot(slots, 1), s.x + s.base / 2.0 + SPACE_6, s.base_top, s.base_bottom);
-        },
+        |painter, rect, slots| base_figure(&Fig { p: painter, t, rect, slots }, &shown),
     );
 }
 
@@ -297,253 +289,241 @@ fn raft_rows(ui: &mut egui::Ui, t: &Tokens, p: &mut SupportPreset) {
     let on = raft.enabled;
     let sloped = on && raft.edge != RaftEdge::Straight;
     let rim = on && raft.rim_height > 0.0;
-    ui_kit::figure_rows(
+    ui_kit::figure_grid(
         ui,
         t,
         "raft",
-        ui_kit::figure_height(TIP_DIMENSIONS),
+        RAFT_FIGURE,
+        Some(FigureCheck { label: i18n::tr("supports.raft.enabled"), help: i18n::tr("supports.raft.enabled.help"), value: &mut raft.enabled }),
         &mut [
-            FigureRow::Check { label: i18n::tr("supports.raft.enabled"), help: i18n::tr("supports.raft.enabled.help"), value: &mut raft.enabled },
-            FigureField { enabled: sloped, ..field("supports.raft.edge_angle", &mut raft.edge_angle, "raft", "edge_angle", "°") }.into(),
-            FigureField { enabled: on, ..field("supports.raft.thickness", &mut raft.thickness, "raft", "thickness", " mm") }.into(),
-            FigureField { enabled: on, ..field("supports.raft.margin", &mut raft.margin, "raft", "margin", " mm") }.into(),
-            FigureField { enabled: on, ..field("supports.raft.rim_height", &mut raft.rim_height, "raft", "rim_height", " mm") }.into(),
-            FigureField { enabled: rim, ..field("supports.raft.rim_width", &mut raft.rim_width, "raft", "rim_width", " mm") }.into(),
+            FigureField { enabled: rim, ..field("supports.raft.rim_width", &mut raft.rim_width, "raft", "rim_width", " mm") },
+            FigureField { enabled: on, ..field("supports.raft.rim_height", &mut raft.rim_height, "raft", "rim_height", " mm") },
+            FigureField { enabled: on, ..field("supports.raft.thickness", &mut raft.thickness, "raft", "thickness", " mm") },
+            FigureField { enabled: sloped, ..field("supports.raft.edge_angle", &mut raft.edge_angle, "raft", "edge_angle", "°") },
+            FigureField { enabled: on, ..field("supports.raft.margin", &mut raft.margin, "raft", "margin", " mm") },
         ],
-        |painter, rect, slots| {
-            // As tall as on the other tabs, where they put it: this tab's extra rows go below.
-            let rect = Rect::from_min_size(rect.min, vec2(rect.width(), rect.height().min(ui_kit::figure_height(TIP_DIMENSIONS))));
-            let s = Side::new(&shown, rect);
-            s.paint(painter, t);
-            // No raft is drawn, so there is nothing to dimension.
-            if s.raft {
-                s.edge_dim(painter, t, slot(slots, 1));
-                s.height_dim(painter, t, slot(slots, 2), s.x + s.raft_half.max(s.raft_bottom_half) + SPACE_4, s.base_bottom, s.plate);
-                let base_edge = s.x + s.base / 2.0;
-                let raft_edge = s.x + s.raft_half;
-                s.width_dim(painter, t, slot(slots, 3), s.base_bottom - SPACE_4, (raft_edge - base_edge) / 2.0, (raft_edge + base_edge) / 2.0);
-                if s.rim_top < s.base_bottom {
-                    let left = s.x - s.raft_half.max(s.rim_top_half) - SPACE_4;
-                    s.height_dim(painter, t, slot(slots, 4), left, s.rim_top, s.base_bottom);
-                    let (outer, inner) = (s.x - s.raft_half.min(s.rim_top_half), s.x - s.rim_inner);
-                    s.width_dim(painter, t, slot(slots, 5), s.rim_top - SPACE_4, (inner - outer) / 2.0, (inner + outer) / 2.0);
-                }
-            }
-        },
+        |painter, rect, slots| raft_figure(&Fig { p: painter, t, rect, slots }, &shown),
     );
     shape_row(ui, t, "supports.raft.edge", "raft_edge", &mut p.raft.edge, &RaftEdge::ALL, edge_name);
     number_row(ui, t, "supports.raft.merge_distance", &mut p.raft.merge_distance, "raft", "merge_distance", " mm");
 }
 
-fn slot(slots: &[FigureSlot], i: usize) -> Option<&FigureSlot> {
-    slots.get(i)
+/// Millimetres to points, clamped so a part stays visible and inside the figure.
+fn px(mm: f64, k: f32, min: f32, max: f32) -> f32 {
+    (mm as f32 * k).max(min).min(max)
 }
 
-/// One support seen from the side, in figure coordinates: loosely to scale (the base fills most
-/// of the width), each part clamped so it stays visible and the whole fits.
-struct Side {
-    x: f32,
-    model_bottom: f32,
-    tip_top: f32,
-    tip_bottom: f32,
-    base_top: f32,
-    base_bottom: f32,
-    plate: f32,
-    contact: f32,
-    upper: f32,
-    body: f32,
-    base: f32,
-    /// Half the raft's width where the bases stand, at its bottom, and at its rim's top.
-    raft_half: f32,
-    raft_bottom_half: f32,
-    rim_top_half: f32,
-    /// The rim's top, at `base_bottom` without one, and half the width of the hollow inside it.
-    rim_top: f32,
-    rim_inner: f32,
-    raft: bool,
-    sloped: bool,
-    sphere: bool,
-    prism: bool,
+/// The tip close up, sunk into the model: its contact, penetration, length and upper diameter.
+fn tip_figure(f: &Fig, p: &SupportPreset) {
+    let (k, cx, surface) = (45.0, 104.0, 26.0);
+    let top = surface - px(p.tip.penetration, k, 4.0, 14.0);
+    let bottom = top + px(p.tip.length, k, 24.0, 92.0);
+    let c = px(p.tip.contact_diameter, k / 2.0, 1.5, 30.0);
+    let u = px(p.tip.upper_diameter, k / 2.0, 1.5, 40.0);
+    let b = px(p.body.diameter, k / 2.0, u, 60.0_f32.max(u));
+    let cut = 128.0;
+    f.hatch(surface);
+    f.part(&[(cx - b, bottom), (cx + b, bottom), (cx + b, cut), (cx - b, cut)], false);
+    f.cut(cx - b - 3.0, cx + b + 3.0, cut);
+    f.part(&[(cx - c, top), (cx + c, top), (cx + u, bottom), (cx - u, bottom)], true);
+    if p.tip.contact_shape == ContactShape::Sphere {
+        f.p.circle(f.at(cx, top), c, f.t.accent_soft, Fig::lit(f.t));
+    }
+    f.line((cx - c, surface), (cx + c, surface), Fig::lit(f.t));
+    f.hdim(1, (cx - c, cx + c), 8.0, Some((top, top)), (cx + c + 13.0, 8.0));
+    let x = cx - c - 26.0;
+    f.vdim(2, x, (top, surface), Some((cx - c, cx - c - 12.0)), (x - 13.0, (top + surface) / 2.0));
+    let x = cx + u.max(c) + 30.0;
+    f.vdim(3, x, (top, bottom), Some((cx + c, cx + u)), (x + 13.0, (top + bottom) / 2.0));
+    f.hdim(4, (cx - u, cx + u), bottom + 9.0, Some((bottom, bottom)), (cx - u - 13.0, bottom + 9.0));
+}
+
+/// The column between the tip and the base, both faded: its diameter.
+fn body_figure(f: &Fig, p: &SupportPreset) {
+    let (k, cx, top, bottom) = (40.0, 120.0, 18.0, 104.0);
+    let b = px(p.body.diameter, k / 2.0, 3.0, 80.0);
+    let u = px(p.tip.upper_diameter, k / 2.0, 1.5, b);
+    let c = px(p.tip.contact_diameter, k / 2.0, 1.0, u);
+    let base = px(p.base.diameter, k / 2.0, b, b + 42.0);
+    f.part(&[(cx - c, 0.0), (cx + c, 0.0), (cx + u, top), (cx - u, top)], false);
+    f.part(&[(cx - b, top), (cx + b, top), (cx + b, bottom), (cx - b, bottom)], true);
+    if p.body.shape == BodyShape::Prism {
+        // A prism shows its front edge.
+        f.line((cx, top), (cx, bottom), Stroke::new(1.0, f.t.form_primary.gamma_multiply(0.6)));
+    }
+    f.part(&[(cx - b, bottom), (cx + b, bottom), (cx + base, BODY_FIGURE), (cx - base, BODY_FIGURE)], false);
+    f.hdim(1, (cx - b, cx + b), 60.0, None, (cx + b + 13.0, 60.0));
+}
+
+/// The base under the faded column, on the faded raft: its height and diameter.
+fn base_figure(f: &Fig, p: &SupportPreset) {
+    let (k, cx, plate) = (36.0, 104.0, 115.0);
+    let bottom = if p.raft.enabled { plate - 14.0 } else { plate };
+    let top = bottom - px(p.base.height, k, 6.0, 50.0);
+    let rb = px(p.base.diameter, k / 2.0, 8.0, 100.0);
+    let rt = px(p.body.diameter, k / 2.0, 2.0, rb);
+    f.part(&[(cx - rt, 10.0), (cx + rt, 10.0), (cx + rt, top), (cx - rt, top)], false);
+    f.cut(cx - rt - 3.0, cx + rt + 3.0, 10.0);
+    if p.raft.enabled {
+        f.part(&[(0.0, bottom), (f.rect.width(), bottom), (f.rect.width(), plate), (0.0, plate)], false);
+    }
+    f.part(&[(cx - rb, bottom), (cx + rb, bottom), (cx + rt, top), (cx - rt, top)], true);
+    f.plate(plate);
+    let x = cx + rb + 8.0;
+    f.vdim(1, x, (top, bottom), Some((cx + rt, cx + rb)), (x + 13.0, (top + bottom) / 2.0));
+    f.hdim(2, (cx - rb, cx + rb), plate + 12.0, Some((bottom, bottom)), (cx + rb + 13.0, plate + 12.0));
+}
+
+/// Half the raft in section, right of the support's axis: the rim, the thickness, the edge's
+/// angle and the margin. Without a rim, one is drawn dashed where it would stand, so its two
+/// numbers still point somewhere.
+fn raft_figure(f: &Fig, p: &SupportPreset) {
+    let (k, cx, plate) = (30.0, 8.0, RAFT_FIGURE - 20.0);
+    let r = &p.raft;
+    let slope = (r.slope() as f32).clamp(-1.5, 1.5);
+    let thick = px(r.thickness, k, 4.0, 36.0);
+    let raft_top = plate - thick;
+    let base_top = raft_top - px(p.base.height, k, 6.0, 40.0);
+    let base_r = cx + px(p.base.diameter, k / 2.0, 8.0, 70.0);
+    let body_r = cx + px(p.body.diameter, k / 2.0, 2.0, base_r - cx);
+    let edge_top = base_r + px(r.margin, k, 4.0, 70.0);
+    let foot = edge_top + thick * slope;
+    let rim = r.rim_height > 0.0;
+    let rim_h = if rim { px(r.rim_height, k, 4.0, 36.0) } else { 16.0 };
+    let rim_top = raft_top - rim_h;
+    let rim_out = edge_top - rim_h * slope;
+    let rim_in = (rim_out.min(edge_top) - px(r.rim_width, k, 3.0, 50.0)).max(base_r);
+    f.part(&[(0.0, 6.0), (body_r, 6.0), (body_r, base_top), (0.0, base_top)], false);
+    f.cut(-2.0, body_r + 3.0, 6.0);
+    f.part(&[(0.0, raft_top), (base_r, raft_top), (body_r, base_top), (0.0, base_top)], false);
+    f.part(&[(0.0, plate), (foot, plate), (edge_top, raft_top), (0.0, raft_top)], r.enabled);
+    let rim_shape = [(rim_in, raft_top), (edge_top, raft_top), (rim_out, rim_top), (rim_in, rim_top)];
+    if rim {
+        f.part(&rim_shape, r.enabled);
+    } else {
+        let mut outline: Vec<Pos2> = rim_shape.iter().map(|&(x, y)| f.at(x, y)).collect();
+        outline.extend(outline.first().copied());
+        f.p.extend(egui::Shape::dashed_line(&outline, Stroke::new(1.0, f.t.form_dim), 3.0, 2.0));
+    }
+    let axis = [f.at(cx, 0.0), f.at(cx, plate + 6.0)];
+    f.p.extend(egui::Shape::dashed_line_with_offset(&axis, Stroke::new(0.75, f.t.form_dim), &[6.0, 1.0], &[2.0, 2.0], 0.0));
+    f.plate(plate);
+    let right = foot.max(edge_top).max(rim_out) + 6.0;
+    f.hdim(1, (rim_in, rim_out), rim_top - 9.0, Some((rim_top, rim_top)), (rim_out + 13.0, rim_top - 9.0));
+    f.vdim(2, right, (rim_top, raft_top), Some((rim_out, edge_top)), (right + 13.0, (rim_top + raft_top) / 2.0));
+    f.vdim(3, right, (raft_top, plate), Some((edge_top, foot)), (right + 13.0, (raft_top + plate) / 2.0));
+    // The edge's angle with the plate: a chamfer's opens inwards, an undercut's outwards.
+    let radius = 20.0;
+    let towards = if edge_top <= foot { -1.0 } else { 1.0 };
+    if r.edge != RaftEdge::Straight {
+        let angle = thick.atan2((foot - edge_top).abs().max(0.01));
+        let arc: Vec<Pos2> =
+            (0..=8).map(|i| angle * i as f32 / 8.0).map(|a| f.at(foot + towards * radius * a.cos(), plate - radius * a.sin())).collect();
+        f.p.add(egui::Shape::line(arc, f.ink(4)));
+    }
+    let marker = if towards < 0.0 { foot - radius - 20.0 } else { foot - 20.0 };
+    ui_kit::figure_marker(f.p, f.t, 4, f.at(marker, plate - 11.0), f.hot(4));
+    f.hdim(5, (base_r, edge_top), plate + 10.0, Some((raft_top, raft_top)), (edge_top + 13.0, plate + 10.0));
+}
+
+/// A tab's figure, in points from its top left; dimensions are numbered as the fields under it.
+struct Fig<'a> {
+    p: &'a Painter,
+    t: &'a Tokens,
     rect: Rect,
+    slots: &'a [FigureSlot],
 }
 
-impl Side {
-    fn new(p: &SupportPreset, rect: Rect) -> Side {
-        let r = rect.shrink2(vec2(SPACE_4, SPACE_4));
-        let raft = p.raft.enabled;
-        let margin = if raft { p.raft.margin as f32 } else { 0.0 };
-        // Millimetres to points: the base takes most of the width, so the tip stays legible, but
-        // the raft's whole foot fits while it can, so its margin shows; past the smallest scale
-        // the margin is cut at the figure's edge.
-        let slope_mm = if raft { p.raft.slope() } else { 0.0 };
-        let overhang_mm = (p.raft.thickness * slope_mm).max(-p.raft.rim_height * slope_mm).max(0.0);
-        let foot = p.base.diameter + 2.0 * (margin as f64 + overhang_mm);
-        let k = (r.width() * 0.65 / p.base.diameter as f32).min(r.width() * 0.9 / foot as f32).clamp(4.0, 60.0);
-        let w = |mm: f64, min: f32| (mm as f32 * k).clamp(min, r.width());
-        let h = |mm: f64, min: f32, max: f32| (mm as f32 * k).clamp(min, max);
-        let model_bottom = r.top() + 16.0;
-        let penetration = h(p.tip.penetration, 3.0, 10.0);
-        let tip_top = model_bottom - penetration;
-        let tip_bottom = tip_top + h(p.tip.length, 14.0, r.height() * 0.3);
-        let plate = r.bottom() - SPACE_2;
-        let raft_h = if raft { h(p.raft.thickness, 4.0, 12.0) } else { 0.0 };
-        let base_bottom = plate - raft_h;
-        let base_top = base_bottom - h(p.base.height, 4.0, 14.0);
-        let base = w(p.base.diameter, 12.0).min(r.width() * 0.8);
-        let body = w(p.body.diameter, 4.0).min(base);
-        let upper = w(p.tip.upper_diameter, 3.0).min(body);
-        let contact = w(p.tip.contact_diameter, 2.0).min(upper);
-        let x = r.center().x;
-        // The edge's run per point of height, drawn at its true angle.
-        let slope = p.raft.slope() as f32;
-        let edge = |half: f32, below: f32| (half + below * slope).clamp(base / 4.0, r.width() / 2.0);
-        let rim_h = if raft && p.raft.rim_height > 0.0 { h(p.raft.rim_height, 4.0, 12.0) } else { 0.0 };
-        // Room for the edge's widest point: a chamfer's foot, an undercut rim's top.
-        let overhang = (raft_h * slope).max(-rim_h * slope).max(0.0);
-        let raft_half = (base / 2.0 + margin * k).min(r.width() / 2.0 - overhang);
-        let rim_top_half = edge(raft_half, -rim_h);
-        let rim_inner = (raft_half.min(rim_top_half) - w(p.raft.rim_width, 3.0)).max(base / 2.0);
-        Side {
-            x,
-            model_bottom,
-            tip_top,
-            tip_bottom,
-            base_top,
-            base_bottom,
-            plate,
-            contact,
-            upper,
-            body,
-            base,
-            raft_half,
-            raft_bottom_half: edge(raft_half, raft_h),
-            rim_top_half,
-            rim_top: base_bottom - rim_h,
-            rim_inner,
-            raft,
-            sloped: p.raft.edge != RaftEdge::Straight,
-            sphere: p.tip.contact_shape == ContactShape::Sphere,
-            prism: p.body.shape == BodyShape::Prism,
-            rect,
-        }
+impl Fig<'_> {
+    fn at(&self, x: f32, y: f32) -> Pos2 {
+        self.rect.min + vec2(x, y)
     }
 
-    fn paint(&self, painter: &Painter, t: &Tokens) {
-        let fill = t.selected_bg;
-        let edge = Stroke::new(1.0, t.form_dim);
-        let x = self.x;
-        // The model's underside, hatched, with the contact sunk into it.
-        let model = Rect::from_min_max(pos2(self.rect.left(), self.rect.top()), pos2(self.rect.right(), self.model_bottom));
-        let hatch = painter.with_clip_rect(model);
-        let mut hx = model.left() - model.height();
-        while hx < model.right() {
-            hatch.line_segment([pos2(hx, model.bottom()), pos2(hx + model.height(), model.top())], Stroke::new(1.0, t.form_dim.gamma_multiply(0.5)));
-            hx += 6.0;
+    /// Whether field `n` (from 1) is hovered, dragged or edited.
+    fn hot(&self, n: usize) -> bool {
+        n.checked_sub(1).and_then(|i| self.slots.get(i)).is_some_and(|s| s.hot)
+    }
+
+    fn ink(&self, n: usize) -> Stroke {
+        if self.hot(n) { Stroke::new(1.6, self.t.form_primary) } else { Stroke::new(1.0, self.t.form_dim) }
+    }
+
+    fn lit(t: &Tokens) -> Stroke {
+        Stroke::new(1.2, t.form_primary)
+    }
+
+    fn line(&self, a: (f32, f32), b: (f32, f32), stroke: Stroke) {
+        self.p.line_segment([self.at(a.0, a.1), self.at(b.0, b.1)], stroke);
+    }
+
+    /// A convex part: lit, the tab's own; faded, a neighbour drawn for where it sits.
+    fn part(&self, points: &[(f32, f32)], lit: bool) {
+        let points = points.iter().map(|&(x, y)| self.at(x, y)).collect();
+        let (fill, stroke) = if lit {
+            (self.t.accent_soft, Self::lit(self.t))
+        } else {
+            (self.t.selected_bg.gamma_multiply(0.5), Stroke::new(1.0, self.t.form_dim.gamma_multiply(0.5)))
+        };
+        self.p.add(egui::Shape::convex_polygon(points, fill, stroke));
+    }
+
+    /// A break across a part at `y`: it goes on past the figure.
+    fn cut(&self, x0: f32, x1: f32, y: f32) {
+        let points = (0..=5).map(|i| self.at(x0 + (x1 - x0) * i as f32 / 5.0, y + if i % 2 == 1 { 2.5 } else { -2.5 })).collect();
+        self.p.add(egui::Shape::line(points, Stroke::new(1.0, self.t.form_dim)));
+    }
+
+    /// The model above `surface`, hatched, across the figure.
+    fn hatch(&self, surface: f32) {
+        let model = Rect::from_min_max(self.at(0.0, 0.0), self.at(self.rect.width(), surface));
+        self.p.rect_filled(model, 0.0, self.t.dialog_rule);
+        let hatch = self.p.with_clip_rect(model);
+        let mut x = model.left() - model.height();
+        while x < model.right() {
+            hatch.line_segment([pos2(x, model.bottom()), pos2(x + model.height(), model.top())], Stroke::new(0.75, self.t.border));
+            x += 6.0;
         }
-        painter.hline(model.x_range(), self.model_bottom, edge);
-        // Raft, base, body, then the tip over them.
-        if self.raft {
-            let (bottom, top) = (self.raft_bottom_half, self.raft_half);
-            let plate =
-                vec![pos2(x - bottom, self.plate), pos2(x + bottom, self.plate), pos2(x + top, self.base_bottom), pos2(x - top, self.base_bottom)];
-            painter.add(egui::Shape::convex_polygon(plate, fill, edge));
-            if self.rim_top < self.base_bottom {
-                for side in [-1.0, 1.0] {
-                    let at = |half: f32, y: f32| pos2(x + side * half, y);
-                    let rim = vec![
-                        at(self.rim_inner, self.base_bottom),
-                        at(top, self.base_bottom),
-                        at(self.rim_top_half, self.rim_top),
-                        at(self.rim_inner, self.rim_top),
-                    ];
-                    painter.add(egui::Shape::convex_polygon(rim, fill, edge));
-                }
+        self.line((0.0, surface), (self.rect.width(), surface), Stroke::new(1.0, self.t.form_ink));
+    }
+
+    fn plate(&self, y: f32) {
+        self.line((0.0, y), (self.rect.width(), y), Stroke::new(1.5, self.t.form_ink));
+    }
+
+    fn extension(&self, a: (f32, f32), b: (f32, f32)) {
+        self.p.extend(egui::Shape::dashed_line(&[self.at(a.0, a.1), self.at(b.0, b.1)], Stroke::new(0.75, self.t.form_dim), 2.0, 2.0));
+    }
+
+    /// Field `n`'s width from `x.0` to `x.1` at `y`, its extension lines down or up from `from`,
+    /// its number at `marker`.
+    fn hdim(&self, n: usize, x: (f32, f32), y: f32, from: Option<(f32, f32)>, marker: (f32, f32)) {
+        let ink = self.ink(n);
+        if let Some(from) = from {
+            for (ex, ey) in [(x.0, from.0), (x.1, from.1)] {
+                self.extension((ex, ey), (ex, y + if y > ey { 3.0 } else { -3.0 }));
             }
         }
-        // The base is a cone from its diameter on the raft to the body's.
-        let base = vec![
-            pos2(x - self.base / 2.0, self.base_bottom),
-            pos2(x + self.base / 2.0, self.base_bottom),
-            pos2(x + self.body / 2.0, self.base_top),
-            pos2(x - self.body / 2.0, self.base_top),
-        ];
-        painter.add(egui::Shape::convex_polygon(base, fill, edge));
-        let body = Rect::from_min_max(pos2(x - self.body / 2.0, self.tip_bottom), pos2(x + self.body / 2.0, self.base_top));
-        painter.rect(body, 0.0, fill, edge, egui::StrokeKind::Middle);
-        if self.prism {
-            // A prism shows its front edge.
-            painter.vline(x, body.y_range(), Stroke::new(1.0, t.form_dim.gamma_multiply(0.6)));
+        self.line((x.0, y), (x.1, y), ink);
+        for ex in [x.0, x.1] {
+            self.line((ex, y - 3.5), (ex, y + 3.5), ink);
         }
-        let tip = vec![
-            pos2(x - self.contact / 2.0, self.tip_top),
-            pos2(x + self.contact / 2.0, self.tip_top),
-            pos2(x + self.upper / 2.0, self.tip_bottom),
-            pos2(x - self.upper / 2.0, self.tip_bottom),
-        ];
-        painter.add(egui::Shape::convex_polygon(tip, fill, edge));
-        if self.sphere {
-            painter.circle(pos2(x, self.tip_top), self.contact / 2.0, fill, edge);
-        }
-        painter.hline(self.rect.x_range(), self.plate, Stroke::new(1.5, t.form_ink));
+        ui_kit::figure_marker(self.p, self.t, n, self.at(marker.0, marker.1), self.hot(n));
     }
 
-    fn ink(t: &Tokens, s: Option<&FigureSlot>) -> Stroke {
-        if s.is_some_and(|s| s.hot) { Stroke::new(1.6, t.form_primary) } else { Stroke::new(1.0, t.form_dim) }
-    }
-
-    /// A thin leader from `from` to the field's left edge.
-    fn leader(painter: &Painter, t: &Tokens, from: Pos2, s: Option<&FigureSlot>) {
-        let Some(s) = s else { return };
-        let to = pos2(s.rect.left() - SPACE_2, s.rect.center().y);
-        let stroke = if s.hot { Stroke::new(1.0, t.form_primary) } else { Stroke::new(0.5, t.form_dim.gamma_multiply(0.6)) };
-        painter.line_segment([from, to], stroke);
-    }
-
-    /// A width across the support at height `y`, `half` either side of `x`.
-    fn width_dim(&self, painter: &Painter, t: &Tokens, s: Option<&FigureSlot>, y: f32, half: f32, x: f32) {
-        let ink = Self::ink(t, s);
-        let (a, b) = (pos2(x - half, y), pos2(x + half, y));
-        painter.line_segment([a, b], ink);
-        for end in [a, b] {
-            painter.vline(end.x, end.y - 3.0..=end.y + 3.0, ink);
+    /// Field `n`'s height at `x` from `y.0` to `y.1`, its extension lines across from `from`, its
+    /// number at `marker`.
+    fn vdim(&self, n: usize, x: f32, y: (f32, f32), from: Option<(f32, f32)>, marker: (f32, f32)) {
+        let ink = self.ink(n);
+        if let Some(from) = from {
+            for (ex, ey) in [(from.0, y.0), (from.1, y.1)] {
+                self.extension((ex, ey), (x + if x > ex { 3.0 } else { -3.0 }, ey));
+            }
         }
-        Self::leader(painter, t, b, s);
-    }
-
-    /// A height at `x` from `top` to `bottom`.
-    fn height_dim(&self, painter: &Painter, t: &Tokens, s: Option<&FigureSlot>, x: f32, top: f32, bottom: f32) {
-        let ink = Self::ink(t, s);
-        painter.vline(x, top..=bottom, ink);
-        for y in [top, bottom] {
-            painter.hline(x - 3.0..=x + 3.0, y, ink);
+        self.line((x, y.0), (x, y.1), ink);
+        for ey in [y.0, y.1] {
+            self.line((x - 3.5, ey), (x + 3.5, ey), ink);
         }
-        Self::leader(painter, t, pos2(x, (top + bottom) / 2.0), s);
-    }
-
-    /// The raft's sloped edge and the angle it makes with the plate: inside the raft for a
-    /// chamfer, outside it for an undercut, where the edge overhangs.
-    fn edge_dim(&self, painter: &Painter, t: &Tokens, s: Option<&FigureSlot>) {
-        if !self.raft {
-            return;
-        }
-        let ink = Self::ink(t, s);
-        let corner = pos2(self.x + self.raft_bottom_half, self.plate);
-        let top = pos2(self.x + self.raft_half, self.base_bottom);
-        if !self.sloped {
-            Self::leader(painter, t, pos2(corner.x, (corner.y + top.y) / 2.0), s);
-            return;
-        }
-        painter.line_segment([corner, top], ink);
-        let r = 9.0;
-        let rise = (self.plate - self.base_bottom).max(0.01);
-        let run = (corner.x - top.x).abs().max(0.01);
-        let angle = rise.atan2(run);
-        // A chamfer's angle opens inwards (towards -X), an undercut's outwards.
-        let towards = if top.x <= corner.x { -1.0 } else { 1.0 };
-        let arc: Vec<Pos2> =
-            (0..=8).map(|i| angle * i as f32 / 8.0).map(|a| pos2(corner.x + towards * r * a.cos(), corner.y - r * a.sin())).collect();
-        painter.add(egui::Shape::line(arc, ink));
-        Self::leader(painter, t, pos2(corner.x + towards * r, corner.y - SPACE_2), s);
+        ui_kit::figure_marker(self.p, self.t, n, self.at(marker.0, marker.1), self.hot(n));
     }
 }
 
