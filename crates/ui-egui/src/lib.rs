@@ -1006,6 +1006,7 @@ impl ResinApp {
         support_settings::panel(self, &ctx);
         print_settings::panel(self, &ctx);
         layer_preview::card(self, &ctx);
+        layer_preview::section_card(self, &ctx);
         preferences::window(self, &ctx);
         self.confirm_open(&ctx, &tokens);
         // A gesture's undo step (a gizmo drag, a dragged or typed field) lasts while the button is

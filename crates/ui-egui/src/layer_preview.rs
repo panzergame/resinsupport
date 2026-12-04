@@ -28,6 +28,15 @@ const BIG_STEP: isize = 10;
 /// Clear of the axis gizmo in the viewport's bottom-left corner.
 const CARD_LEFT: f32 = 108.0;
 const CARD_WIDTH: f32 = 240.0;
+/// The cross-section card, right of the layer card.
+const SECTION_WIDTH: f32 = 470.0;
+const CHART_HEIGHT: f32 = 118.0;
+/// The chart's gutters: the area labels on the left, the unit and the peak's label above, the
+/// layer numbers below.
+const CHART_LEFT: f32 = 34.0;
+const CHART_TOP: f32 = 22.0;
+const CHART_BOTTOM: f32 = 18.0;
+const CHART_DASH: f32 = 3.0;
 
 /// A slider handle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +130,14 @@ impl LayerPreview {
 
     pub fn set_bottom(&mut self, layer: usize) {
         self.bottom = layer.min(self.top);
+    }
+
+    /// Show `layer`, as a click on the cross-section chart does: under the bottom handle, the
+    /// bottom handle comes down with it, so the layer clicked is always the one shown.
+    pub fn show_layer(&mut self, layer: usize) {
+        let layer = layer.min(self.len.saturating_sub(1));
+        self.bottom = self.bottom.min(layer);
+        self.set_top(layer);
     }
 
     /// Move the shown layer by `by` layers, staying in range.
@@ -384,9 +401,228 @@ pub fn card(app: &mut ResinApp, ctx: &egui::Context) {
     });
 }
 
+/// The layer under `x` on a chart of `n` layers across `left..left + width`, clamped to the ends.
+fn layer_at_x(x: f32, left: f32, width: f32, n: usize) -> usize {
+    let f = ((x - left) / width.max(1.0)).clamp(0.0, 1.0);
+    ((f * n as f32) as usize).min(n.saturating_sub(1))
+}
+
+/// The middle of layer `i`'s step on the same chart.
+fn layer_x(i: usize, left: f32, width: f32, n: usize) -> f32 {
+    left + width * (i as f32 + 0.5) / n.max(1) as f32
+}
+
+/// The area axis for a largest area of `peak` mm²: its top and its step, three round steps.
+fn area_scale(peak: f64) -> (f64, f64) {
+    if !peak.is_finite() || peak <= 0.0 {
+        return (3.0, 1.0);
+    }
+    let raw = peak / 3.0;
+    let magnitude = 10f64.powf(raw.log10().floor());
+    let step = [1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 10.0].iter().map(|m| m * magnitude).find(|s| *s >= raw).unwrap_or(10.0 * magnitude);
+    (3.0 * step, step)
+}
+
+/// A tick's value, without trailing zeros.
+fn tick_label(v: f64) -> String {
+    let s = format!("{v:.3}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// The largest lit count in each of `cols` columns over `lits`, as a chart of `cols` columns
+/// shows them: a column of many layers keeps its peak, where the peel is.
+fn column_peaks(lits: impl ExactSizeIterator<Item = u64>, cols: usize) -> Vec<u64> {
+    let n = lits.len();
+    let cols = cols.clamp(1, n.max(1));
+    let mut peaks = vec![0u64; cols];
+    for (i, lit) in lits.enumerate() {
+        if let Some(p) = peaks.get_mut(i * cols / n.max(1)) {
+            *p = (*p).max(lit);
+        }
+    }
+    peaks
+}
+
+/// The cross-section card, right of the layer card: each layer's lit area over the job, its peak,
+/// and the shown layer. A click or drag on the chart shows the layer under the pointer.
+pub fn section_card(app: &mut ResinApp, ctx: &egui::Context) {
+    if !active(app) {
+        return;
+    }
+    let Some(rect) = app.viewport_rect else { return };
+    let dim = dimmed(app);
+    let session = &app.session;
+    let preview = &mut app.preview;
+    let Some(job) = session.job() else { return };
+    let layers = &job.sliced.layers;
+    let n = layers.len();
+    let t = Tokens::for_dark(ctx.global_style().visuals.dark_mode);
+    let (px, py) = job.sliced.profile.pixel_pitch();
+    let mm2 = px * py;
+    let Some((peak, peak_lit)) = layers.iter().map(|l| l.lit).enumerate().max_by_key(|&(i, lit)| (lit, std::cmp::Reverse(i))) else { return };
+    let peak_area = peak_lit as f64 * mm2;
+    let bottoms = (0..n).take_while(|&i| job.sliced.settings.exposure_kind(i as u32) == ExposureKind::Bottom).count();
+    let peak_text = i18n::format("preview.peak_value", &[("area", &format!("{peak_area:.1}")), ("n", &(peak + 1)), ("total", &n)]);
+    let fade = |c: egui::Color32| if dim { c.gamma_multiply(0.5) } else { c };
+    let card = Card {
+        id: egui::Id::unique("cross_section_card"),
+        title: i18n::tr("preview.cross_section.title"),
+        icon: "section",
+        at: rect.left_bottom(),
+        bounds: Some(rect),
+        width: SECTION_WIDTH,
+        buttons: Buttons::None,
+    };
+    let offset = vec2(CARD_LEFT + CARD_WIDTH + SPACE_12, -SPACE_12);
+    card.show_anchored(ctx, &t, Align2::LEFT_BOTTOM, offset, |ui| {
+        ui_kit::value_row(ui, &t, i18n::tr("preview.row.peak"), &peak_text);
+        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), CHART_HEIGHT), Sense::click_and_drag());
+        let plot = Rect::from_min_max(pos2(r.left() + CHART_LEFT, r.top() + CHART_TOP), pos2(r.right() - SPACE_4, r.bottom() - CHART_BOTTOM));
+        let (left, width) = (plot.left(), plot.width());
+        resp.widget_info(|| egui::WidgetInfo::slider(true, (preview.top + 1) as f64, i18n::tr("preview.cross_section.title")));
+        if let Some(at) = resp.interact_pointer_pos() {
+            preview.show_layer(layer_at_x(at.x, left, width, n));
+        }
+        let hovered = resp.hover_pos().map(|at| layer_at_x(at.x, left, width, n));
+        let area_of = |i: usize| layers.get(i).map_or(0.0, |l| l.lit as f64 * mm2);
+        let shown = hovered.unwrap_or(preview.top);
+        let tip = i18n::format("preview.cross_section.tip", &[("n", &(shown + 1)), ("area", &format!("{:.1}", area_of(shown)))]);
+        let resp = resp.tip(tip);
+
+        let painter = ui.painter_at(r);
+        let font = FontId::proportional(FONT_SMALL);
+        let (top_area, step) = area_scale(peak_area);
+        let y_of = |a: f64| plot.bottom() - plot.height() * (a / top_area).clamp(0.0, 1.0) as f32;
+        let edge_x = |i: usize| left + width * i as f32 / n.max(1) as f32;
+        if bottoms > 0 {
+            painter.rect_filled(Rect::from_x_y_ranges(left..=edge_x(bottoms), plot.y_range()), 0, t.dialog_footer);
+        }
+        for k in 0..=3 {
+            let v = step * f64::from(k);
+            let y = y_of(v);
+            if k > 0 {
+                let rule = Stroke::new(1.0, t.dialog_rule);
+                painter.extend(egui::Shape::dashed_line(&[pos2(left, y), pos2(plot.right(), y)], rule, CHART_DASH, CHART_DASH));
+            }
+            painter.text(pos2(left - SPACE_6, y), Align2::RIGHT_CENTER, tick_label(v), font.clone(), t.form_dim);
+        }
+        painter.text(
+            pos2(left - SPACE_6, plot.top() - SPACE_10),
+            Align2::RIGHT_BOTTOM,
+            i18n::tr("preview.cross_section.unit"),
+            font.clone(),
+            t.form_dim,
+        );
+
+        // One step per column, at the column's peak; a column is a layer until there are more
+        // layers than points across.
+        let peaks = column_peaks(layers.iter().map(|l| l.lit), width.floor().max(1.0) as usize);
+        let cols = peaks.len();
+        let mut line = Vec::with_capacity(cols * 2);
+        for (c, lit) in peaks.iter().enumerate() {
+            let x0 = left + width * c as f32 / cols as f32;
+            let x1 = left + width * (c + 1) as f32 / cols as f32;
+            let y = y_of(*lit as f64 * mm2);
+            painter.rect_filled(Rect::from_min_max(pos2(x0, y), pos2(x1, plot.bottom())), 0, fade(t.accent_soft));
+            line.extend([pos2(x0, y), pos2(x1, y)]);
+        }
+        painter.add(egui::Shape::line(line, Stroke::new(1.5, fade(t.form_primary))));
+        painter.line_segment([plot.left_bottom(), plot.right_bottom()], Stroke::new(1.0, t.border));
+
+        let below = plot.bottom() + SPACE_4;
+        painter.text(pos2(left, below), Align2::LEFT_TOP, "1", font.clone(), t.form_dim);
+        if n >= 3 {
+            let mid = n.div_ceil(2);
+            painter.text(pos2(layer_x(mid - 1, left, width, n), below), Align2::CENTER_TOP, mid.to_string(), font.clone(), t.form_dim);
+        }
+        if n >= 2 {
+            painter.text(pos2(plot.right(), below), Align2::RIGHT_TOP, n.to_string(), font.clone(), t.form_dim);
+        }
+        if bottoms > 0 {
+            // At the top, clear of the curve, which starts low on a model printed without a raft.
+            let at = pos2(edge_x(bottoms) + SPACE_4, plot.top() + SPACE_2);
+            painter.text(at, Align2::LEFT_TOP, i18n::tr("preview.cross_section.bottom"), font.clone(), t.form_dim);
+        }
+
+        let peak_at = pos2(layer_x(peak, left, width, n), y_of(peak_area));
+        painter.circle(peak_at, 3.5, t.dialog_body, Stroke::new(1.5, fade(t.form_primary)));
+        painter.text(peak_at - vec2(0.0, SPACE_6), Align2::CENTER_BOTTOM, i18n::tr("preview.cross_section.peak"), font.clone(), t.form_primary);
+
+        if let Some(h) = hovered.filter(|_| !resp.is_pointer_button_down_on()) {
+            let x = layer_x(h, left, width, n);
+            painter.extend(egui::Shape::dashed_line(
+                &[pos2(x, plot.top()), pos2(x, plot.bottom())],
+                Stroke::new(1.0, t.form_dim),
+                CHART_DASH,
+                CHART_DASH,
+            ));
+        }
+        let x = layer_x(preview.top, left, width, n);
+        let area = area_of(preview.top);
+        let at = pos2(x, y_of(area));
+        painter.line_segment([pos2(x, plot.top() - SPACE_6), pos2(x, plot.bottom())], Stroke::new(1.25, t.form_ink));
+        painter.circle_filled(at, 4.0, t.form_ink);
+        let value = i18n::format("preview.cross_section.value", &[("area", &format!("{area:.1}"))]);
+        // Under the dot, inside the filled area, unless that would run into the layer numbers.
+        let under = at.y + SPACE_3 + FONT_SMALL * 1.3 < plot.bottom();
+        let dy = if under { SPACE_3 } else { -SPACE_3 };
+        let (dx, h) = if x - left > width / 2.0 { (-SPACE_6, egui::Align::RIGHT) } else { (SPACE_6, egui::Align::LEFT) };
+        let (anchor, align) = (at + vec2(dx, dy), Align2([h, if under { egui::Align::TOP } else { egui::Align::BOTTOM }]));
+        painter.text(anchor, align, value, font, t.form_ink);
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_on_the_chart_shows_the_layer_under_it() {
+        let n = 300;
+        assert_eq!(layer_at_x(-50.0, 0.0, 300.0, n), 0, "left of the chart: the first layer");
+        assert_eq!(layer_at_x(0.0, 0.0, 300.0, n), 0);
+        assert_eq!(layer_at_x(150.2, 0.0, 300.0, n), 150);
+        assert_eq!(layer_at_x(300.0, 0.0, 300.0, n), 299, "the right edge: the last layer");
+        assert_eq!(layer_at_x(900.0, 0.0, 300.0, n), 299);
+        assert_eq!(layer_at_x(10.0, 0.0, 300.0, 1), 0, "one layer");
+        assert_eq!(layer_at_x(10.0, 0.0, 0.0, 10), 9, "no width: no division by zero");
+        for i in [0, 1, 150, 299] {
+            assert_eq!(layer_at_x(layer_x(i, 20.0, 410.0, n), 20.0, 410.0, n), i, "a layer's step maps back to it");
+        }
+    }
+
+    #[test]
+    fn a_click_under_the_bottom_handle_brings_it_down() {
+        let mut p = LayerPreview::default();
+        p.adopt(100);
+        p.set_top(80);
+        p.set_bottom(50);
+        p.show_layer(20);
+        assert_eq!((p.top, p.bottom), (20, 20));
+        p.show_layer(90);
+        assert_eq!((p.top, p.bottom), (90, 20), "above it: the bottom handle stays");
+        p.show_layer(1000);
+        assert_eq!(p.top, 99);
+    }
+
+    #[test]
+    fn the_area_axis_takes_three_round_steps() {
+        assert_eq!(area_scale(436.2), (450.0, 150.0));
+        assert_eq!(area_scale(893.2), (900.0, 300.0));
+        assert_eq!(area_scale(99.5), (120.0, 40.0));
+        assert_eq!(area_scale(7.0), (7.5, 2.5));
+        assert_eq!(area_scale(0.0), (3.0, 1.0));
+        assert_eq!(area_scale(f64::NAN), (3.0, 1.0));
+        assert_eq!(tick_label(7.5), "7.5");
+        assert_eq!(tick_label(450.0), "450");
+    }
+
+    #[test]
+    fn many_layers_keep_each_columns_peak() {
+        assert_eq!(column_peaks([1, 5, 2, 9, 3, 3].into_iter(), 3), vec![5, 9, 3]);
+        assert_eq!(column_peaks([4, 2].into_iter(), 10), vec![4, 2], "fewer layers than columns: a column each");
+        assert_eq!(column_peaks(std::iter::empty(), 10), vec![0]);
+    }
 
     #[test]
     fn the_slider_stays_in_the_jobs_range() {

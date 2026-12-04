@@ -379,6 +379,7 @@ mod tests {
             ("warning on dialog_body", |t| t.warning, |t| t.dialog_body),
             ("selected_ink on selected_bg", |t| t.selected_ink, |t| t.selected_bg),
             ("selected_ink on accent_soft", |t| t.selected_ink, |t| t.accent_soft),
+            ("form_ink on accent_soft", |t| t.form_ink, |t| t.accent_soft),
         ];
         let controls: &[Pair] = &[
             ("control_border on field", |t| t.control_border, |t| t.field),
@@ -386,6 +387,7 @@ mod tests {
             ("control_border on control_fill", |t| t.control_border, |t| t.control_fill),
             ("form_primary_fill on dialog_body", |t| t.form_primary_fill, |t| t.dialog_body),
             ("accent on dialog_body", |t| t.accent, |t| t.dialog_body),
+            ("form_primary on accent_soft", |t| t.form_primary, |t| t.accent_soft),
         ];
         let mut low = Vec::new();
         for dark in [false, true] {
