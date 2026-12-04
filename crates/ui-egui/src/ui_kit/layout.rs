@@ -198,6 +198,14 @@ pub fn action_row(ui: &mut Ui, t: &Tokens, label: &str) -> Response {
     })
 }
 
+/// A rule across the form between groups of rows: Restore defaults apart from the fields it
+/// resets.
+pub fn separator(ui: &mut Ui, t: &Tokens) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), SPACE_6 + 1.0), egui::Sense::hover());
+    super::mark(ui.layer_id(), "separator", r, "");
+    ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, t.dialog_rule));
+}
+
 /// A button across the whole form, label column too, under the full-width control it acts with
 /// (Assign under the preset strip); dimmed and inert when not `enabled`. Its response, for its
 /// click.

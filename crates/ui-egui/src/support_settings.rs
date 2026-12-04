@@ -1,7 +1,7 @@
 //! The support settings card, shown for as long as Support edition lasts: a tab per part of a
 //! support (Tip, Body, Base, Raft) drawing its part close up, its dimensions numbered as the
-//! fields under it and lit with the field in use, then the part's constraints as rows, Restore
-//! defaults, the strip that picks the preset in use (the one edited, and the one new
+//! fields under it and lit with the field in use, the part's geometry and its placement limits
+//! in two sections, Restore defaults, the strip that picks the preset in use (the one edited, and the one new
 //! supports follow) and Assign, which makes the selected supports follow it. Every edit runs
 //! `support.configure` at once and resizes every support following the preset (the Raft tab:
 //! the one raft); settings are not undo steps, and `ResinApp::run` keeps them in the
@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::theme::Tokens;
 use crate::theme::metrics::*;
 use crate::ui_kit::Tip as _;
-use crate::ui_kit::{self, Action, Buttons, Card, Confirm, FigureCheck, FigureField, FigureSlot};
+use crate::ui_kit::{self, Action, Buttons, Card, Confirm, FigureField, FigureSlot};
 use crate::{EditMode, ResinApp, i18n};
 
 /// The card's tabs: the catalog ids of their names, in order.
@@ -82,6 +82,7 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
             BASE => base_rows(ui, &t, &mut p),
             _ => raft_rows(ui, &t, &mut p),
         }
+        ui_kit::separator(ui, &t);
         if ui_kit::wide_button(ui, i18n::tr("ui.restore_defaults"), true).clicked() {
             reset = true;
         }
@@ -223,89 +224,113 @@ const BODY_FIGURE: f32 = 124.0;
 const BASE_FIGURE: f32 = 137.0;
 const RAFT_FIGURE: f32 = 128.0;
 
+/// The section of each tab that shapes its part, and the one that limits where it goes.
+fn geometry<R>(ui: &mut egui::Ui, t: &Tokens, add: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    ui_kit::section(ui, t, "supports_geometry", i18n::tr("supports.section.geometry"), true, add)
+}
+
+fn placement<R>(ui: &mut egui::Ui, t: &Tokens, add: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    ui_kit::section(ui, t, "supports_placement", i18n::tr("supports.section.placement"), true, add)
+}
+
 fn tip_rows(ui: &mut egui::Ui, t: &Tokens, p: &mut SupportPreset) {
     let shown = *p;
-    let tip = &mut p.tip;
-    // In the figure's order, top down.
-    ui_kit::figure_grid(
-        ui,
-        t,
-        "tip",
-        TIP_FIGURE,
-        None,
-        &mut [
-            field("supports.tip.contact", &mut tip.contact_diameter, "tip", "contact_diameter", " mm"),
-            field("supports.tip.penetration", &mut tip.penetration, "tip", "penetration", " mm"),
-            field("supports.tip.length", &mut tip.length, "tip", "length", " mm"),
-            field("supports.tip.upper", &mut tip.upper_diameter, "tip", "upper_diameter", " mm"),
-        ],
-        |painter, rect, slots| tip_figure(&Fig { p: painter, t, rect, slots }, &shown),
-    );
-    shape_row(ui, t, "supports.tip.shape", "contact_shape", &mut p.tip.contact_shape, &ContactShape::ALL, contact_name);
-    number_row(ui, t, "supports.tip.max_angle", &mut p.tip.max_angle, "tip", "max_angle", "°").tip(i18n::tr("supports.tip.max_angle.help"));
-    number_row(ui, t, "supports.tip.max_normal_angle", &mut p.tip.max_normal_angle, "tip", "max_normal_angle", "°")
-        .tip(i18n::tr("supports.tip.max_normal_angle.help"));
-    number_row(ui, t, "supports.tip.clearance", &mut p.tip.clearance, "tip", "clearance", " mm");
+    geometry(ui, t, |ui| {
+        let tip = &mut p.tip;
+        // In the figure's order, top down.
+        ui_kit::figure_grid(
+            ui,
+            t,
+            "tip",
+            TIP_FIGURE,
+            &mut [
+                field("supports.tip.contact", &mut tip.contact_diameter, "tip", "contact_diameter", " mm"),
+                field("supports.tip.penetration", &mut tip.penetration, "tip", "penetration", " mm"),
+                field("supports.tip.length", &mut tip.length, "tip", "length", " mm"),
+                field("supports.tip.upper", &mut tip.upper_diameter, "tip", "upper_diameter", " mm"),
+            ],
+            |painter, rect, slots| tip_figure(&Fig { p: painter, t, rect, slots }, &shown),
+        );
+        shape_row(ui, t, "supports.tip.shape", "contact_shape", &mut tip.contact_shape, &ContactShape::ALL, contact_name);
+    });
+    placement(ui, t, |ui| {
+        let tip = &mut p.tip;
+        number_row(ui, t, "supports.tip.max_angle", &mut tip.max_angle, "tip", "max_angle", "°").tip(i18n::tr("supports.tip.max_angle.help"));
+        number_row(ui, t, "supports.tip.max_normal_angle", &mut tip.max_normal_angle, "tip", "max_normal_angle", "°")
+            .tip(i18n::tr("supports.tip.max_normal_angle.help"));
+        number_row(ui, t, "supports.tip.clearance", &mut tip.clearance, "tip", "clearance", " mm");
+    });
 }
 
 fn body_rows(ui: &mut egui::Ui, t: &Tokens, p: &mut SupportPreset) {
     let shown = *p;
-    ui_kit::figure_grid(
-        ui,
-        t,
-        "body",
-        BODY_FIGURE,
-        None,
-        &mut [field("supports.body.diameter", &mut p.body.diameter, "body", "diameter", " mm")],
-        |painter, rect, slots| body_figure(&Fig { p: painter, t, rect, slots }, &shown),
-    );
-    shape_row(ui, t, "supports.body.shape", "body_shape", &mut p.body.shape, &BodyShape::ALL, body_name);
-    number_row(ui, t, "supports.body.max_angle", &mut p.body.max_angle, "body", "max_angle", "°");
-    number_row(ui, t, "supports.body.clearance", &mut p.body.clearance, "body", "clearance", " mm");
-    ui_kit::row(ui, t, i18n::tr("supports.body.segments"), |ui| ui_kit::number_field(ui, &mut p.body.segments, SEGMENTS, 0.1, "", 0));
+    geometry(ui, t, |ui| {
+        let body = &mut p.body;
+        ui_kit::figure_grid(
+            ui,
+            t,
+            "body",
+            BODY_FIGURE,
+            &mut [field("supports.body.diameter", &mut body.diameter, "body", "diameter", " mm")],
+            |painter, rect, slots| body_figure(&Fig { p: painter, t, rect, slots }, &shown),
+        );
+        shape_row(ui, t, "supports.body.shape", "body_shape", &mut body.shape, &BodyShape::ALL, body_name);
+        ui_kit::row(ui, t, i18n::tr("supports.body.segments"), |ui| ui_kit::number_field(ui, &mut body.segments, SEGMENTS, 0.1, "", 0));
+    });
+    placement(ui, t, |ui| {
+        number_row(ui, t, "supports.body.max_angle", &mut p.body.max_angle, "body", "max_angle", "°");
+        number_row(ui, t, "supports.body.clearance", &mut p.body.clearance, "body", "clearance", " mm");
+    });
 }
 
 fn base_rows(ui: &mut egui::Ui, t: &Tokens, p: &mut SupportPreset) {
     let shown = *p;
-    let base = &mut p.base;
-    ui_kit::figure_grid(
-        ui,
-        t,
-        "base",
-        BASE_FIGURE,
-        None,
-        &mut [
-            field("supports.base.height", &mut base.height, "base", "height", " mm"),
-            field("supports.base.diameter", &mut base.diameter, "base", "diameter", " mm"),
-        ],
-        |painter, rect, slots| base_figure(&Fig { p: painter, t, rect, slots }, &shown),
-    );
+    // A base has nothing that limits where it goes: no placement section.
+    geometry(ui, t, |ui| {
+        let base = &mut p.base;
+        ui_kit::figure_grid(
+            ui,
+            t,
+            "base",
+            BASE_FIGURE,
+            &mut [
+                field("supports.base.height", &mut base.height, "base", "height", " mm"),
+                field("supports.base.diameter", &mut base.diameter, "base", "diameter", " mm"),
+            ],
+            |painter, rect, slots| base_figure(&Fig { p: painter, t, rect, slots }, &shown),
+        );
+    });
 }
 
 fn raft_rows(ui: &mut egui::Ui, t: &Tokens, p: &mut SupportPreset) {
+    // Above the sections: it turns the whole tab on or off.
+    ui_kit::check_row(ui, t, i18n::tr("supports.raft.enabled"), i18n::tr("supports.raft.enabled.help"), &mut p.raft.enabled);
     let shown = *p;
-    let raft = &mut p.raft;
     // Off, the raft's sizes stay in view with the values it gets back when turned on again.
-    let on = raft.enabled;
-    let sloped = on && raft.edge != RaftEdge::Straight;
-    let rim = on && raft.rim_height > 0.0;
-    ui_kit::figure_grid(
-        ui,
-        t,
-        "raft",
-        RAFT_FIGURE,
-        Some(FigureCheck { label: i18n::tr("supports.raft.enabled"), help: i18n::tr("supports.raft.enabled.help"), value: &mut raft.enabled }),
-        &mut [
-            FigureField { enabled: rim, ..field("supports.raft.rim_width", &mut raft.rim_width, "raft", "rim_width", " mm") },
-            FigureField { enabled: on, ..field("supports.raft.rim_height", &mut raft.rim_height, "raft", "rim_height", " mm") },
-            FigureField { enabled: on, ..field("supports.raft.thickness", &mut raft.thickness, "raft", "thickness", " mm") },
-            FigureField { enabled: sloped, ..field("supports.raft.edge_angle", &mut raft.edge_angle, "raft", "edge_angle", "°") },
-            FigureField { enabled: on, ..field("supports.raft.margin", &mut raft.margin, "raft", "margin", " mm") },
-        ],
-        |painter, rect, slots| raft_figure(&Fig { p: painter, t, rect, slots }, &shown),
-    );
-    shape_row(ui, t, "supports.raft.edge", "raft_edge", &mut p.raft.edge, &RaftEdge::ALL, edge_name);
-    number_row(ui, t, "supports.raft.merge_distance", &mut p.raft.merge_distance, "raft", "merge_distance", " mm");
+    let on = p.raft.enabled;
+    let sloped = on && p.raft.edge != RaftEdge::Straight;
+    let rim = on && p.raft.rim_height > 0.0;
+    geometry(ui, t, |ui| {
+        let raft = &mut p.raft;
+        ui_kit::figure_grid(
+            ui,
+            t,
+            "raft",
+            RAFT_FIGURE,
+            &mut [
+                FigureField { enabled: rim, ..field("supports.raft.rim_width", &mut raft.rim_width, "raft", "rim_width", " mm") },
+                FigureField { enabled: on, ..field("supports.raft.rim_height", &mut raft.rim_height, "raft", "rim_height", " mm") },
+                FigureField { enabled: on, ..field("supports.raft.thickness", &mut raft.thickness, "raft", "thickness", " mm") },
+                FigureField { enabled: sloped, ..field("supports.raft.edge_angle", &mut raft.edge_angle, "raft", "edge_angle", "°") },
+                FigureField { enabled: on, ..field("supports.raft.margin", &mut raft.margin, "raft", "margin", " mm") },
+            ],
+            |painter, rect, slots| raft_figure(&Fig { p: painter, t, rect, slots }, &shown),
+        );
+        shape_row(ui, t, "supports.raft.edge", "raft_edge", &mut raft.edge, &RaftEdge::ALL, edge_name);
+    });
+    placement(ui, t, |ui| {
+        number_row(ui, t, "supports.raft.merge_distance", &mut p.raft.merge_distance, "raft", "merge_distance", " mm");
+    });
 }
 
 /// Millimetres to points, clamped so a part stays visible and inside the figure.
@@ -556,9 +581,10 @@ mod tests {
         egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }
     }
 
-    /// One frame of the card and its confirmation, with these events.
+    /// One frame of the card and its confirmation, with these events, on a screen tall enough
+    /// that the card does not scroll: its last row (Assign) stays where a click can reach it.
     fn frame(ctx: &egui::Context, app: &mut ResinApp, events: Vec<egui::Event>) {
-        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))), events, ..Default::default() };
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 1000.0))), events, ..Default::default() };
         let mut out = ctx.run_ui(raw, |ui| panel(app, ui.ctx()));
         out.textures_delta.clear();
     }

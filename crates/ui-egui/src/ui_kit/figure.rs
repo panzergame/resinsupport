@@ -7,7 +7,7 @@ use std::ops::RangeInclusive;
 
 use egui::{Align2, FontId, Painter, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 
-use super::{checks::checkbox, fields::number_field};
+use super::fields::number_field;
 
 use crate::theme::Tokens;
 use crate::theme::metrics::*;
@@ -24,13 +24,6 @@ pub struct FigureField<'a> {
     pub speed: f64,
     /// Off: the field shows its value dimmed and takes no input.
     pub enabled: bool,
-}
-
-/// A checkbox between a [`figure_grid`]'s picture and its fields: a part the picture shows or not.
-pub struct FigureCheck<'a> {
-    pub label: &'a str,
-    pub help: &'a str,
-    pub value: &'a mut bool,
 }
 
 /// Where a [`figure_grid`] field went (in the order given): its control's rect, and whether it is
@@ -53,34 +46,25 @@ pub fn figure_marker(painter: &Painter, t: &Tokens, n: usize, center: Pos2, hot:
     painter.text(center + vec2(0.0, 0.5), Align2::CENTER_CENTER, n.to_string(), FontId::proportional(FONT_SMALL - 1.0), ink);
 }
 
-/// A figure `height` tall across the form, then `check` if any, then `fields` two to a row, each
-/// under its number and caption: the caller paints the figure, numbering each field's dimension
-/// with [`figure_marker`] in the order given. Whether a field or the check changed.
+/// A figure `height` tall across the form, then `fields` two to a row, each under its number and
+/// caption: the caller paints the figure, numbering each field's dimension with
+/// [`figure_marker`] in the order given. Whether a field changed.
 pub fn figure_grid(
     ui: &mut Ui,
     t: &Tokens,
     id: &str,
     height: f32,
-    check: Option<FigureCheck<'_>>,
     fields: &mut [FigureField<'_>],
     paint: impl FnOnce(&Painter, Rect, &[FigureSlot]),
 ) -> bool {
     let width = ui.available_width();
     let rows = fields.len().div_ceil(2);
-    let check_height = if check.is_some() { CONTROL_HEIGHT + SPACE_6 } else { 0.0 };
     let grid = rows as f32 * CELL + rows.saturating_sub(1) as f32 * SPACE_8;
-    let (rect, _) = ui.allocate_exact_size(vec2(width, height + SPACE_8 + check_height + grid), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height + SPACE_8 + grid), Sense::hover());
     super::mark(ui.layer_id(), "figure", rect, id);
     let figure = Rect::from_min_size(rect.min, vec2(width, height));
-    let mut top = figure.bottom() + SPACE_8;
+    let top = figure.bottom() + SPACE_8;
     let mut changed = false;
-    if let Some(FigureCheck { label, help, value }) = check {
-        let at = Rect::from_min_size(pos2(rect.left(), top), vec2(width, CONTROL_HEIGHT));
-        let mut child =
-            ui.new_child(egui::UiBuilder::new().id_salt((id, "check")).max_rect(at).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        changed |= checkbox(&mut child, t, label, value).on_hover_text(help).changed();
-        top += check_height;
-    }
     let column = (width - SPACE_8) / 2.0;
     let mut slots = Vec::with_capacity(fields.len());
     for (i, f) in fields.iter_mut().enumerate() {

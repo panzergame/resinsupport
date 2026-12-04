@@ -444,6 +444,8 @@
   "supports.reset_ok": "Restore",
   "supports.reset_raft_confirm": "Restore the raft to its default values?",
   "supports.reset_title": "Restore Defaults",
+  "supports.section.geometry": "Geometry",
+  "supports.section.placement": "Placement",
   "supports.shape.cone": "Cone",
   "supports.shape.cylinder": "Cylinder",
   "supports.shape.prism": "Prism",

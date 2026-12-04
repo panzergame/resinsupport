@@ -33,8 +33,8 @@ pub use fields::{
     choice_row, choice_row_help, dropdown, dropdown_item, dropdown_menu, multiline_text_field, number_field, number_fields, parse_number, slider,
     text_field,
 };
-pub use figure::{FigureCheck, FigureField, FigureSlot, MARKER_RADIUS, figure_grid, figure_marker};
-pub use layout::{StatusTone, action_row, caption, hint, row, scope, sized_row, status_line, value_row, warning_caption, wide_button};
+pub use figure::{FigureField, FigureSlot, MARKER_RADIUS, figure_grid, figure_marker};
+pub use layout::{StatusTone, action_row, caption, hint, row, scope, separator, sized_row, status_line, value_row, warning_caption, wide_button};
 pub use list::{BrowserRow, BrowserRowResponse, RenameEnd, browser_row, rename_row};
 pub use menu::{MenuItem, menu_list, menu_separator};
 pub use preset_row::{PresetAction, PresetRow, PresetRowState, PresetRows};
@@ -168,12 +168,21 @@ impl Card<'_> {
             // the card sits; an anchored card placed by that width would move on every repaint.
             // The body is a child, which does not grow the card, and the card takes its own width.
             let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(ui.available_rect_before_wrap()));
-            egui::ScrollArea::vertical()
+            let scroll = egui::ScrollArea::vertical()
                 .id_salt("card_body")
                 .min_scrolled_height(0.0)
                 .max_height(body_height)
                 .auto_shrink([false, true])
                 .show(&mut body_ui, |ui| egui::Frame::NONE.inner_margin(inset).show(ui, |ui| scope(ui, t, body)));
+            // egui gives the body's scroll bar a role and no name: it reads as the card's.
+            let bar = scroll.id.with(1);
+            if ui.ctx().viewport(|v| v.this_pass.widgets.get(bar).is_some()) {
+                ui.ctx().accesskit_node_builder(bar, |node| {
+                    if node.label().is_none_or(str::is_empty) {
+                        node.set_label(self.title);
+                    }
+                });
+            }
             ui.allocate_exact_size(vec2(ui.available_width(), body_ui.min_rect().height()), Sense::hover());
             if !permanent {
                 let clicked = footer(ui, t, self.buttons);
