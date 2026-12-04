@@ -153,6 +153,7 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 ### Get a support down to the plate
 **As a** maker, **I want** every tip to get a body down to the plate that keeps clear of my models, **so that** I only have to choose where to touch the model.
 - Straight down, or with one knee no steeper than the preset's max tilt, keeping `body.clearance` from every model.
+- The tip leans at most the preset's vertical max tilt from straight up (85°) and its normal max tilt from the surface's normal (60°); a branch's tip too, so none prints downwards from its joint. A spot where no tip keeps both gets no path.
 - Just below the head the body keeps the tip's own clearance (`tip.clearance`), so a tip beside a lip or a step still gets a body: lower it on the card instead of the body's.
 - A tip with no valid path is kept and shown in a warning colour, never refused: I may still move the model.
 
@@ -178,6 +179,7 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 - L with two tips selected (or one, or none for the newest, then a press on a surface for the other end); lines chain on.
 - Both ends on the same model; the tips land on that model only.
 - Shift+wheel or the card sets the spacing; tips are cast onto the surface; Enter adds them as one undo step.
+- A tip that can't reach its shared head within the tip tilts (on a wall, below the head) gets a body of its own.
 - Command: `support.add_line`
 
 ### Brace supports together

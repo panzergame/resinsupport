@@ -20,7 +20,7 @@
 
 use resin_geom::{Aabb3, Affine3, Vec3};
 
-use crate::{Model, Scene, Support, SupportPreset};
+use crate::{Model, Scene, Support, SupportPreset, Tip};
 
 /// The polar steps of the cone search: no coarser than this, in degrees.
 const POLAR_STEP: f64 = 5.0;
@@ -36,6 +36,9 @@ const LEAN_COST: f64 = 0.1;
 const TIP_FREE: f64 = 0.25;
 /// A segment this close to a triangle crosses it.
 const TOUCH: f64 = 1e-6;
+/// How far past a tilt limit a tip's cosine may be and still keep it: the axis [`tip_axis`]
+/// makes sits on the limit.
+const TILT_SLACK: f64 = 1e-9;
 
 /// Where a support goes.
 #[derive(Clone, Debug, PartialEq)]
@@ -54,8 +57,9 @@ pub struct Route {
     pub foot: bool,
     /// How many clearance tests the search ran: what it cost.
     pub tests: u32,
-    /// The user placed the corners, and they break a rule: a lean past `body.max_angle`, a body
-    /// that goes up or comes within `body.clearance` of a model, a knee in the base.
+    /// The user placed the corners, and they break a rule: a tip past its tilt limits, a lean
+    /// past `body.max_angle`, a body that goes up or comes within `body.clearance` of a model, a
+    /// knee in the base. A branch breaking its tip's limits or going through a model.
     pub fault: bool,
 }
 
@@ -115,17 +119,35 @@ impl Neck {
 }
 
 /// The tip's axis: the surface normal, turned towards straight down until it leans no more than
-/// `max_degrees` from it. `None` when no such axis leaves the surface (a face looking straight
-/// up, a normal that is not a direction).
-fn tip_axis(normal: Vec3, max_degrees: f64) -> Option<Vec3> {
+/// `tip.max_angle` from it, which leaves it as near the normal as that limit allows. `None` when
+/// that is still more than `tip.max_normal_angle` from the normal or does not leave the surface
+/// (a face looking straight up, a normal that is not a direction).
+fn tip_axis(normal: Vec3, tip: &Tip) -> Option<Vec3> {
     let n = normal.normalized()?;
-    let max = max_degrees.to_radians();
+    let max = tip.max_angle.to_radians();
     if n.dot(-Vec3::Z) >= max.cos() - 1e-12 {
         return Some(n);
     }
     let side = Vec3::new(n.x, n.y, 0.0).normalized()?;
     let axis = -Vec3::Z * max.cos() + side * max.sin();
-    (axis.dot(n) > 0.0).then_some(axis)
+    (axis.dot(n) > 0.0 && axis.dot(n) >= tip.max_normal_angle.to_radians().cos() - TILT_SLACK).then_some(axis)
+}
+
+/// Where a support's own tip at `contact`, on a face with outward `normal`, puts its head under
+/// `tip`. `None` when no axis keeps both of the tip's tilt limits.
+pub(crate) fn free_head(contact: Vec3, normal: Vec3, tip: &Tip) -> Option<Vec3> {
+    tip_axis(normal, tip).map(|axis| contact + axis * tip.length)
+}
+
+/// Whether a tip straight from `contact` (outward `normal`) to `head` keeps `tip`'s limits: it
+/// leaves the surface, leans no more than `max_angle` from straight down, so it never goes down
+/// from its joint, and no more than `max_normal_angle` from the normal.
+pub(crate) fn tip_fits(contact: Vec3, normal: Vec3, head: Vec3, tip: &Tip) -> bool {
+    let (Some(axis), Some(n)) = ((head - contact).normalized(), normal.normalized()) else { return false };
+    let along = axis.dot(n);
+    along > 0.0
+        && along >= tip.max_normal_angle.to_radians().cos() - TILT_SLACK
+        && axis.dot(-Vec3::Z) >= tip.max_angle.to_radians().cos() - TILT_SLACK
 }
 
 /// Where support `s`'s tip meets its body under preset `p`, as [`route`] puts it: a branch's is
@@ -137,7 +159,7 @@ pub fn support_head(scene: &Scene, s: &Support, p: &SupportPreset) -> Option<Vec
         let Some(parent) = s.parent else {
             return Some(match s.corners.as_ref().and_then(|c| c.first()) {
                 Some(&h) => h,
-                None => tip_axis(s.normal, p.tip.max_angle).map_or(s.tip, |axis| s.tip + axis * p.tip.length),
+                None => free_head(s.tip, s.normal, &p.tip).unwrap_or(s.tip),
             });
         };
         s = scene.supports().iter().find(|t| t.id == parent)?;
@@ -155,7 +177,7 @@ pub fn route(scene: &Scene, s: &Support, p: &SupportPreset) -> Route {
         return placed(models, s, corners, p);
     }
     let mut out = Route { contact: s.tip, axis: s.normal, head: s.tip, body: Vec::new(), tests: 0, fault: false, foot: true };
-    let Some(axis) = tip_axis(s.normal, p.tip.max_angle) else { return out };
+    let Some(axis) = tip_axis(s.normal, &p.tip) else { return out };
     let head = s.tip + axis * p.tip.length;
     out.axis = axis;
     out.head = head;
@@ -241,15 +263,15 @@ pub(crate) fn placed_corners(scene: &Scene, s: &Support, p: &SupportPreset) -> V
     }
 }
 
-/// A branch: its tip straight from its contact to the head it shares, flagged when it does not
-/// leave the surface or goes through a model. Placed corners are ignored: it has no joint to place.
+/// A branch: its tip straight from its contact to the head it shares, flagged when it breaks the
+/// tip's tilt limits ([`tip_fits`]) or goes through a model. Placed corners are ignored: it has
+/// no joint to place.
 fn branch(scene: &Scene, s: &Support, p: &SupportPreset) -> Route {
     let mut out = Route { contact: s.tip, axis: s.normal, head: s.tip, body: Vec::new(), tests: 0, fault: false, foot: false };
     let Some(head) = support_head(scene, s, p) else { return out };
     let Some(axis) = (head - s.tip).normalized() else { return out };
     let mut obs = Obstacles { models: scene.models().iter().filter_map(|m| Some((m, m.transform.inverse()?))).collect(), tests: 0 };
-    let leaves = s.normal.normalized().is_some_and(|n| axis.dot(n) > 0.0);
-    out.fault = !(leaves && obs.clear(s.tip + axis * (s.tip.dist(head) * TIP_FREE), head, TOUCH));
+    out.fault = !(tip_fits(s.tip, s.normal, head, &p.tip) && obs.clear(s.tip + axis * (s.tip.dist(head) * TIP_FREE), head, TOUCH));
     out.axis = axis;
     out.head = head;
     out.body = vec![head];
@@ -287,7 +309,8 @@ fn placed(models: &[Model], s: &Support, corners: &[Vec3], p: &SupportPreset) ->
             })
         }
         && obs.clear(foot, foot + Vec3::Z * (base_top - base_r).max(0.0), base_r);
-    out.fault = !(leans_ok && clear && last.z > base_top);
+    let tip_ok = tip_fits(s.tip, s.normal, head, &p.tip);
+    out.fault = !(tip_ok && leans_ok && clear && last.z > base_top);
     out.tests = obs.tests;
     out
 }
@@ -296,21 +319,66 @@ fn placed(models: &[Model], s: &Support, corners: &[Vec3], p: &SupportPreset) ->
 mod tests {
     use super::*;
 
+    /// A tip with `vertical` degrees from straight down and `normal` from the normal to lean.
+    fn limits(vertical: f64, normal: f64) -> Tip {
+        Tip { max_angle: vertical, max_normal_angle: normal, ..crate::PresetId::Medium.defaults().tip }
+    }
+
     #[test]
     fn the_tip_leans_no_more_than_allowed() {
-        let down = tip_axis(-Vec3::Z, 40.0).unwrap();
+        // No limit from the normal but leaving the surface: the lean from straight down alone.
+        let tip = limits(40.0, 90.0);
+        let down = tip_axis(-Vec3::Z, &tip).unwrap();
         assert_eq!(down, -Vec3::Z);
-        let wall = tip_axis(Vec3::X, 40.0).unwrap();
+        let wall = tip_axis(Vec3::X, &tip).unwrap();
         assert!((wall.dot(-Vec3::Z) - 40f64.to_radians().cos()).abs() < 1e-12);
         assert!(wall.x > 0.0 && wall.y.abs() < 1e-12);
         // Within the lean: the normal as it is.
         let n = Vec3::new(0.3, 0.0, -1.0).normalized().unwrap();
-        assert!(tip_axis(n, 40.0).unwrap().dist(n) < 1e-12);
-        assert_eq!(tip_axis(Vec3::Z, 40.0), None);
-        assert_eq!(tip_axis(Vec3::ZERO, 40.0), None);
-        assert_eq!(tip_axis(Vec3::new(f64::NAN, 0.0, 0.0), 40.0), None);
+        assert!(tip_axis(n, &tip).unwrap().dist(n) < 1e-12);
+        assert_eq!(tip_axis(Vec3::Z, &tip), None);
+        assert_eq!(tip_axis(Vec3::ZERO, &tip), None);
+        assert_eq!(tip_axis(Vec3::new(f64::NAN, 0.0, 0.0), &tip), None);
         // A face looking up and out gets an axis only while it still leaves the face.
-        assert!(tip_axis(Vec3::new(1.0, 0.0, 0.2).normalized().unwrap(), 40.0).is_some());
-        assert_eq!(tip_axis(Vec3::new(1.0, 0.0, 3.0).normalized().unwrap(), 40.0), None);
+        let up_and_out = Vec3::new(1.0, 0.0, 0.2).normalized().unwrap();
+        assert!(tip_axis(up_and_out, &tip).is_some());
+        assert_eq!(tip_axis(Vec3::new(1.0, 0.0, 3.0).normalized().unwrap(), &tip), None);
+    }
+
+    /// A wall's normal is 90° from straight down: held to 40° from it, the tip is 50° from the
+    /// normal. A face looking up and out (1, 0, 0.2) is 90° + atan(0.2) = 101.3° from straight
+    /// down, so 61.3° from the normal at 40°.
+    #[test]
+    fn the_tip_keeps_near_the_normal() {
+        assert!(tip_axis(Vec3::X, &limits(40.0, 50.0)).is_some());
+        assert_eq!(tip_axis(Vec3::X, &limits(40.0, 45.0)), None);
+        let up_and_out = Vec3::new(1.0, 0.0, 0.2).normalized().unwrap();
+        assert!(tip_axis(up_and_out, &limits(40.0, 62.0)).is_some());
+        assert_eq!(tip_axis(up_and_out, &limits(40.0, 60.0)), None);
+        // Within both limits, a free head fits as a branch's would.
+        let tip = limits(85.0, 60.0);
+        let head = free_head(Vec3::ZERO, Vec3::X, &tip).unwrap();
+        assert!(tip_fits(Vec3::ZERO, Vec3::X, head, &tip));
+    }
+
+    #[test]
+    fn a_tip_never_goes_down_from_its_head() {
+        let tip = limits(85.0, 60.0);
+        let under = -Vec3::Z;
+        // Straight up from a face looking down, then 45° off it: both within.
+        assert!(tip_fits(Vec3::ZERO, under, Vec3::new(0.0, 0.0, -2.0), &tip));
+        assert!(tip_fits(Vec3::ZERO, under, Vec3::new(2.0, 0.0, -2.0), &tip));
+        // 63.4° from the normal: past 60°.
+        assert!(!tip_fits(Vec3::ZERO, under, Vec3::new(2.0, 0.0, -1.0), &tip));
+        // On a wall, the head level with the contact is 90° from straight down, and above it the
+        // tip would print downwards from its joint: both past 85°, though near the normal.
+        let wall = Vec3::X;
+        assert!(tip_fits(Vec3::ZERO, wall, Vec3::new(2.0, 0.0, -0.5), &tip));
+        assert!(!tip_fits(Vec3::ZERO, wall, Vec3::new(2.0, 0.0, 0.0), &tip));
+        assert!(!tip_fits(Vec3::ZERO, wall, Vec3::new(2.0, 0.0, 0.5), &tip));
+        // Into the surface, onto the contact, or no direction at all.
+        assert!(!tip_fits(Vec3::ZERO, wall, Vec3::new(-2.0, 0.0, -0.5), &tip));
+        assert!(!tip_fits(Vec3::ZERO, wall, Vec3::ZERO, &tip));
+        assert!(!tip_fits(Vec3::ZERO, Vec3::ZERO, Vec3::new(0.0, 0.0, -2.0), &tip));
     }
 }

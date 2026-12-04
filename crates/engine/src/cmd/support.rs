@@ -3,12 +3,13 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{ids_param, num_param, select_ids, vec3_param};
+use crate::route::{free_head, tip_fits};
 use crate::session::MAX_EXTENT;
 use crate::support_line::{DEFAULT_TIPS_PER_BODY, MAX_LINE_TIPS, line_points};
 use crate::support_settings::preset_param;
 use crate::{
     BracePairing, BraceParams, BracePattern, DEFAULT_MAX_DISTANCE, EngineError, MAX_BRACES, MAX_DISTANCE_RANGE, PresetId, Result, Route, Session,
-    SupportPart, brace_pairs, brace_solids, route,
+    SupportPart, brace_pairs, brace_solids, route, support_head,
 };
 use resin_geom::Vec3;
 
@@ -56,7 +57,9 @@ pub(crate) fn add(s: &mut Session, p: &Value) -> Result<Value> {
 /// both on one model.
 /// Ends sharing one body give it every new tip; otherwise the new tips go in runs of `per_body`
 /// along the line, each run's middle tip a new support and the others its branches, so no tip
-/// reaches far sideways to its head. Points that land on no surface are skipped, and end a run.
+/// reaches far sideways to its head. A tip whose way to the head would break its tilt limits
+/// (down from the joint, too far from the normal) is a new support instead. Points that land on
+/// no surface are skipped, and end a run.
 pub(crate) fn add_line(s: &mut Session, p: &Value) -> Result<Value> {
     let from = p.get("from").and_then(Value::as_u64).ok_or_else(|| EngineError::BadParams("`from` must be a support id".into()))?;
     check_known(s, &[from])?;
@@ -95,10 +98,18 @@ pub(crate) fn add_line(s: &mut Session, p: &Value) -> Result<Value> {
     let to_root = to.as_u64().and_then(|id| s.scene.root_of(id));
     let hits: Vec<(u64, Vec3, Vec3)> = points.iter().filter_map(|q| q.hit).collect();
     let skipped = points.len() - hits.len();
+    let tip = s.support_settings.preset(preset).tip;
+    let fits = |head: Option<Vec3>, point: Vec3, normal: Vec3, tip: &crate::Tip| head.is_some_and(|h| tip_fits(point, normal, h, tip));
     match s.scene.root_of(from).filter(|r| Some(*r) == to_root) {
         Some(root) => {
+            let body = s.scene.supports().iter().find(|t| t.id == root).map(|t| {
+                let p = s.support_settings.of(t);
+                (support_head(&s.scene, t, &p), p.tip)
+            });
+            let (head, root_tip) = body.ok_or_else(|| EngineError::BadParams(format!("no support {root}")))?;
             for &(model, point, normal) in &hits {
-                ids.push(s.scene.add_support(model, point, normal, Some(root), preset)?);
+                let parent = fits(head, point, normal, &root_tip).then_some(root);
+                ids.push(s.scene.add_support(model, point, normal, parent, preset)?);
             }
         }
         None => {
@@ -110,10 +121,12 @@ pub(crate) fn add_line(s: &mut Session, p: &Value) -> Result<Value> {
                     let Some(&(model, point, normal)) = run.get(mid) else { continue };
                     // Before its branches, as a parent must be.
                     let root = s.scene.add_support(model, point, normal, None, preset)?;
+                    let head = free_head(point, normal, &tip);
                     ids.push(root);
                     for (i, &(model, point, normal)) in run.iter().enumerate() {
                         if i != mid {
-                            ids.push(s.scene.add_support(model, point, normal, Some(root), preset)?);
+                            let parent = fits(head, point, normal, &tip).then_some(root);
+                            ids.push(s.scene.add_support(model, point, normal, parent, preset)?);
                         }
                     }
                 }

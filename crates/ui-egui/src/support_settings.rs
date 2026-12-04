@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::theme::Tokens;
 use crate::theme::metrics::*;
+use crate::ui_kit::Tip as _;
 use crate::ui_kit::{self, Action, Buttons, Card, Confirm, FigureField, FigureRow, FigureSlot};
 use crate::{EditMode, ResinApp, i18n};
 
@@ -173,9 +174,9 @@ fn field<'a>(label: &'static str, value: &'a mut f64, group: &str, key: &str, su
 }
 
 /// A number row without a dimension in the figure.
-fn number_row(ui: &mut egui::Ui, t: &Tokens, label: &'static str, value: &mut f64, group: &str, key: &str, suffix: &str) {
+fn number_row(ui: &mut egui::Ui, t: &Tokens, label: &'static str, value: &mut f64, group: &str, key: &str, suffix: &str) -> egui::Response {
     let r = range(group, key).unwrap_or(0.0..=0.0);
-    ui_kit::row(ui, t, i18n::tr(label), |ui| ui_kit::number_field(ui, value, r, 0.5, suffix, 1));
+    ui_kit::row(ui, t, i18n::tr(label), |ui| ui_kit::number_field(ui, value, r, 0.5, suffix, 1))
 }
 
 fn shape_row<S: Copy + PartialEq>(
@@ -242,7 +243,9 @@ fn tip_rows(ui: &mut egui::Ui, t: &Tokens, p: &mut SupportPreset) {
         },
     );
     shape_row(ui, t, "supports.tip.shape", "contact_shape", &mut p.tip.contact_shape, &ContactShape::ALL, contact_name);
-    number_row(ui, t, "supports.tip.max_angle", &mut p.tip.max_angle, "tip", "max_angle", "°");
+    number_row(ui, t, "supports.tip.max_angle", &mut p.tip.max_angle, "tip", "max_angle", "°").tip(i18n::tr("supports.tip.max_angle.help"));
+    number_row(ui, t, "supports.tip.max_normal_angle", &mut p.tip.max_normal_angle, "tip", "max_normal_angle", "°")
+        .tip(i18n::tr("supports.tip.max_normal_angle.help"));
     number_row(ui, t, "supports.tip.clearance", &mut p.tip.clearance, "tip", "clearance", " mm");
 }
 

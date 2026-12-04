@@ -315,8 +315,12 @@ fn a_line_of_tips_between_two_tips() {
     assert_eq!(s.scene.supports(), before.supports());
 
     // Between two tips of one body: every new tip a branch of it.
-    let c = add(&mut s, plates, 1.0, 16.0, Some(a));
-    let r = s.execute("support.add_line", &json!({ "from": c, "to": a, "spacing": 2 })).unwrap();
+    // Test change: c was 6 mm from a, at y 16 with a spacing of 2. a's head is 2 mm below its
+    // contact, so a branch 6 mm off leans atan(6 / 2) = 71.6° from the normal, past the 60° normal
+    // tilt, and the point 4 mm off (63.4°) would go to a body of its own. At 3 mm (56.3°), with a
+    // spacing of 1, the line again makes two tips, both within it.
+    let c = add(&mut s, plates, 1.0, 13.0, Some(a));
+    let r = s.execute("support.add_line", &json!({ "from": c, "to": a, "spacing": 1 })).unwrap();
     let ids: Vec<u64> = r["ids"].as_array().unwrap().iter().filter_map(Value::as_u64).collect();
     assert_eq!(ids.len(), 2);
     assert!(s.scene.supports().iter().filter(|t| ids.contains(&t.id)).all(|t| t.parent == Some(a)));
@@ -900,10 +904,12 @@ fn a_tip_on_a_side_wall_leans_down_and_clears_it() {
     s.execute("support.add", &json!({ "model": m, "point": [10, 5, 15], "normal": [1, 0, 0] })).unwrap();
     let r = &routes(&s)[0];
     assert!(r.reachable());
-    // Medium: a 2 mm tip leaning its 80° from straight down ends 2 sin 80° = 1.97 mm off the wall,
-    // past the body's 0.5 mm radius and 0.5 mm clearance, so the body goes straight down.
+    // Medium: a 2 mm tip leaning its 85° from straight down ends 2 sin 85° = 1.99 mm off the wall,
+    // past the body's 0.5 mm radius and 0.5 mm clearance, so the body goes straight down. That is
+    // 5° from the wall's normal, within its 60°.
+    // Test change: the vertical max tilt was 80° (1.97 mm off); the default is now 85°.
     let off = |deg: f64| Vec3::new(10.0 + 2.0 * deg.to_radians().sin(), 5.0, 15.0 - 2.0 * deg.to_radians().cos());
-    assert!(r.head.dist(off(80.0)) < 1e-9, "{:?}", r.head);
+    assert!(r.head.dist(off(85.0)) < 1e-9, "{:?}", r.head);
     assert_eq!(r.body.len(), 2);
     check_route(&s, r);
     // The tip's tilt is its own: set to the body's 40°, the tip leans as the body may.
@@ -911,6 +917,88 @@ fn a_tip_on_a_side_wall_leans_down_and_clears_it() {
     let r = &routes(&s)[0];
     assert!(r.head.dist(off(40.0)) < 1e-9 && r.body.len() == 2, "{r:?}");
     check_route(&s, r);
+}
+
+/// Held to 40° from straight down, a tip on a wall is 50° from its normal: past a 45° normal
+/// tilt there is no tip and no path.
+#[test]
+fn a_tip_too_far_from_its_normal_has_no_path() {
+    let mut s = Session::new();
+    let m = s.scene.add("block".into(), boxes(&[([0.0, 0.0, 5.0], [10.0, 10.0, 25.0])]));
+    s.execute("support.add", &json!({ "model": m, "point": [10, 5, 15], "normal": [1, 0, 0] })).unwrap();
+    s.execute("support.configure", &json!({ "tip": { "max_angle": 40, "max_normal_angle": 50 } })).unwrap();
+    assert!(routes(&s)[0].reachable());
+    s.execute("support.configure", &json!({ "tip": { "max_normal_angle": 45 } })).unwrap();
+    assert!(!routes(&s)[0].reachable());
+}
+
+/// Every branch's tip keeps its preset's tilts from its contact to its head.
+fn check_branches(s: &Session) {
+    let settings = *s.support_settings();
+    for (t, r) in s.scene.supports().iter().zip(routes(s)) {
+        if t.parent.is_some() {
+            assert!(crate::route::tip_fits(t.tip, t.normal, r.head, &settings.of(t).tip), "{t:?} to {:?}", r.head);
+            assert!(!r.fault, "{t:?}");
+        }
+    }
+}
+
+/// A line down a wall: a root's head is 2 mm out and 2 cos 85° = 0.17 mm below its contact. The
+/// tip 2 mm above it reaches the head 2.17 mm down and 1.99 mm out (42.5° from straight down, 47.5°
+/// from the normal); the one 2 mm below would reach it 1.83 mm up, down from the joint, so it is
+/// a support of its own.
+#[test]
+fn a_line_down_a_wall_never_branches_upwards() {
+    let mut s = Session::new();
+    let m = s.scene.add("block".into(), boxes(&[([0.0, 0.0, 5.0], [10.0, 10.0, 25.0])]));
+    let add = |s: &mut Session, z: f64| {
+        s.execute("support.add", &json!({ "model": m, "point": [10, 5, z], "normal": [1, 0, 0] })).unwrap()["id"].as_u64().unwrap()
+    };
+    let (a, b) = (add(&mut s, 22.0), add(&mut s, 8.0));
+    // 14 mm in gaps of 2: tips at z 20 to 10, in runs (20, 18, 16) and (14, 12, 10).
+    let r = s.execute("support.add_line", &json!({ "from": a, "to": b, "spacing": 2, "per_body": 3 })).unwrap();
+    assert_eq!(r["ids"].as_array().map(Vec::len), Some(6), "{r}");
+    let new = &s.scene.supports()[2..];
+    let z_of = |id: u64| new.iter().find(|t| t.id == id).map_or(f64::NAN, |t| t.tip.z);
+    let roots: Vec<f64> = new.iter().filter(|t| t.parent.is_none()).map(|t| t.tip.z).collect();
+    let branches: Vec<(f64, f64)> = new.iter().filter_map(|t| Some((t.tip.z, z_of(t.parent?)))).collect();
+    assert_eq!(roots, vec![18.0, 16.0, 12.0, 10.0]);
+    assert_eq!(branches, vec![(20.0, 18.0), (14.0, 12.0)]);
+    check_branches(&s);
+}
+
+/// Between two tips of one body under a slab: a's head is 2 mm below it. Held to 40° from the
+/// normal, the branch 3 mm off (56.3°) breaks it and is flagged; of the line's tips, the one 1 mm
+/// off (26.6°) joins the body and the one 2 mm off (45°) gets a body of its own.
+#[test]
+fn a_line_between_tips_of_one_body_keeps_the_normal_tilt() {
+    let mut s = Session::new();
+    let m = s.scene.add("slab".into(), boxes(&[([-10.0, -10.0, 10.0], [20.0, 20.0, 12.0])]));
+    let add = |s: &mut Session, x: f64, parent: Option<u64>| {
+        s.execute("support.add", &json!({ "model": m, "point": [x, 5, 10], "parent": parent })).unwrap()["id"].as_u64().unwrap()
+    };
+    let a = add(&mut s, 0.0, None);
+    let c = add(&mut s, 3.0, Some(a));
+    assert!(!routes(&s)[1].fault);
+    s.execute("support.configure", &json!({ "tip": { "max_normal_angle": 40 } })).unwrap();
+    assert!(routes(&s)[1].fault, "a preset edit flags a branch it no longer fits");
+    let r = s.execute("support.add_line", &json!({ "from": a, "to": c, "spacing": 1 })).unwrap();
+    assert_eq!(r["ids"].as_array().map(Vec::len), Some(2), "{r}");
+    let new: Vec<(f64, Option<u64>)> = s.scene.supports()[2..].iter().map(|t| (t.tip.x, t.parent)).collect();
+    assert_eq!(new, vec![(1.0, Some(a)), (2.0, None)]);
+}
+
+/// Settings stored before the normal tilt have no limit but leaving the surface, as then: their
+/// routes stay as they were.
+#[test]
+fn settings_stored_without_a_normal_tilt_take_none() {
+    use crate::SupportSettings;
+    let (s, problems) =
+        SupportSettings::from_stored(&json!({ "medium": { "tip": { "max_angle": 80 } }, "light": { "tip": { "max_normal_angle": 45 } } }));
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!((s.medium.tip.max_angle, s.medium.tip.max_normal_angle), (80.0, 90.0));
+    assert_eq!((s.light.tip.max_angle, s.light.tip.max_normal_angle), (85.0, 45.0));
+    assert_eq!(s.heavy.tip.max_normal_angle, 60.0, "no preset stored: the built-in one");
 }
 
 #[test]

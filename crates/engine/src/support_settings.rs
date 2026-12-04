@@ -58,7 +58,8 @@ impl PresetId {
                 penetration,
                 length,
                 upper_diameter: upper,
-                max_angle: 80.0,
+                max_angle: 85.0,
+                max_normal_angle: 60.0,
                 clearance: 0.5,
             },
             body: Body { shape: BodyShape::Cylinder, diameter: body, max_angle: 40.0, clearance: 0.5, segments },
@@ -145,9 +146,12 @@ pub struct Tip {
     pub length: f64,
     /// Where the tip meets the body.
     pub upper_diameter: f64,
-    /// Degrees from vertical (the Z axis): the tip follows the surface normal, turned towards
-    /// straight down until it leans no further.
+    /// Degrees from straight down (0: vertical, 90: horizontal): the tip follows the surface
+    /// normal, turned towards straight down until it leans no further. Kept by branches too: a
+    /// tip whose contact is lower than its head would print downwards from the joint.
     pub max_angle: f64,
+    /// Degrees from the surface normal: a tip meeting the surface more obliquely holds poorly.
+    pub max_normal_angle: f64,
     /// The gap the top of the body keeps from every model, for one body clearance radius below
     /// the head: a head beside a lip can start its body there and still keep `body.clearance`
     /// further down.
@@ -268,6 +272,7 @@ const NUMBERS: &[(&str, &str, f64, f64)] = &[
     ("tip", "length", 0.2, 10.0),
     ("tip", "upper_diameter", 0.1, 5.0),
     ("tip", "max_angle", 0.0, 90.0),
+    ("tip", "max_normal_angle", 0.0, 90.0),
     ("tip", "clearance", 0.0, 5.0),
     ("body", "diameter", 0.2, 10.0),
     ("body", "max_angle", 0.0, 80.0),
@@ -304,6 +309,7 @@ impl SupportPreset {
             ("tip", "length") => &mut self.tip.length,
             ("tip", "upper_diameter") => &mut self.tip.upper_diameter,
             ("tip", "max_angle") => &mut self.tip.max_angle,
+            ("tip", "max_normal_angle") => &mut self.tip.max_normal_angle,
             ("tip", "clearance") => &mut self.tip.clearance,
             ("body", "diameter") => &mut self.body.diameter,
             ("body", "max_angle") => &mut self.body.max_angle,
@@ -415,6 +421,10 @@ impl SupportPreset {
         // Stored before the tip had a clearance of its own: the body's applied up to the head.
         if o.get("tip").and_then(|t| t.get("clearance")).is_none() {
             p.tip.clearance = p.body.clearance;
+        }
+        // Stored before the tip had a limit from the normal: none held but leaving the surface.
+        if o.get("tip").and_then(|t| t.get("max_normal_angle")).is_none() {
+            p.tip.max_normal_angle = 90.0;
         }
         if p.validate().is_err() {
             problems.push(id.id().into());
