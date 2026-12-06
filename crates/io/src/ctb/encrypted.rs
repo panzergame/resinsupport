@@ -397,7 +397,7 @@ fn uses_per_layer_settings(job: &SlicedJob) -> bool {
         let bottom = i < bottom_count;
         let (exposure, light_off, phases) =
             if bottom { (e.bottom, e.bottom_light_off, &bottom_phases) } else { (e.normal, e.light_off, &regular_phases) };
-        let motion = Phases::from_travel(&s.layer_motion(i).travel);
+        let motion = Phases::from_travel(&job.layer_motion(i).travel);
         let transition = !bottom && i < transition_end;
         (layer.z - height * (i as f32 + 1.0)).abs() > Z_TOLERANCE
             || (layer.light_off - light_off as f32).abs() > TOLERANCE
@@ -497,7 +497,7 @@ pub(super) fn write(
         let def_at = out.len() as u64;
         let data_at = def_at + LAYER_DEF_SIZE as u64;
         let page = |at: u64| u32::try_from(at / PAGE).map_err(|_| IoError::TooLarge("the file is too large".into()));
-        let motion = s.layer_motion(i);
+        let motion = job.layer_motion(i);
         let def = LayerDef {
             table_size: LAYER_DEF_SIZE as u32,
             z: layer.z,

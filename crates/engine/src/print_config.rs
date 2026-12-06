@@ -80,6 +80,7 @@ impl PrintConfig {
             ("slicing", "exact") => self.settings.slicing.exact = v.as_bool().ok_or_else(|| bad("true or false"))?,
             ("slicing", "dither_z") => self.settings.slicing.dither_z = v.as_bool().ok_or_else(|| bad("true or false"))?,
             ("slicing", "dither_xy") => self.settings.slicing.dither_xy = v.as_bool().ok_or_else(|| bad("true or false"))?,
+            ("motion", "dynamic_lift") => self.settings.motion.dynamic_lift = v.as_bool().ok_or_else(|| bad("true or false"))?,
             _ => {
                 let f = field(group, key).ok_or(FieldError::Unknown)?;
                 let x = v.as_f64().ok_or_else(|| FieldError::Bad(f.describe()))?;

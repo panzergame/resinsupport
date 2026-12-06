@@ -236,6 +236,13 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 **As a** maker, **I want** a slow then fast lift and a fast then slow retract, set separately for bottom and regular layers, **so that** peeling is gentle without slowing the whole print.
 - UVtools' two-phase model; each phase side by side on the card; print time shown per phase.
 
+### Lift less after small layers
+**As a** maker, **I want** the slow lift to be shorter after a layer that leaves little on the film, **so that** prints with small cross-sections take less time without risking the large ones.
+- Dynamic lift on the Regular Layers tab: the slow lift's distance and speed go from their small-area values to the regular ones as the area a lift peels (the layer before's lit area) grows from the small area to the large one; each value has its own column (Slow, small area; Slow, large area; Fast), the slow retract spans both slow columns.
+- Once sliced, the card says the range of areas the print's lifts peel, to set the two areas from.
+- Bottom layers keep their own lift; files without a lift per layer (plain CTB v2, CBDDLP) keep the regular one. Off by default.
+- Command: `print.configure` (`motion.dynamic_lift`, `lift_area_small`, `lift_area_large`, `lift_distance_slow_small`, `lift_speed_slow_small`)
+
 ### Slice the plate
 **As a** maker, **I want** to slice in the background with progress and Cancel, **so that** the window stays usable on big plates.
 - Slice edition (Tab); anti-aliased rasterizer ported from mslicer; supports, braces, raft and labels printed as drawn.

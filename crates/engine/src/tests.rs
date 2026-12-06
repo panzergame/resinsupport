@@ -529,6 +529,8 @@ fn hostile_params_never_panic() {
         json!({ "printer": { "name": 1, "resolution_x": 1e308, "display_x": -1, "mirror_x": "yes" }, "layers": [], "slicing": "aa" }),
         json!({ "printer": { "resolution_x": u64::MAX, "resolution_y": 0.5, "display_y": 1e-300 }, "exposure": { "power": 256, "normal": null } }),
         json!({ "layers": { "height": 1e-300, "bottom_count": u64::MAX, "transition_count": -1 }, "motion": { "lift_speed_slow": 1e308 } }),
+        json!({ "motion": { "dynamic_lift": "yes", "lift_area_small": 1e308, "lift_area_large": -1e308, "lift_distance_slow_small": null } }),
+        json!({ "motion": { "dynamic_lift": true, "lift_area_small": 1e6, "lift_area_large": 0, "lift_speed_slow_small": -0.0 } }),
         json!({ "layers": { "bottom_count": 200, "transition_count": 200 }, "printer": { "build_height": 1 }, "estimates": { "bottle_cost": -0.0 } }),
         json!({ "slicing": { "anti_aliasing": 3 }, "estimates": { "resin_density": 1e308, "bottle_volume": "1" }, "printer": { "name": "\u{0}" } }),
         json!({ "printer": { "name": "x".repeat(10_000), "display_x": 1, "resolution_x": 32768 }, "from_the_future": {} }),
@@ -1963,6 +1965,12 @@ fn print_config_merges_validates_and_round_trips() {
     assert_eq!((c.settings.slicing.anti_aliasing_z, c.settings.slicing.blur_radius, c.settings.slicing.blur_passes), (4, 2, 3));
     assert_eq!((c.settings.slicing.dither_z, c.settings.slicing.dither_xy, c.settings.slicing.dither_floor), (true, true, 90));
     assert_eq!(c.settings.slicing.dither_max_angle, 12.5);
+    s.execute("print.configure", &json!({ "motion": { "dynamic_lift": true, "lift_area_small": 5, "lift_area_large": 250, "lift_distance_slow_small": 1.5, "lift_speed_slow_small": 200 } })).unwrap();
+    let m = s.print_config().settings.motion;
+    assert_eq!(
+        (m.dynamic_lift, m.lift_area_small, m.lift_area_large, m.lift_distance_slow_small, m.lift_speed_slow_small),
+        (true, 5.0, 250.0, 1.5, 200.0)
+    );
 
     // A bad patch leaves everything as it was and names the field.
     let before = s.print_config().clone();
@@ -1980,6 +1988,10 @@ fn print_config_merges_validates_and_round_trips() {
         (json!({ "slicing": { "blur_passes": 9 } }), "slicing.blur_passes"),
         (json!({ "slicing": { "dither_z": 1 } }), "slicing.dither_z"),
         (json!({ "slicing": { "dither_xy": "on" } }), "slicing.dither_xy"),
+        (json!({ "motion": { "dynamic_lift": 1 } }), "motion.dynamic_lift"),
+        (json!({ "motion": { "lift_area_small": -1 } }), "motion.lift_area_small"),
+        (json!({ "motion": { "lift_area_small": 300 } }), "motion.lift_area_small"),
+        (json!({ "motion": { "lift_speed_slow_small": 0 } }), "motion.lift_speed_slow_small"),
         (json!({ "slicing": { "dither_floor": 0 } }), "slicing.dither_floor"),
         (json!({ "slicing": { "dither_floor": 101 } }), "slicing.dither_floor"),
         (json!({ "slicing": { "dither_max_angle": 91 } }), "slicing.dither_max_angle"),

@@ -562,7 +562,7 @@ fn per_layer(job: &SlicedJob) -> bool {
     let (bottom, regular) = (kind(true), kind(false));
     (0u32..).zip(&job.layers).any(|(i, l)| {
         let (exposure, wait, motion) = if i < s.layers.bottom_count { bottom } else { regular };
-        l.exposure != exposure || l.light_off != wait || Motion::from_travel(&s.layer_motion(i).travel) != motion
+        l.exposure != exposure || l.light_off != wait || Motion::from_travel(&job.layer_motion(i).travel) != motion
     })
 }
 
@@ -637,7 +637,7 @@ fn write_layer_def(o: &mut Out, job: &SlicedJob, i: u32, data_len: Option<u32>) 
     for v in [0.0, 0.0, 0.0, l.map_or(0.0, |l| l.light_off)] {
         o.f32(v);
     }
-    o.motion(&Motion::from_travel(&s.layer_motion(i).travel));
+    o.motion(&Motion::from_travel(&job.layer_motion(i).travel));
     o.u16(light_pwm(s, i));
     o.bytes.extend_from_slice(&DELIMITER);
     if let Some(n) = data_len {
@@ -1337,6 +1337,27 @@ mod tests {
     fn write(job: &SlicedJob, version: u32) -> Vec<u8> {
         let opts = GooOptions { version, created_minutes: 29_000_000, ..GooOptions::default() };
         write_goo(job, &previews(), &opts, &Progress::default(), &Cancel::default()).unwrap()
+    }
+
+    /// With dynamic lift, a regular layer peeling a dark layer lifts the small-area 0.5 mm slowly
+    /// and one peeling a lit layer the regular 2 mm: each layer's definition carries its own.
+    #[test]
+    fn dynamic_lift_writes_each_layers_own_lift() {
+        let mut job = job(64, 32, 8);
+        for (i, layer) in job.layers.iter_mut().enumerate() {
+            layer.lit = if i % 2 == 0 { 0 } else { 5_000 };
+        }
+        let m = &mut job.settings.motion;
+        (m.dynamic_lift, m.lift_area_small, m.lift_area_large, m.lift_distance_slow_small) = (true, 1.0, 40.0, 0.5);
+        for version in [30, 52] {
+            let f = read_goo(&write(&job, version)).unwrap();
+            assert!(f.header.per_layer_settings, "v{version}");
+            for (i, got) in (0u32..).zip(&f.layers) {
+                assert_eq!(got.motion, Motion::from_travel(&job.layer_motion(i).travel), "v{version} layer {i}");
+            }
+            // Layer 6 peels layer 5, lit; layer 7 peels layer 6, dark.
+            assert_eq!((job.layer_motion(6).travel.lift_distance_slow, job.layer_motion(7).travel.lift_distance_slow), (2.0, 0.5));
+        }
     }
 
     /// `runs` as a reader gets them back: V5 keeps 8 greys.

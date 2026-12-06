@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{PrintSettings, PrinterProfile};
+use crate::{LayerMotion, PrintSettings, PrinterProfile};
 
 /// `len` pixels of one grey level, row-major, X fastest. 0 is dark, 255 fully lit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +62,20 @@ impl SlicedJob {
     /// The print's height, mm: the last layer's top.
     pub fn height(&self) -> f64 {
         self.layers.last().map_or(0.0, |l| f64::from(l.z))
+    }
+
+    /// The area layer `layer`'s lift peels off the film, mm²: the layer before's lit area, as a
+    /// layer's lift comes before its exposure (UVtools' print sequence). None before the first.
+    pub fn peeled_area(&self, layer: u32) -> f64 {
+        let (px, py) = self.profile.pixel_pitch();
+        let before = layer.checked_sub(1).and_then(|i| self.layers.get(i as usize));
+        before.map_or(0.0, |l| l.lit as f64 * px * py)
+    }
+
+    /// Everything layer `layer` does, its lift following the area it peels with dynamic lift
+    /// ([`PrintSettings::layer_motion_peeling`]): what the printer files write.
+    pub fn layer_motion(&self, layer: u32) -> LayerMotion {
+        self.settings.layer_motion_peeling(layer, self.peeled_area(layer))
     }
 }
 

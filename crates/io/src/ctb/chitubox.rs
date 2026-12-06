@@ -226,7 +226,7 @@ fn per_layer(job: &SlicedJob, v4: bool) -> bool {
     let (bottom, regular) = (globals(true), globals(false));
     (0u32..).zip(&job.layers).any(|(i, l)| {
         let (exposure, wait, phases) = if i < s.layers.bottom_count { bottom } else { regular };
-        l.exposure != exposure || l.light_off != wait || phases_of(s, &s.layer_motion(i).travel, v4) != phases
+        l.exposure != exposure || l.light_off != wait || phases_of(s, &job.layer_motion(i).travel, v4) != phases
     })
 }
 
@@ -425,7 +425,7 @@ pub(crate) fn write_plain(
         let ex = LayerDefEx {
             def,
             total_size: (LAYER_DEF_EX_SIZE as u32).saturating_add(data_size),
-            phases: phases_of(s, &s.layer_motion(i).travel, v4),
+            phases: phases_of(s, &job.layer_motion(i).travel, v4),
             rest_before_lift: 0.0,
             rest_after_lift: 0.0,
             rest_after_retract: if v4 { layer.light_off } else { 0.0 },

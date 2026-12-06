@@ -1637,6 +1637,39 @@ mod tests {
         assert_eq!(per_layer(&job), 0x40);
     }
 
+    /// One bottom layer, then two regular ones. On 1 mm pixels, layer 0 lights 4 mm² and layer 1
+    /// 100 mm²: with dynamic lift from 0.5 mm at 10 mm² to two_phase's 1.5 mm at 50 mm², layer 1
+    /// (peeling layer 0) lifts 0.5 mm slowly, layer 2 1.5 mm. The encrypted CTB and plain v4 write
+    /// each layer's own lift and say so; without dynamic lift both layers lift alike.
+    #[test]
+    fn dynamic_lift_writes_each_layers_own_lift() {
+        let mut job = two_phase(tiny());
+        (job.settings.layers.bottom_count, job.settings.layers.transition_count) = (1, 0);
+        for (i, layer) in (0u32..).zip(&mut job.layers) {
+            (layer.exposure, layer.light_off) = (job.settings.exposure_for(i), job.settings.layer_motion(i).light_off as f32);
+        }
+        (job.layers[0].lit, job.layers[1].lit) = (4, 100);
+        let m = &mut job.settings.motion;
+        (m.lift_area_small, m.lift_area_large, m.lift_distance_slow_small, m.lift_speed_slow_small) = (10.0, 50.0, 0.5, 30.0);
+        let plain = CtbOptions { format: CtbFormat::V2, version: 4, ..CtbOptions::default() };
+        for opts in [encrypted(), plain] {
+            let what = format!("{:?}", opts.format);
+            let off = read_ctb(&write_ctb(&job, &tiny_previews(), &opts).unwrap()).unwrap();
+            assert_eq!(off.slicer.per_layer_settings, 0, "{what}");
+            assert_eq!(off.layers[1].phases, off.layers[2].phases, "{what}");
+            let mut on = job.clone();
+            on.settings.motion.dynamic_lift = true;
+            let f = read_ctb(&write_ctb(&on, &tiny_previews(), &opts).unwrap()).unwrap();
+            assert_eq!(f.slicer.per_layer_settings, 0x40, "{what}");
+            for (i, got) in (0u32..).zip(&f.layers) {
+                assert_eq!(got.phases, Phases::from_travel(&on.layer_motion(i).travel), "{what} layer {i}");
+            }
+            assert_eq!((on.layer_motion(1).travel.lift_distance_slow, on.layer_motion(2).travel.lift_distance_slow), (0.5, 1.5));
+            assert!(f.layers[1].phases.lift_height < f.layers[2].phases.lift_height, "{what}");
+            assert_eq!(f.phases, Phases::from_travel(&on.settings.motion.regular()), "{what}: the regular lift as the global");
+        }
+    }
+
     #[test]
     fn an_encrypted_file_cut_inside_its_end_marker_is_refused() {
         let good = write_ctb(&tiny(), &tiny_previews(), &encrypted()).unwrap();

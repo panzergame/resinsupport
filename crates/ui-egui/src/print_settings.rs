@@ -6,7 +6,9 @@
 //! slicing tabs' one slicing preset row, the Resin tab's resin presets. While the user has no
 //! preset of the tab's kind, the row's Create preset is all the tab shows: the first preset is
 //! made from the kind's built-in settings, which is how a kind goes back to them. The plate's
-//! travel shows each phase's value side by side, slow then fast. Every edit runs
+//! travel shows each phase's value side by side, slow then fast; with dynamic lift, the regular
+//! layers' slow phase shows its small-area and large-area values, under the areas they hold
+//! for, and the sliced job's range of peeled areas. Every edit runs
 //! `print.configure` at once; the configuration is not an undo step, and `ResinApp::run` keeps it
 //! in the preferences. Shown for as long as the Slice edit mode lasts, and only then: nothing
 //! else opens or closes it.
@@ -14,7 +16,7 @@
 use std::sync::OnceLock;
 
 use egui::{Rect, Sense, Stroke, pos2, vec2};
-use resin_engine::slice::{ANTI_ALIASING, CtbFormat, Field, FileFormat, GROUPS, Motion, Slicing, SlicingOverride, field};
+use resin_engine::slice::{ANTI_ALIASING, CtbFormat, Field, FileFormat, GROUPS, Motion, SlicedJob, Slicing, SlicingOverride, field};
 use resin_engine::{PresetKind, PrintConfig, PrinterPresetKind};
 use serde_json::{Value, json};
 
@@ -189,6 +191,7 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
         Some((m.slicing, i18n::format("printing.object.title", &[("name", &crate::object_label::titled(m)), ("index", &index)])))
     });
     let mut overrides = Overrides::new(&before, model);
+    let peeled = app.session.job().and_then(|j| peeled_range(&j.sliced));
     let mut preset_rows = std::mem::take(&mut app.preset_rows);
     let mut preset = None;
     let libraries = app.session.presets().clone();
@@ -218,11 +221,24 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
             PRINTER => printer_rows(ui, &t, &mut c),
             BOTTOM => {
                 rows(ui, &t, &mut c, BOTTOM_ROWS);
-                pairs(ui, &t, &mut c, BOTTOM_MOTION);
+                pairs(ui, &t, &mut c, BOTTOM_MOTION, false);
             }
             REGULAR => {
                 rows(ui, &t, &mut c, REGULAR_ROWS);
-                pairs(ui, &t, &mut c, REGULAR_MOTION);
+                let m = &mut c.settings.motion;
+                ui_kit::check_row(
+                    ui,
+                    &t,
+                    i18n::tr("printing.motion.dynamic_lift"),
+                    i18n::tr("printing.motion.dynamic_lift.help"),
+                    &mut m.dynamic_lift,
+                );
+                let dynamic = m.dynamic_lift;
+                pairs(ui, &t, &mut c, REGULAR_MOTION, dynamic);
+                if let (true, Some((min, max))) = (dynamic, peeled) {
+                    let (min, max) = (format!("{min:.1}"), format!("{max:.1}"));
+                    ui_kit::hint(ui, &t, &i18n::format("printing.motion.peeled_range", &[("min", &min), ("max", &max)]));
+                }
             }
             SLICING => {
                 slicing_rows(ui, &t, &mut c, &mut overrides);
@@ -359,11 +375,14 @@ enum Phase {
 }
 
 /// A travel row: its slow phase's value and its fast phase's, under the Slow and Fast heading.
+/// With dynamic lift, the slow phase's small-area setting comes first, or the slow value spans
+/// both slow columns when the row has none.
 struct Pair {
     label: &'static str,
     help: Option<&'static str>,
     fast: Phase,
     slow: Phase,
+    small: Option<&'static str>,
     /// Below the setting's own maximum, from the others.
     slow_max: Option<fn(&Motion) -> f64>,
     suffix: &'static str,
@@ -372,7 +391,7 @@ struct Pair {
 }
 
 const fn pair(label: &'static str, fast: Phase, slow: Phase, suffix: &'static str, decimals: usize, speed: f64) -> Pair {
-    Pair { label, help: None, fast, slow, slow_max: None, suffix, decimals, speed }
+    Pair { label, help: None, fast, slow, small: None, slow_max: None, suffix, decimals, speed }
 }
 
 impl Pair {
@@ -384,10 +403,26 @@ impl Pair {
         Pair { slow_max: Some(max), ..self }
     }
 
-    fn row(&self, ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig) {
+    const fn small(self, key: &'static str) -> Pair {
+        Pair { small: Some(key), ..self }
+    }
+
+    fn row(&self, ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig, dynamic: bool) {
         ui_kit::row(ui, t, i18n::tr(self.label), |ui| {
-            let width = phase_width(ui);
-            self.phase(ui, width, c, self.slow, self.slow_max);
+            if !dynamic {
+                let width = column_width(ui, 2);
+                self.phase(ui, width, c, self.slow, self.slow_max);
+                self.phase(ui, width, c, self.fast, None);
+                return;
+            }
+            let width = column_width(ui, 3);
+            match self.small {
+                Some(key) => {
+                    self.phase(ui, width, c, Phase::Setting(key), None);
+                    self.phase(ui, width, c, self.slow, self.slow_max);
+                }
+                None => self.phase(ui, 2.0 * width + ui.spacing().item_spacing.x, c, self.slow, self.slow_max),
+            }
             self.phase(ui, width, c, self.fast, None);
         });
     }
@@ -417,9 +452,10 @@ impl Pair {
     }
 }
 
-/// Each phase's share of a row's control column.
-fn phase_width(ui: &egui::Ui) -> f32 {
-    ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).max(0.0)
+/// One of `n` equal columns of a row's control column.
+fn column_width(ui: &egui::Ui, n: u8) -> f32 {
+    let n = f32::from(n.max(1));
+    ((ui.available_width() - ui.spacing().item_spacing.x * (n - 1.0)) / n).max(0.0)
 }
 
 /// `add`'s control in a phase's share of the row.
@@ -462,8 +498,10 @@ const BOTTOM_MOTION: &[Pair] = &[
 
 const REGULAR_MOTION: &[Pair] = &[
     pair("printing.motion.lift_distance", Phase::Setting("lift_distance_fast"), Phase::Setting("lift_distance_slow"), " mm", 2, 0.1)
-        .help("printing.motion.lift_distance.help"),
-    pair("printing.motion.lift_speed", Phase::Setting("lift_speed_fast"), Phase::Setting("lift_speed_slow"), " mm/min", 0, 5.0),
+        .help("printing.motion.lift_distance.help")
+        .small("lift_distance_slow_small"),
+    pair("printing.motion.lift_speed", Phase::Setting("lift_speed_fast"), Phase::Setting("lift_speed_slow"), " mm/min", 0, 5.0)
+        .small("lift_speed_slow_small"),
     pair("printing.motion.retract_distance", Phase::Derived(regular_retract_fast), Phase::Setting("retract_distance_slow"), " mm", 2, 0.1)
         .help("printing.motion.retract_distance.help")
         .slow_max(regular_lift),
@@ -473,17 +511,56 @@ const REGULAR_MOTION: &[Pair] = &[
 /// The phases' heading, in the order a [`Pair`] shows them.
 const PHASES: [&str; 2] = ["printing.motion.slow", "printing.motion.fast"];
 
-fn pairs(ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig, pairs: &[Pair]) {
+/// [`PHASES`] with dynamic lift: the slow phase at a small area, at a large one, then fast.
+const DYNAMIC_PHASES: [&str; 3] = ["printing.motion.slow_small", "printing.motion.slow_large", "printing.motion.fast"];
+
+/// The travel rows under their heading; with `dynamic` lift, the areas the slow columns hold for
+/// first.
+fn pairs(ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig, pairs: &[Pair], dynamic: bool) {
+    let heading: &[&str] = if dynamic { &DYNAMIC_PHASES } else { &PHASES };
     ui_kit::row(ui, t, "", |ui| {
-        let width = phase_width(ui);
-        for id in PHASES {
+        let width = column_width(ui, heading.len() as u8);
+        for id in heading {
             let text = egui::RichText::new(i18n::tr(id)).size(FONT_CAPTION).color(t.form_dim);
             ui.add_sized([width, CONTROL_HEIGHT], egui::Label::new(text));
         }
     });
-    for p in pairs {
-        p.row(ui, t, c);
+    if dynamic {
+        peeled_area_row(ui, t, c);
     }
+    for p in pairs {
+        p.row(ui, t, c, dynamic);
+    }
+}
+
+/// The areas dynamic lift goes between, small then large.
+const PEELED_AREAS: [&str; 2] = ["lift_area_small", "lift_area_large"];
+
+/// [`PEELED_AREAS`] under the slow columns: the small one at most the large.
+fn peeled_area_row(ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig) {
+    ui_kit::row(ui, t, i18n::tr("printing.motion.peeled_area"), |ui| {
+        let width = column_width(ui, 3);
+        let m = c.settings.motion;
+        let [small, large] = PEELED_AREAS;
+        for (key, low, high) in [(small, f64::MIN, m.lift_area_large), (large, m.lift_area_small, f64::MAX)] {
+            let Some(f) = field("motion", key) else { continue };
+            let Some(mut v) = f.get(&c.printer, &c.settings) else { continue };
+            let range = low.max(f.min)..=high.min(f.max);
+            let response = cell(ui, width, |ui| ui_kit::number_field(ui, &mut v, range, 2.0, " mm²", 0));
+            if response.tip_always(i18n::tr("printing.motion.peeled_area.help")).changed() {
+                f.set(&mut c.printer, &mut c.settings, v);
+            }
+        }
+    });
+}
+
+/// The smallest and largest area a regular layer's lift peels in `job`, mm²; none without a
+/// regular layer.
+fn peeled_range(job: &SlicedJob) -> Option<(f64, f64)> {
+    let count = u32::try_from(job.layers.len()).unwrap_or(u32::MAX);
+    (job.settings.layers.bottom_count..count)
+        .map(|i| job.peeled_area(i))
+        .fold(None, |range, a| Some(range.map_or((a, a), |(min, max): (f64, f64)| (min.min(a), max.max(a)))))
 }
 
 /// After the anti-aliasing choices, in the order the slicer applies them.
@@ -892,6 +969,45 @@ mod tests {
         assert!(PRESET_ROWS.iter().all(|r| app.preset_rows.get(r.row).is_none()), "leaving the mode forgets the rows");
     }
 
+    /// Ticking Dynamic lift runs `print.configure`, and the travel rows take a third column under
+    /// the peeled areas: one row more, and the job's range of areas under them.
+    #[test]
+    fn dynamic_lift_adds_the_peeled_areas_to_the_regular_layers_travel() {
+        let mut app = ResinApp::build(Prefs::default(), &[]);
+        app.mode = EditMode::Slice;
+        app.print_tab = REGULAR;
+        let ctx = egui::Context::default();
+        let height = |ctx: &egui::Context, app: &mut ResinApp| {
+            frame(ctx, app, vec![]);
+            frame(ctx, app, vec![]);
+            ctx.memory(|m| m.area_rect(egui::Id::unique(CARD_ID))).map_or(0.0, |r| r.height())
+        };
+        app.run("slicing.preset.save", json!({ "name": "Fine" }));
+        let off = height(&ctx, &mut app);
+        let mut c = app.session.print_config().clone();
+        let before = c.clone();
+        c.settings.motion.dynamic_lift = true;
+        configure(&mut app, changes(&before, &c).unwrap());
+        assert!(app.session.print_config().settings.motion.dynamic_lift);
+        let on = height(&ctx, &mut app);
+        assert!((on - off - CONTROL_HEIGHT).abs() < CONTROL_HEIGHT / 2.0, "one row more: {off} then {on}");
+    }
+
+    /// Lit areas of 1, 4, 9 and 2 mm² on a 1 mm pixel, one bottom layer: the regular layers 1 to 3
+    /// peel the layers 0 to 2, 1 to 9 mm². Bottom layers only: no range.
+    #[test]
+    fn the_peeled_range_covers_the_regular_layers() {
+        use resin_engine::slice::{JobStats, Layer, Stamp};
+        let profile = PrinterProfile { resolution_x: 10, resolution_y: 10, display_x: 10.0, display_y: 10.0, ..PrinterProfile::default() };
+        let mut settings = PrintSettings::default();
+        (settings.layers.bottom_count, settings.layers.transition_count) = (1, 0);
+        let layers = [1, 4, 9, 2].map(|lit| Layer { lit, ..Layer::default() }).to_vec();
+        let mut job = SlicedJob { layers, profile, settings, stats: JobStats::default(), stamp: Stamp::default() };
+        assert_eq!(peeled_range(&job), Some((1.0, 9.0)));
+        job.settings.layers.bottom_count = 4;
+        assert_eq!(peeled_range(&job), None);
+    }
+
     #[test]
     fn every_number_setting_is_on_exactly_one_tab() {
         let all = [PRINTER_ROWS, BOTTOM_ROWS, REGULAR_ROWS, SLICING_ROWS, RESIN_ROWS];
@@ -902,7 +1018,9 @@ mod tests {
                     shown.push(("motion", key));
                 }
             }
+            shown.extend(p.small.map(|key| ("motion", key)));
         }
+        shown.extend(PEELED_AREAS.map(|key| ("motion", key)));
         // The anti-aliasing choices, before the Slicing tab's numbers.
         shown.extend([("slicing", "anti_aliasing"), ("slicing", "anti_aliasing_z")]);
         shown.sort_unstable();
@@ -921,6 +1039,7 @@ mod tests {
                         assert_eq!(key.starts_with("bottom_"), bottom, "{key}");
                     }
                 }
+                assert!(!bottom || p.small.is_none(), "dynamic lift is the regular layers' own");
             }
             let retract = pairs.iter().find(|p| p.label == "printing.motion.retract_distance").unwrap();
             assert!(matches!(retract.fast, Phase::Derived(_)));
@@ -973,6 +1092,13 @@ mod tests {
             .chain(CTB_FORMAT_NAMES.map(|(_, id)| id))
             .chain(ANTI_ALIASING_Z_NAMES.map(|(_, id)| id))
             .chain(PHASES)
+            .chain(DYNAMIC_PHASES)
+            .chain([
+                "printing.motion.dynamic_lift",
+                "printing.motion.dynamic_lift.help",
+                "printing.motion.peeled_area",
+                "printing.motion.peeled_area.help",
+            ])
         {
             assert!(i18n::has(id), "{id}");
         }

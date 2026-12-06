@@ -252,11 +252,14 @@ pub fn slice_with(
     let (px, py) = profile.pixel_pitch();
     let mut stats = JobStats { clipped, ..JobStats::default() };
     let mut layers = Vec::with_capacity(count);
+    // As `SlicedJob::peeled_area` measures it.
+    let mut peeled = 0.0;
     for (i, slot) in slots.into_iter().enumerate() {
         let Sliced { layer, open, grey } = slot.ok_or(SliceError::Incomplete)?;
         let lit = grey as f64 / 255.0;
         stats.volume_ml += lit * px * py * table.layer_height(i as u32) / 1000.0;
-        stats.print_time_s += settings.layer_motion(i as u32).seconds();
+        stats.print_time_s += settings.layer_motion_peeling(i as u32, peeled).seconds();
+        peeled = layer.lit as f64 * px * py;
         stats.open_rows += open;
         layers.push(layer);
     }
@@ -498,6 +501,23 @@ mod tests {
         assert!((job.stats.volume_ml - 1.0).abs() < 0.02, "{}", job.stats.volume_ml);
         let uniform = run(&input(vec![cuboid([-5.0, -5.0, 0.0], [5.0, 5.0, 10.0])]));
         assert!(job.stats.print_time_s < uniform.stats.print_time_s, "fewer layers, each lifted");
+    }
+
+    /// Each regular layer of the 10 mm cube peels its 100 mm² square: with dynamic lift that is
+    /// a shorter lift than the regular one, so a shorter print, timed as the job's own layers say.
+    #[test]
+    fn dynamic_lift_times_each_layer_by_the_area_it_peels() {
+        let fixed = run(&input(vec![cuboid([-5.0, -5.0, 0.0], [5.0, 5.0, 10.0])]));
+        let mut i = input(vec![cuboid([-5.0, -5.0, 0.0], [5.0, 5.0, 10.0])]);
+        i.settings.motion.dynamic_lift = true;
+        let job = run(&i);
+        let timed: f64 = (0..job.layers.len() as u32).map(|n| job.layer_motion(n).seconds()).sum();
+        assert!((job.stats.print_time_s - timed).abs() < 1e-6, "{} not {timed}", job.stats.print_time_s);
+        assert!(job.stats.print_time_s < fixed.stats.print_time_s);
+        let regular = job.settings.motion.regular().lift_distance_slow;
+        assert!((95.0..105.0).contains(&job.peeled_area(150)), "{}", job.peeled_area(150));
+        assert!(job.layer_motion(150).travel.lift_distance_slow < regular);
+        assert_eq!(job.layer_motion(0).travel, job.settings.motion.bottom(), "the bottom layers keep their lift");
     }
 
     #[test]

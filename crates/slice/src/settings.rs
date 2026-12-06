@@ -1,7 +1,10 @@
 // The print settings' defaults are mslicer's (GPL-3.0), `common/src/slice/config.rs` at 355aca2
 // (`SliceConfig::default`, `ExposureConfig::default`); see ATTRIBUTION.md. The two-phase lift and
 // retract follow UVtools' model (`UVtools.Core/FileFormats/FileFormat.cs`, `RetractHeight2`, at
-// 5fdcc53), written from its field definitions with no UVtools code.
+// 5fdcc53), written from its field definitions with no UVtools code. Dynamic lift follows UVtools'
+// Dynamic lifts (`UVtools.Core/Operations/OperationDynamicLifts.cs`, at 940a9db): the slow lift and
+// its speed go from one value to another as the area a lift peels grows, written from its
+// description with no UVtools code, over absolute areas where UVtools takes the print's range.
 
 //! The printer profile and the print settings, their defaults and their ranges. The ranges and
 //! the cross-field rules are in one place, [`FIELDS`] and [`validate`]: the `print.*` commands
@@ -366,6 +369,37 @@ pub struct Motion {
     pub bottom_retract_distance_slow: f64,
     pub bottom_retract_speed_fast: f64,
     pub bottom_retract_speed_slow: f64,
+    /// Whether the regular layers' slow lift follows the area each lift peels
+    /// ([`Motion::regular_peeling`]). Off, every regular layer lifts as [`Motion::regular`] says.
+    #[serde(default)]
+    pub dynamic_lift: bool,
+    /// mm²: a lift peeling at most this much takes the small-area slow phase.
+    #[serde(default = "small_area")]
+    pub lift_area_small: f64,
+    /// mm²: a lift peeling at least this much takes the regular slow phase.
+    #[serde(default = "large_area")]
+    pub lift_area_large: f64,
+    /// The small-area slow lift's distance, mm, and speed, mm/min.
+    #[serde(default = "small_lift")]
+    pub lift_distance_slow_small: f64,
+    #[serde(default = "small_lift_speed")]
+    pub lift_speed_slow_small: f64,
+}
+
+fn small_area() -> f64 {
+    PrintSettings::default().motion.lift_area_small
+}
+
+fn large_area() -> f64 {
+    PrintSettings::default().motion.lift_area_large
+}
+
+fn small_lift() -> f64 {
+    PrintSettings::default().motion.lift_distance_slow_small
+}
+
+fn small_lift_speed() -> f64 {
+    PrintSettings::default().motion.lift_speed_slow_small
 }
 
 impl Motion {
@@ -380,6 +414,27 @@ impl Motion {
             retract_speed_fast: self.retract_speed_fast,
             retract_speed_slow: self.retract_speed_slow,
         }
+    }
+
+    /// The regular layers' travel for a lift peeling `area` mm²: with dynamic lift, the slow
+    /// phase's distance and speed go linearly from their small-area values at `lift_area_small`
+    /// to [`Motion::regular`]'s at `lift_area_large`, held outside them; the slow retract is kept
+    /// within the shorter lift. An area that is not a number takes the regular lift, the longer.
+    pub fn regular_peeling(&self, area: f64) -> Travel {
+        let mut t = self.regular();
+        if !self.dynamic_lift {
+            return t;
+        }
+        let (small, large) = (self.lift_area_small, self.lift_area_large);
+        if !area.is_finite() || area >= large {
+            return t;
+        }
+        let w = if area <= small { 0.0 } else { (area - small) / (large - small) };
+        let mix = |at_small: f64, regular: f64| at_small + (regular - at_small) * w;
+        t.lift_distance_slow = mix(self.lift_distance_slow_small, t.lift_distance_slow);
+        t.lift_speed_slow = mix(self.lift_speed_slow_small, t.lift_speed_slow);
+        t.retract_distance_slow = t.retract_distance_slow.min(t.lift_distance());
+        t
     }
 
     /// The bottom layers' travel.
@@ -695,6 +750,13 @@ impl Default for PrintSettings {
                 bottom_retract_distance_slow: 0.0,
                 bottom_retract_speed_fast: 330.0,
                 bottom_retract_speed_slow: 330.0,
+                // Off; on, a lift peeling up to 20 mm² rises 2 mm slowly, one peeling 400 mm² or
+                // more the regular 5 mm, at the regular speed throughout.
+                dynamic_lift: false,
+                lift_area_small: 20.0,
+                lift_area_large: 400.0,
+                lift_distance_slow_small: 2.0,
+                lift_speed_slow_small: 330.0,
             },
             slicing: Slicing {
                 anti_aliasing: 1,
@@ -748,8 +810,16 @@ impl PrintSettings {
     }
 
     /// Everything layer `layer` does, the transition layers stepping each bottom value towards
-    /// its normal one as the exposure does.
+    /// its normal one as the exposure does. The regular travel is the one for the largest area
+    /// ([`Motion::regular`]): a sliced layer's own, with dynamic lift, is
+    /// [`crate::SlicedJob::layer_motion`]'s.
     pub fn layer_motion(&self, layer: u32) -> LayerMotion {
+        self.layer_motion_peeling(layer, f64::INFINITY)
+    }
+
+    /// [`PrintSettings::layer_motion`] for a layer whose lift peels `area` mm²
+    /// ([`Motion::regular_peeling`]).
+    pub fn layer_motion_peeling(&self, layer: u32, area: f64) -> LayerMotion {
         let t = self.normal_weight(layer);
         let step = |bottom: f64, normal: f64| {
             if t == 0.0 {
@@ -761,7 +831,7 @@ impl PrintSettings {
             }
         };
         let e = &self.exposure;
-        let (b, r) = (self.motion.bottom(), self.motion.regular());
+        let (b, r) = (self.motion.bottom(), self.motion.regular_peeling(area));
         LayerMotion {
             exposure: step(e.bottom, e.normal),
             light_off: step(e.bottom_light_off, e.light_off),
@@ -805,6 +875,10 @@ impl PrintSettings {
             ("motion", "bottom_retract_distance_slow") => m.bottom_retract_distance_slow,
             ("motion", "bottom_retract_speed_fast") => m.bottom_retract_speed_fast,
             ("motion", "bottom_retract_speed_slow") => m.bottom_retract_speed_slow,
+            ("motion", "lift_area_small") => m.lift_area_small,
+            ("motion", "lift_area_large") => m.lift_area_large,
+            ("motion", "lift_distance_slow_small") => m.lift_distance_slow_small,
+            ("motion", "lift_speed_slow_small") => m.lift_speed_slow_small,
             ("slicing", "anti_aliasing") => s.anti_aliasing.into(),
             ("slicing", "anti_aliasing_z") => s.anti_aliasing_z.into(),
             ("slicing", "blur_radius") => s.blur_radius.into(),
@@ -847,6 +921,10 @@ impl PrintSettings {
             ("motion", "bottom_retract_distance_slow") => m.bottom_retract_distance_slow = x,
             ("motion", "bottom_retract_speed_fast") => m.bottom_retract_speed_fast = x,
             ("motion", "bottom_retract_speed_slow") => m.bottom_retract_speed_slow = x,
+            ("motion", "lift_area_small") => m.lift_area_small = x,
+            ("motion", "lift_area_large") => m.lift_area_large = x,
+            ("motion", "lift_distance_slow_small") => m.lift_distance_slow_small = x,
+            ("motion", "lift_speed_slow_small") => m.lift_speed_slow_small = x,
             ("slicing", "anti_aliasing") => self.slicing.anti_aliasing = x as u8,
             ("slicing", "anti_aliasing_z") => self.slicing.anti_aliasing_z = x as u8,
             ("slicing", "blur_radius") => self.slicing.blur_radius = x as u32,
@@ -922,7 +1000,7 @@ const fn int(group: &'static str, key: &'static str, min: f64, max: f64) -> Fiel
 const ANY: f64 = f64::MAX;
 
 /// Every number setting. Text, switches and choices (`printer.name`, `printer.mirror_x`,
-/// `printer.mirror_y`, `printer.ctb_format`, `printer.file_format`, `printer.file_version`, `slicing.exact`, `slicing.dither_z`, `slicing.dither_xy`) are not here.
+/// `printer.mirror_y`, `printer.ctb_format`, `printer.file_format`, `printer.file_version`, `slicing.exact`, `slicing.dither_z`, `slicing.dither_xy`, `motion.dynamic_lift`) are not here.
 pub const FIELDS: &[Field] = &[
     int("printer", "resolution_x", 1.0, 32768.0),
     int("printer", "resolution_y", 1.0, 32768.0),
@@ -953,6 +1031,10 @@ pub const FIELDS: &[Field] = &[
     real("motion", "bottom_retract_distance_slow", 0.0, 50.0),
     real("motion", "bottom_retract_speed_fast", 1.0, 1000.0),
     real("motion", "bottom_retract_speed_slow", 1.0, 1000.0),
+    real("motion", "lift_area_small", 0.0, 1.0e6),
+    real("motion", "lift_area_large", 0.0, 1.0e6),
+    real("motion", "lift_distance_slow_small", 0.0, 50.0),
+    real("motion", "lift_speed_slow_small", 1.0, 1000.0),
     int("slicing", "anti_aliasing", 1.0, 8.0),
     int("slicing", "anti_aliasing_z", 1.0, 8.0),
     int("slicing", "blur_radius", 1.0, 16.0),
@@ -1012,7 +1094,8 @@ impl Field {
 
 /// Every field in its range, and the fields that depend on each other agreeing: the bottom and
 /// transition layers fit in the build height, a pixel is at least [`MIN_PIXEL_PITCH`] wide, and
-/// a slow retract is no longer than its lift. The error names the field (`layers.height`).
+/// a slow retract is no longer than its lift, and dynamic lift's small area is no larger than its
+/// large one. The error names the field (`layers.height`).
 pub fn validate(printer: &PrinterProfile, settings: &PrintSettings) -> Result<(), String> {
     if printer.name.chars().count() > MAX_NAME_CHARS || printer.name.chars().any(char::is_control) {
         return Err(format!("`printer.name` must be at most {MAX_NAME_CHARS} characters, without control characters"));
@@ -1041,6 +1124,9 @@ pub fn validate(printer: &PrinterProfile, settings: &PrintSettings) -> Result<()
             let lift = (travel.lift_distance() * 1000.0).round() / 1000.0;
             return Err(format!("`motion.{key}` must be at most the lift distance ({lift} mm)"));
         }
+    }
+    if m.lift_area_small > m.lift_area_large {
+        return Err(format!("`motion.lift_area_small` must be at most `motion.lift_area_large` ({} mm²)", m.lift_area_large));
     }
     Ok(())
 }
@@ -1216,6 +1302,60 @@ mod tests {
         m.fit_retract(false);
         assert_eq!((m.retract_distance_slow, m.regular().retract_distance_fast()), (2.5, 0.0));
         assert_eq!(m.bottom_retract_distance_slow, 2.0, "the bottom's is its own");
+    }
+
+    /// The default areas, 20 and 400 mm², the small-area slow lift at 2 mm and 300 mm/min, the
+    /// regular one at 5 mm and 330: 210 mm² is (210 − 20) / 380 = ½ of the way, 3.5 mm at 315.
+    #[test]
+    fn dynamic_lift_goes_from_the_small_area_lift_to_the_regular_one() {
+        let mut m = PrintSettings::default().motion;
+        m.lift_speed_slow_small = 300.0;
+        assert_eq!(m.regular_peeling(0.0), m.regular(), "off, every area lifts as the regular layers do");
+        m.dynamic_lift = true;
+        let at = |m: &Motion, area: f64| {
+            let t = m.regular_peeling(area);
+            (t.lift_distance_slow, t.lift_speed_slow)
+        };
+        for (area, want) in [(0.0, (2.0, 300.0)), (20.0, (2.0, 300.0)), (210.0, (3.5, 315.0)), (400.0, (5.0, 330.0)), (1e9, (5.0, 330.0))] {
+            assert_eq!(at(&m, area), want, "{area} mm²");
+        }
+        assert_eq!(m.regular_peeling(f64::NAN), m.regular(), "not a number: the longer lift");
+        let small = m.regular_peeling(0.0);
+        assert_eq!((small.lift_distance_fast, small.lift_speed_fast), (m.lift_distance_fast, m.lift_speed_fast), "the fast phase stays");
+        // A slow retract of 4 mm comes back no further than the 2 mm lift.
+        m.retract_distance_slow = 4.0;
+        assert_eq!((m.regular_peeling(0.0).retract_distance_slow, m.regular_peeling(400.0).retract_distance_slow), (2.0, 4.0));
+        // One area for both: a step at it.
+        (m.lift_area_small, m.lift_area_large) = (100.0, 100.0);
+        assert_eq!((at(&m, 99.9), at(&m, 100.0)), ((2.0, 300.0), (5.0, 330.0)));
+    }
+
+    /// One bottom layer lifting 5 mm and one transition layer half way to the regular layers:
+    /// with dynamic lift peeling nothing, (5 + 2) / 2 = 3.5 mm; the bottom layer keeps its own.
+    #[test]
+    fn the_transition_steps_towards_the_dynamic_lift() {
+        let mut s = PrintSettings::default();
+        (s.layers.bottom_count, s.layers.transition_count) = (1, 1);
+        s.motion.dynamic_lift = true;
+        let slow = |layer: u32, area: f64| s.layer_motion_peeling(layer, area).travel.lift_distance_slow;
+        assert_eq!((slow(0, 0.0), slow(1, 0.0), slow(2, 0.0), slow(2, 400.0)), (5.0, 3.5, 2.0, 5.0));
+        assert_eq!(s.layer_motion(2).travel, s.motion.regular(), "without an area, the regular lift");
+    }
+
+    #[test]
+    fn validate_keeps_the_small_area_within_the_large_and_old_settings_read_dynamic_lift_off() {
+        let p = PrinterProfile::default();
+        let mut s = PrintSettings::default();
+        s.motion.lift_area_small = s.motion.lift_area_large;
+        assert_eq!(validate(&p, &s), Ok(()));
+        s.motion.lift_area_small += 1.0;
+        assert!(validate(&p, &s).is_err_and(|e| e.contains("motion.lift_area_small")));
+        // Motion stored before dynamic lift: the defaults, off.
+        let mut stored = serde_json::to_value(PrintSettings::default().motion).unwrap();
+        for key in ["dynamic_lift", "lift_area_small", "lift_area_large", "lift_distance_slow_small", "lift_speed_slow_small"] {
+            stored.as_object_mut().unwrap().remove(key);
+        }
+        assert_eq!(serde_json::from_value::<Motion>(stored).unwrap(), PrintSettings::default().motion);
     }
 
     #[test]
