@@ -88,10 +88,11 @@ pub enum Buttons {
     /// A report: Close alone (primary, [`Action::Ok`]); Enter is Close too, Esc and the header's
     /// close button Cancel.
     Close,
-    /// A list that stays open, as [`Buttons::None`]: a grip in place of the icon, a chevron in
-    /// place of the close button ([`Action::Fold`]), and its rows `SPACE_4` from the edges. A
-    /// `folded` card is its header alone.
-    Fold { folded: bool },
+    /// A card that stays open, as [`Buttons::None`], and the user moves: a grip in place of the
+    /// icon, a chevron in place of the close button ([`Action::Fold`]). A `folded` card is its
+    /// header alone. A `list`'s rows run `SPACE_4` from the edges, so a selected row's fill spans
+    /// the card; other bodies keep the usual `SPACE_12`.
+    Fold { folded: bool, list: bool },
 }
 
 pub struct Card<'a> {
@@ -133,8 +134,8 @@ impl Card<'_> {
         let typing = ctx.text_edit_focused();
         let frame = card_frame(t);
         let permanent = matches!(self.buttons, Buttons::None | Buttons::CloseOnly | Buttons::Fold { .. });
-        let folded = self.buttons == Buttons::Fold { folded: true };
-        let inset = if matches!(self.buttons, Buttons::Fold { .. }) { SPACE_4 } else { SPACE_12 };
+        let folded = matches!(self.buttons, Buttons::Fold { folded: true, .. });
+        let inset = if matches!(self.buttons, Buttons::Fold { list: true, .. }) { SPACE_4 } else { SPACE_12 };
         let mut action = Action::None;
         let room = self.bounds.unwrap_or_else(|| ctx.content_rect());
         // A window that does not resize offers its content its last height: as tall as the room,
@@ -160,10 +161,20 @@ impl Card<'_> {
             if folded {
                 return;
             }
-            // The body scrolls rather than push the footer past the viewport's bottom.
-            let bottom = room.bottom() - SPACE_12 - 1.0;
+            // The body scrolls rather than push the footer past the viewport's bottom. A card held
+            // by its bottom grows upwards instead: the room's height bounds it, not the space under
+            // its top, which is near the bottom while it is folded.
             let footer_height = if permanent { 0.0 } else { FORM_FOOTER_HEIGHT };
-            let body_height = (bottom - ui.cursor().top() - footer_height).max(CONTROL_HEIGHT * 2.0);
+            let held_by_bottom = match placement {
+                Placement::At => false,
+                Placement::Anchored(corner, _) | Placement::Placed(corner, _) => corner.y() == egui::Align::Max,
+            };
+            let room_below = if held_by_bottom {
+                room.height() - 2.0 * SPACE_12 - 1.0 - (ui.cursor().top() - ui.min_rect().top())
+            } else {
+                room.bottom() - SPACE_12 - 1.0 - ui.cursor().top()
+            };
+            let body_height = (room_below - footer_height).max(CONTROL_HEIGHT * 2.0);
             // egui rounds the scroll content to device pixels, so what it measures depends on where
             // the card sits; an anchored card placed by that width would move on every repaint.
             // The body is a child, which does not grow the card, and the card takes its own width.
@@ -232,7 +243,7 @@ fn card_frame(t: &Tokens) -> egui::Frame {
 fn header(ui: &mut Ui, t: &Tokens, icon: &str, title: &str, buttons: Buttons) -> Action {
     let closable = !matches!(buttons, Buttons::None | Buttons::Fold { .. });
     let fold = match buttons {
-        Buttons::Fold { folded } => Some(folded),
+        Buttons::Fold { folded, .. } => Some(folded),
         _ => None,
     };
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), FORM_HEADER_HEIGHT), Sense::hover());

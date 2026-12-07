@@ -78,7 +78,7 @@ pub fn card(app: &mut ResinApp, ctx: &egui::Context) {
         at: origin(app),
         bounds: app.viewport_rect,
         width: FORM_BROWSER_WIDTH,
-        buttons: Buttons::Fold { folded },
+        buttons: Buttons::Fold { folded, list: true },
     };
     let mut acts = Vec::new();
     if card.show(ctx, &t, |ui| rows(app, ui, &t, &mut acts)) == Action::Fold {

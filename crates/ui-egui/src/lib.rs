@@ -1305,4 +1305,88 @@ mod tests {
         assert!(!app.preview.fit, "other shortcuts ignore a held key");
         std::fs::remove_dir_all(dir).ok();
     }
+
+    #[test]
+    fn the_layer_and_cross_section_cards_fold_to_their_headers_and_move() {
+        use serde_json::Value;
+        let dir = std::env::temp_dir().join(format!("resin-ui-fold-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stl = dir.join("tri.stl");
+        std::fs::write(&stl, "solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 10 0 0\nvertex 0 10 2\nendloop\nendfacet\nendsolid t\n")
+            .unwrap();
+        let mut app = ResinApp::build(Prefs::default(), &[]);
+        app.run("file.import_stl", json!({ "path": stl, "fit": false })).unwrap();
+        let ctx = egui::Context::default();
+        app.set_mode(EditMode::Slice);
+        finish_slice(&mut app, &ctx);
+        app.preview.sync(app.session.job());
+        app.viewport_rect = Some(egui::Rect::from_min_max(egui::pos2(0.0, 100.0), egui::pos2(1280.0, 800.0)));
+        let frame = |app: &mut ResinApp, events: Vec<egui::Event>| {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
+                events,
+                ..Default::default()
+            };
+            let mut marks = Vec::new();
+            let mut out = ctx.run_ui(raw, |ui| {
+                marks = design_capture::recording(|| {
+                    layer_preview::card(app, ui.ctx());
+                    layer_preview::section_card(app, ui.ctx());
+                });
+            });
+            out.textures_delta.clear();
+            marks
+        };
+        let rect = |m: &Value| {
+            let r: Vec<f32> = m["rect"].as_array().unwrap().iter().filter_map(Value::as_f64).map(|v| v as f32).collect();
+            egui::Rect::from_min_max(egui::pos2(r[0], r[1]), egui::pos2(r[2], r[3]))
+        };
+        let card = |marks: &[Value], title: &str| marks.iter().find(|m| m["kind"] == "card" && m["label"] == title).map(rect).unwrap();
+        let fold_in = |marks: &[Value], card: egui::Rect| {
+            marks.iter().filter(|m| m["kind"] == "fold_button").map(rect).find(|r| card.contains_rect(*r)).unwrap().center()
+        };
+        let click = |app: &mut ResinApp, at: egui::Pos2| {
+            let press =
+                |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            frame(app, vec![egui::Event::PointerMoved(at), press(true)]);
+            frame(app, vec![press(false)]);
+        };
+        let (layer, section) = (i18n::tr("preview.title"), i18n::tr("preview.cross_section.title"));
+        frame(&mut app, vec![]);
+        let marks = frame(&mut app, vec![]);
+        let (open_layer, open_section) = (card(&marks, layer), card(&marks, section));
+
+        click(&mut app, fold_in(&marks, open_layer));
+        let marks = frame(&mut app, vec![]);
+        assert!(app.preview.layer_folded && !app.preview.section_folded);
+        let folded = card(&marks, layer);
+        assert!(folded.height() < open_layer.height() / 2.0, "{folded:?} from {open_layer:?}");
+        assert!((folded.bottom() - open_layer.bottom()).abs() < 1.0, "the bottom holds: {folded:?} from {open_layer:?}");
+        assert_eq!(card(&marks, section), open_section, "the other card stays open");
+
+        click(&mut app, fold_in(&marks, open_section));
+        frame(&mut app, vec![]);
+        assert!(app.preview.section_folded);
+        let marks = frame(&mut app, vec![]);
+        click(&mut app, fold_in(&marks, card(&marks, layer)));
+        // egui sizes the grown card a frame after it grows.
+        // egui sizes the grown card a frame after it grows.
+        frame(&mut app, vec![]);
+        let marks = frame(&mut app, vec![]);
+        assert!(!app.preview.layer_folded);
+        assert_eq!(card(&marks, layer), open_layer, "unfolded where it was");
+
+        // A drag on the header moves the card.
+        let grab = egui::pos2(open_layer.center().x, open_layer.top() + 20.0);
+        let to = grab + egui::vec2(200.0, -150.0);
+        let button =
+            |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        frame(&mut app, vec![egui::Event::PointerMoved(grab), button(grab, true)]);
+        frame(&mut app, vec![egui::Event::PointerMoved(grab + egui::vec2(100.0, -75.0))]);
+        frame(&mut app, vec![egui::Event::PointerMoved(to)]);
+        frame(&mut app, vec![button(to, false)]);
+        let moved = card(&frame(&mut app, vec![]), layer);
+        assert!((moved.min - (open_layer.min + egui::vec2(200.0, -150.0))).length() < 1.0, "{moved:?} from {open_layer:?}");
+        std::fs::remove_dir_all(dir).ok();
+    }
 }

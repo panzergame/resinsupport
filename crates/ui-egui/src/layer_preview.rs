@@ -14,7 +14,7 @@ use crate::slice_runner::SliceRunner;
 use crate::theme::Tokens;
 use crate::theme::metrics::*;
 use crate::ui_kit::Tip as _;
-use crate::ui_kit::{self, Buttons, Card};
+use crate::ui_kit::{self, Action, Buttons, Card};
 use crate::{EditMode, ResinApp, i18n};
 
 /// The slider's column, from the viewport's right edge, and its handles.
@@ -80,6 +80,9 @@ pub struct LayerPreview {
     /// Wheel motion over the slider not yet a whole layer, points.
     wheel: f32,
     grabbed: Option<Handle>,
+    /// The layer and cross-section cards folded to their headers.
+    pub(crate) layer_folded: bool,
+    pub(crate) section_folded: bool,
 }
 
 impl Default for LayerPreview {
@@ -97,6 +100,8 @@ impl Default for LayerPreview {
             probe: None,
             wheel: 0.0,
             grabbed: None,
+            layer_folded: false,
+            section_folded: false,
         }
     }
 }
@@ -349,7 +354,7 @@ fn kind_label(kind: ExposureKind) -> &'static str {
     }
 }
 
-/// The shown layer's card at the viewport's bottom left: its number and height, exposure, lit
+/// The shown layer's card, first at the viewport's bottom left: its number and height, exposure, lit
 /// area and lit regions.
 pub fn card(app: &mut ResinApp, ctx: &egui::Context) {
     if !active(app) {
@@ -383,22 +388,26 @@ pub fn card(app: &mut ResinApp, ctx: &egui::Context) {
         ),
         ("preview.row.regions", regions.map_or_else(|| "…".to_string(), |n| n.to_string())),
     ];
-    // Anchored within `bounds`, the viewport.
+    // Placed within `bounds`, the viewport; its bottom holds as it folds.
     let offset = vec2(CARD_LEFT, -SPACE_12);
+    let folded = app.preview.layer_folded;
     let card = Card {
         id: egui::Id::unique("layer_card"),
         title: i18n::tr("preview.title"),
-        icon: "section",
+        icon: "",
         at: rect.left_bottom(),
         bounds: Some(rect),
         width: CARD_WIDTH,
-        buttons: Buttons::None,
+        buttons: Buttons::Fold { folded, list: false },
     };
-    card.show_anchored(ctx, &t, Align2::LEFT_BOTTOM, offset, |ui| {
+    let action = card.show_placed(ctx, &t, Align2::LEFT_BOTTOM, offset, |ui| {
         for (label, value) in &rows {
             ui_kit::value_row(ui, &t, i18n::tr(label), value);
         }
     });
+    if action == Action::Fold {
+        app.preview.layer_folded = !folded;
+    }
 }
 
 /// The layer under `x` on a chart of `n` layers across `left..left + width`, clamped to the ends.
@@ -443,7 +452,7 @@ fn column_peaks(lits: impl ExactSizeIterator<Item = u64>, cols: usize) -> Vec<u6
     peaks
 }
 
-/// The cross-section card, right of the layer card: each layer's lit area over the job, its peak,
+/// The cross-section card, first right of the layer card: each layer's lit area over the job, its peak,
 /// and the shown layer. A click or drag on the chart shows the layer under the pointer.
 pub fn section_card(app: &mut ResinApp, ctx: &egui::Context) {
     if !active(app) {
@@ -467,14 +476,14 @@ pub fn section_card(app: &mut ResinApp, ctx: &egui::Context) {
     let card = Card {
         id: egui::Id::unique("cross_section_card"),
         title: i18n::tr("preview.cross_section.title"),
-        icon: "section",
+        icon: "",
         at: rect.left_bottom(),
         bounds: Some(rect),
         width: SECTION_WIDTH,
-        buttons: Buttons::None,
+        buttons: Buttons::Fold { folded: preview.section_folded, list: false },
     };
     let offset = vec2(CARD_LEFT + CARD_WIDTH + SPACE_12, -SPACE_12);
-    card.show_anchored(ctx, &t, Align2::LEFT_BOTTOM, offset, |ui| {
+    let action = card.show_placed(ctx, &t, Align2::LEFT_BOTTOM, offset, |ui| {
         ui_kit::value_row(ui, &t, i18n::tr("preview.row.peak"), &peak_text);
         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), CHART_HEIGHT), Sense::click_and_drag());
         let plot = Rect::from_min_max(pos2(r.left() + CHART_LEFT, r.top() + CHART_TOP), pos2(r.right() - SPACE_4, r.bottom() - CHART_BOTTOM));
@@ -570,6 +579,9 @@ pub fn section_card(app: &mut ResinApp, ctx: &egui::Context) {
         let (anchor, align) = (at + vec2(dx, dy), Align2([h, if under { egui::Align::TOP } else { egui::Align::BOTTOM }]));
         painter.text(anchor, align, value, font, t.form_ink);
     });
+    if action == Action::Fold {
+        preview.section_folded = !preview.section_folded;
+    }
 }
 
 #[cfg(test)]
