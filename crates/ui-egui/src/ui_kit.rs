@@ -147,7 +147,20 @@ impl Card<'_> {
         window = match placement {
             Placement::At => window.default_pos(self.at),
             Placement::Anchored(corner, offset) => window.anchor(corner, offset),
-            Placement::Placed(corner, offset) => window.pivot(corner).default_pos(corner.pos_in_rect(&room) + offset),
+            Placement::Placed(corner, offset) => {
+                // Once it folds, the card is held by its top instead, so the header stays where it
+                // was and the body folds up into it. egui keeps the pivot's position, not the
+                // card's, so the switch moves that position to the top edge.
+                let top = Align2([corner.x(), egui::Align::Min]);
+                match egui::AreaState::load(ctx, self.id) {
+                    Some(s) if s.pivot == top => window.pivot(top),
+                    Some(s) if folded && s.size.is_some() => {
+                        let x = s.pivot_pos.map_or(s.left_top_pos().x, |p| p.x);
+                        window.pivot(top).current_pos(pos2(x, s.left_top_pos().y))
+                    }
+                    _ => window.pivot(corner).default_pos(corner.pos_in_rect(&room) + offset),
+                }
+            }
         };
         let shown = window.id(self.id).title_bar(false).resizable(false).collapsible(false).frame(frame).show(ctx, |ui| {
             // The window's own node is egui's area widget, `<id>.with("move")`.

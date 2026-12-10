@@ -1361,7 +1361,7 @@ mod tests {
         assert!(app.preview.layer_folded && !app.preview.section_folded);
         let folded = card(&marks, layer);
         assert!(folded.height() < open_layer.height() / 2.0, "{folded:?} from {open_layer:?}");
-        assert!((folded.bottom() - open_layer.bottom()).abs() < 1.0, "the bottom holds: {folded:?} from {open_layer:?}");
+        assert!((folded.top() - open_layer.top()).abs() < 1.0, "the header holds: {folded:?} from {open_layer:?}");
         assert_eq!(card(&marks, section), open_section, "the other card stays open");
 
         click(&mut app, fold_in(&marks, open_section));
@@ -1369,7 +1369,6 @@ mod tests {
         assert!(app.preview.section_folded);
         let marks = frame(&mut app, vec![]);
         click(&mut app, fold_in(&marks, card(&marks, layer)));
-        // egui sizes the grown card a frame after it grows.
         // egui sizes the grown card a frame after it grows.
         frame(&mut app, vec![]);
         let marks = frame(&mut app, vec![]);

@@ -388,7 +388,7 @@ pub fn card(app: &mut ResinApp, ctx: &egui::Context) {
         ),
         ("preview.row.regions", regions.map_or_else(|| "…".to_string(), |n| n.to_string())),
     ];
-    // Placed within `bounds`, the viewport; its bottom holds as it folds.
+    // Placed within `bounds`, the viewport; its header holds as it folds.
     let offset = vec2(CARD_LEFT, -SPACE_12);
     let folded = app.preview.layer_folded;
     let card = Card {
