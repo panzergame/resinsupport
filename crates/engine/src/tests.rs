@@ -189,8 +189,6 @@ fn view_commands() {
     s.execute("view.projection", &json!({ "mode": "toggle" })).unwrap();
     assert_eq!(s.camera.fov, 0.0);
     s.execute("view.standard", &json!({ "view": "front" })).unwrap();
-    s.execute("view.turn", &json!({ "direction": "right", "degrees": 90 })).unwrap();
-    assert!((s.camera.yaw - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
     s.execute("view.fit", &json!({ "aspect": 2.0 })).unwrap();
     assert!(s.camera.is_valid());
 }
@@ -1341,7 +1339,6 @@ fn sample(id: &str, f: &Fixture) -> Option<Option<Value>> {
         "view.fit" => Some(json!({ "aspect": 1.5 })),
         "view.projection" => Some(json!({ "mode": "toggle" })),
         "view.standard" => Some(json!({ "view": "top" })),
-        "view.turn" => Some(json!({ "direction": "left" })),
         _ => return None,
     })
 }

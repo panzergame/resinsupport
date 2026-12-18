@@ -480,31 +480,3 @@ pub fn handle_2d(app: &mut ResinApp, ui: &egui::Ui, rect: Rect, resp: &egui::Res
     }
     m
 }
-
-/// View keys: the arrows turn the view 15° (with Shift a quarter turn) and Ctrl+arrows pan it a
-/// tenth of the view. Not while a widget has the keyboard. Returns whether the key was used.
-pub fn view_key(app: &mut ResinApp, ctx: &egui::Context, key: egui::Key, mods: egui::Modifiers) -> bool {
-    use egui::Key;
-    if mods.alt || ctx.text_edit_focused() {
-        return false;
-    }
-    let (direction, dx, dy): (&str, f32, f32) = match key {
-        Key::ArrowLeft => ("left", -1.0, 0.0),
-        Key::ArrowRight => ("right", 1.0, 0.0),
-        Key::ArrowUp => ("up", 0.0, -1.0),
-        Key::ArrowDown => ("down", 0.0, 1.0),
-        _ => return false,
-    };
-    if mods.ctrl || mods.command {
-        if let Some(rect) = app.viewport_rect {
-            // The model moves with the arrow, as it does under a pan drag.
-            let step = rect.height() * 0.1;
-            app.cancel_view_animation();
-            app.session.camera.pan(f64::from(dx * step), f64::from(dy * step), f64::from(rect.height().max(1.0)));
-        }
-    } else {
-        let degrees = if mods.shift { 90.0 } else { 15.0 };
-        app.animate_command("view.turn", json!({ "direction": direction, "degrees": degrees }));
-    }
-    true
-}

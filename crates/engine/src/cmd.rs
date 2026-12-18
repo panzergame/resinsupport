@@ -199,7 +199,6 @@ pub fn commands() -> &'static [CommandSpec] {
         CommandSpec::new("view.fit", "Fit All", view::fit).params("aspect?: number (width / height)"),
         CommandSpec::new("view.projection", "Projection", view::projection).params("mode: \"perspective\" | \"orthographic\" | \"toggle\""),
         CommandSpec::new("view.standard", "Standard View", view::standard).params("view: front | back | left | right | top | bottom | iso"),
-        CommandSpec::new("view.turn", "Turn View", view::turn).params("direction: left | right | up | down, degrees?: number (default 15)"),
     ];
     ALL
 }

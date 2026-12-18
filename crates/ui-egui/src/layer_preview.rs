@@ -203,9 +203,8 @@ pub fn image_dimmed(app: &ResinApp, image: &LayerImage) -> bool {
     stamp != app.session.slice_stamp() || app.slicer.running_stamp().is_some_and(|s| s != stamp)
 }
 
-/// Page Up and Page Down step one layer (Shift: ten), as Up and Down do in the 2D view, where
-/// they would only turn the hidden 3D view; Home and End jump to the ends. Whether the key was
-/// used.
+/// Page Up / Page Down and Up / Down step one layer (Shift: ten), in the 3D and the 2D view; Home
+/// and End jump to the ends. Whether the key was used.
 pub fn key(app: &mut ResinApp, key: egui::Key, mods: egui::Modifiers) -> bool {
     if !active(app) || mods.ctrl || mods.command || mods.alt {
         return false;
@@ -213,10 +212,8 @@ pub fn key(app: &mut ResinApp, key: egui::Key, mods: egui::Modifiers) -> bool {
     let step = if mods.shift { BIG_STEP } else { 1 };
     let p = &mut app.preview;
     match key {
-        egui::Key::PageUp => p.step(step),
-        egui::Key::PageDown => p.step(-step),
-        egui::Key::ArrowUp if p.flat => p.step(step),
-        egui::Key::ArrowDown if p.flat => p.step(-step),
+        egui::Key::PageUp | egui::Key::ArrowUp => p.step(step),
+        egui::Key::PageDown | egui::Key::ArrowDown => p.step(-step),
         egui::Key::Home => p.set_top(0),
         egui::Key::End => p.set_top(usize::MAX),
         _ => return false,

@@ -41,22 +41,3 @@ pub(crate) fn projection(s: &mut Session, p: &Value) -> Result<Value> {
     s.camera.fov = if perspective { PERSPECTIVE_FOV } else { 0.0 };
     Ok(camera(s))
 }
-
-pub(crate) fn turn(s: &mut Session, p: &Value) -> Result<Value> {
-    let degrees = num_param(p, "degrees")?.unwrap_or(15.0);
-    if degrees.abs() > 360.0 {
-        return Err(EngineError::BadParams("`degrees` must be within ±360".into()));
-    }
-    // The same turn a pointer drag in that direction makes: the model follows the arrow.
-    let (dx, dy) = match str_param(p, "direction")? {
-        "left" => (-1.0, 0.0),
-        "right" => (1.0, 0.0),
-        "up" => (0.0, -1.0),
-        "down" => (0.0, 1.0),
-        other => return Err(EngineError::BadParams(format!("unknown direction `{other}`"))),
-    };
-    // `Camera::orbit` turns 0.008 radians per pixel.
-    let px = degrees.to_radians() / 0.008;
-    s.camera.orbit(dx * px, dy * px);
-    Ok(camera(s))
-}

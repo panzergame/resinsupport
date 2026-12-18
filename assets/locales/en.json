@@ -69,7 +69,6 @@
   "cmd.view.fit": "Fit All",
   "cmd.view.projection": "Projection",
   "cmd.view.standard": "Standard View",
-  "cmd.view.turn": "Turn View",
   "export.cancel": "Cancel",
   "export.cancelling": "Cancelling…",
   "export.done.cost": "Resin cost",

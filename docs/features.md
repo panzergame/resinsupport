@@ -21,8 +21,7 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 ### Standard views
 **As a** maker, **I want** to jump to a front, top or iso view and fit everything on screen, **so that** I can get back to a known framing after wandering off.
 - Front, back, left, right, top, bottom and iso, animated; F fits all; P toggles perspective and orthographic.
-- Arrows turn the view 15° (Shift: 90°), Ctrl+arrows pan.
-- Commands: `view.standard`, `view.fit`, `view.projection`, `view.turn`
+- Commands: `view.standard`, `view.fit`, `view.projection`
 
 ### Know where the plate is
 **As a** maker, **I want** the printer's build plate drawn under my models with X/Y/Z axes, **so that** I can see what fits and tell the model's orientation and size at a glance.
@@ -274,7 +273,7 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 - The layer slider; the 3D view cut at the layer and capped with its image; a 2D layer view; the layer's card shows exposure, lit area and lit regions.
 - The cross-section card beside it charts each layer's lit area over the job, with its peak and the bottom layers; a click or drag on the chart shows that layer.
 - Both cards fold up into their headers, which stay put, and move by their headers, as the Models card does.
-- Page Up / Page Down (Shift: ten), Up / Down in the 2D view, Home / End.
+- Page Up / Page Down and Up / Down (Shift: ten), Home / End.
 - Models can be selected in the 3D view and in the 2D layer view.
 
 **Not yet**

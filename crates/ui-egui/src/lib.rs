@@ -780,8 +780,7 @@ impl ResinApp {
                 ctx.input_mut(|i| i.consume_key(mods, key));
                 continue;
             }
-            // Layers first: in the 2D view, Up and Down step the layer instead of turning the view.
-            if layer_preview::key(self, key, mods) || navigation::view_key(self, ctx, key, mods) {
+            if layer_preview::key(self, key, mods) {
                 continue;
             }
             let plain = mods.is_none();
@@ -1271,7 +1270,7 @@ mod tests {
     }
 
     #[test]
-    fn up_and_down_step_the_layer_in_the_2d_view_only() {
+    fn up_and_down_step_the_layer_in_the_3d_and_2d_views() {
         let dir = std::env::temp_dir().join(format!("resin-ui-arrows-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let stl = dir.join("tri.stl");
@@ -1300,7 +1299,9 @@ mod tests {
         let (none, shift) = (egui::Modifiers::NONE, egui::Modifiers::SHIFT);
 
         press(&mut app, egui::Key::ArrowUp, none, true);
-        assert_eq!(app.preview.top, 5, "the 3D view turns instead");
+        assert_eq!(app.preview.top, 6, "the 3D view steps too");
+        press(&mut app, egui::Key::ArrowDown, none, true);
+        assert_eq!(app.preview.top, 5);
 
         app.preview.flat = true;
         press(&mut app, egui::Key::ArrowUp, none, false);
@@ -1314,7 +1315,7 @@ mod tests {
         press(&mut app, egui::Key::ArrowDown, shift, true);
         assert_eq!(app.preview.top, 6);
         press(&mut app, egui::Key::ArrowDown, egui::Modifiers::CTRL, true);
-        assert_eq!(app.preview.top, 6, "Ctrl+arrows pan");
+        assert_eq!(app.preview.top, 6, "Ctrl+arrows do nothing");
         press(&mut app, egui::Key::F, none, false);
         assert!(app.preview.fit);
         app.preview.fit = false;
