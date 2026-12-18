@@ -148,7 +148,7 @@ pub fn handle(app: &mut ResinApp, ui: &egui::Ui, proj: &Proj, resp: &egui::Respo
     // A held right button may still become a click: the preview stays until it orbits.
     let busy = ui.input(|i| i.pointer.primary_down() || i.pointer.middle_down() || i.pointer.is_decidedly_dragging() || i.key_down(egui::Key::Space));
     let pointer = resp.hover_pos().filter(|_| !busy && ui.is_enabled());
-    let see_through = ui.is_enabled() && !ui.ctx().text_edit_focused() && ui.input(|i| i.key_down(egui::Key::X));
+    let see_through = ui.is_enabled() && !ui.ctx().text_edit_focused() && ui.input(|i| crate::keymap::held(app, i, "support.see_through"));
     app.supports.see_through = see_through;
     match pointer {
         Some(p) => {

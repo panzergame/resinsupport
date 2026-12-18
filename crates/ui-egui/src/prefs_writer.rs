@@ -28,6 +28,12 @@ pub struct PrefsWriter {
 }
 
 impl PrefsWriter {
+    /// Something changed the preferences without input that can (a key recorded once it
+    /// settles): this frame's are worth comparing.
+    pub fn changed(&mut self) {
+        self.input_before = true;
+    }
+
     /// The least time between two writes.
     pub const INTERVAL: Duration = Duration::from_secs(1);
 

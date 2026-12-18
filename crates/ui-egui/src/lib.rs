@@ -11,6 +11,7 @@ pub mod gizmo;
 pub mod gpu;
 pub mod i18n;
 pub mod icons;
+pub mod keymap;
 pub mod layer_image;
 pub mod layer_preview;
 pub mod layer_view;
@@ -120,6 +121,8 @@ pub struct ResinApp {
     /// The Preferences window is open, on this page.
     pub(crate) prefs_open: bool,
     pub(crate) prefs_page: usize,
+    /// The Shortcuts page: its search and the key being recorded.
+    pub(crate) keymap: keymap::KeymapUi,
     pub(crate) nav: navigation::NavState,
     pub(crate) supports: supports::SupportTool,
     pub(crate) line: support_line::LineState,
@@ -214,6 +217,7 @@ impl ResinApp {
             gizmo_grab: false,
             prefs_open: false,
             prefs_page: 0,
+            keymap: Default::default(),
             nav: Default::default(),
             supports: Default::default(),
             line,
@@ -291,6 +295,11 @@ impl ResinApp {
         if self.prefs.line_tool != line {
             self.prefs.line_tool = line;
         }
+    }
+
+    /// The preferences changed without input that can change them: write them this frame.
+    pub(crate) fn prefs_changed(&mut self) {
+        self.prefs_writer.changed();
     }
 
     /// Switch edit mode. Every mode change comes here, so its side effects live in one place.
@@ -705,49 +714,12 @@ impl ResinApp {
 
     fn keys(&mut self, ctx: &egui::Context) {
         // Only typing keeps keys from the shortcuts: a button keeps the focus after a click, and
-        // a focused widget alone would otherwise swallow every shortcut.
-        if ctx.text_edit_focused() {
+        // a focused widget alone would otherwise swallow every shortcut. A key being recorded on
+        // the Shortcuts page is that key, not its action.
+        if ctx.text_edit_focused() || keymap::capturing(self) {
             return;
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if ctx.input_mut(|i| i.consume_shortcut(&IMPORT)) {
-                self.import_dialog();
-            }
-            if ctx.input_mut(|i| i.consume_shortcut(&OPEN)) {
-                self.open_dialog();
-            }
-            if ctx.input_mut(|i| i.consume_shortcut(&EXPORT_PRINT)) {
-                self.export_dialog();
-            }
-            // Ctrl+Shift+S first: Ctrl+S would match it too, egui ignoring an extra Shift.
-            if ctx.input_mut(|i| i.consume_shortcut(&SAVE_AS)) {
-                self.save_project(true);
-            } else if ctx.input_mut(|i| i.consume_shortcut(&SAVE)) {
-                self.save_project(false);
-            }
-        }
-        // Ctrl+Shift+Z first: Ctrl+Z would match it too, egui ignoring an extra Shift.
-        if ctx.input_mut(|i| i.consume_shortcut(&REDO_SHIFT_Z) || i.consume_shortcut(&REDO)) {
-            self.step_history(true);
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&UNDO)) {
-            self.step_history(false);
-        }
         self.clipboard_keys(ctx);
-        if self.mode == EditMode::Object && ctx.input_mut(|i| i.consume_shortcut(&models_card::DUPLICATE)) {
-            models_card::duplicate_selected(self);
-        }
-        if self.mode == EditMode::Object && ctx.input_mut(|i| i.consume_shortcut(&models_card::RENAME)) {
-            models_card::rename_selected(self);
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&models_card::SHOW_ALL)) {
-            models_card::show_all(self);
-        }
-        if self.mode == EditMode::Object && ctx.input_mut(|i| i.consume_shortcut(&SELECT_ALL)) {
-            let ids: Vec<u64> = self.session.scene.models().iter().map(|m| m.id).collect();
-            self.run("model.select", json!({ "ids": ids }));
-        }
         let typed: Vec<String> = ctx.input(|i| {
             i.events
                 .iter()
@@ -770,46 +742,25 @@ impl ResinApp {
                 .collect()
         });
         for (key, mods, repeat) in pressed {
-            // A held key runs through the layers; every other shortcut acts once per press.
-            if repeat {
-                layer_preview::key(self, key, mods);
-                continue;
-            }
-            if transform::key(self, key, mods) {
+            if !repeat && transform::key(self, key, mods) {
                 // Taken from the tool's card too: its Enter and Esc would end the tool its own way.
                 ctx.input_mut(|i| i.consume_key(mods, key));
                 continue;
             }
-            if layer_preview::key(self, key, mods) {
+            if keymap::press(self, ctx, key, mods, repeat) {
+                ctx.input_mut(|i| i.consume_key(mods, key));
                 continue;
             }
-            let plain = mods.is_none();
+            if repeat || !mods.is_none() {
+                continue;
+            }
             match key {
-                egui::Key::F if plain && layer_preview::active(self) && self.preview.flat => self.preview.fit = true,
-                egui::Key::F if plain => self.animate_command("view.fit", json!({ "aspect": self.aspect() })),
-                egui::Key::P if plain => self.toggle_projection(),
-                egui::Key::Tab if plain => {
-                    // egui has moved the focus on with this Tab; the key is ours.
-                    ctx.memory_mut(|m| {
-                        if let Some(id) = m.focused() {
-                            m.surrender_focus(id);
-                        }
-                    });
-                    self.set_mode(self.mode.next());
-                }
-                egui::Key::Escape if plain => {
+                egui::Key::Escape => {
                     self.tool = None;
                     self.boxsel = None;
                 }
-                egui::Key::H if plain => models_card::hide_selected(self),
-                egui::Key::L if plain && self.mode == EditMode::Object => object_label::open(self),
-                egui::Key::L if plain => support_line::open(self),
-                egui::Key::T if plain => transform::open(self, transform::Op::Move),
-                egui::Key::Z if plain => support_brace::open(self),
-                egui::Key::R if plain => transform::open(self, transform::Op::Rotate),
-                egui::Key::S if plain => transform::open(self, transform::Op::Scale),
                 // Backspace too: Mac laptops have no Delete key.
-                egui::Key::Delete | egui::Key::Backspace if plain => self.delete_selection(),
+                egui::Key::Delete | egui::Key::Backspace => self.delete_selection(),
                 _ => {}
             }
         }
@@ -931,23 +882,6 @@ fn duration(seconds: f64) -> String {
 
 /// wgpu's default largest texture side, until the device says.
 const DEFAULT_MAX_TEXTURE: u32 = 8192;
-
-pub(crate) const UNDO: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Z);
-pub(crate) const REDO: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Y);
-const SELECT_ALL: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::A);
-const REDO_SHIFT_Z: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers { shift: true, ..egui::Modifiers::COMMAND }, egui::Key::Z);
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const EXPORT_PRINT: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::E);
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const IMPORT: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::I);
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const OPEN: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O);
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const SAVE: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::S);
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const SAVE_AS: egui::KeyboardShortcut =
-    egui::KeyboardShortcut::new(egui::Modifiers { shift: true, ..egui::Modifiers::COMMAND }, egui::Key::S);
 
 /// A project file's extension.
 const PROJECT: &str = resin_engine::io::project::EXTENSION;

@@ -57,7 +57,8 @@ enum Cmd {
 
 /// A button's state this frame.
 struct State {
-    /// A key, or a catalog id for a key with a name (`key.delete`).
+    /// The action whose key it shows ([`crate::keymap::ACTIONS`]), or a catalog id for a key the
+    /// app keeps (`key.delete`).
     shortcut: Option<&'static str>,
     /// Catalog id of why it can't act now.
     disabled: Option<&'static str>,
@@ -117,27 +118,27 @@ impl Cmd {
         let state = |shortcut, disabled, pressed| State { shortcut, disabled, pressed };
         match self {
             #[cfg(not(target_arch = "wasm32"))]
-            Cmd::Import => state(Some("Ctrl+I"), None, false),
+            Cmd::Import => state(Some("file.import_stl"), None, false),
             #[cfg(target_arch = "wasm32")]
             Cmd::Import => state(None, Some("reason.drop_stl"), false),
-            Cmd::Move => state(Some("T"), need_pick, tool(transform::Op::Move)),
-            Cmd::Rotate => state(Some("R"), need_pick, tool(transform::Op::Rotate)),
-            Cmd::Scale => state(Some("S"), need_pick, tool(transform::Op::Scale)),
+            Cmd::Move => state(Some("object.move"), need_pick, tool(transform::Op::Move)),
+            Cmd::Rotate => state(Some("object.rotate"), need_pick, tool(transform::Op::Rotate)),
+            Cmd::Scale => state(Some("object.scale"), need_pick, tool(transform::Op::Scale)),
             Cmd::DeleteModels => state(Some("key.delete"), need_pick, false),
-            Cmd::Clear => state(None, need_models.then_some("reason.empty_scene"), false),
+            Cmd::Clear => state(Some("scene.clear"), need_models.then_some("reason.empty_scene"), false),
             Cmd::PlaceTips => state(None, need_models.then_some("reason.import_first"), true),
             Cmd::DeleteTips => state(
                 Some("key.delete"),
                 (scene.selected.is_empty() && scene.selected_parts.is_empty() && scene.selected_braces.is_empty()).then_some("reason.select_tips"),
                 false,
             ),
-            Cmd::Fit => state(Some("F"), None, false),
-            Cmd::Home => state(None, None, false),
-            Cmd::Perspective => state(Some("P"), None, app.session.camera.fov > 0.0),
-            Cmd::SliceNow => state(None, None, false),
+            Cmd::Fit => state(Some("view.fit"), None, false),
+            Cmd::Home => state(Some("view.home"), None, false),
+            Cmd::Perspective => state(Some("view.projection"), None, app.session.camera.fov > 0.0),
+            Cmd::SliceNow => state(Some("slice.now"), None, false),
             Cmd::CancelSlice => state(None, (!app.slicer.is_running()).then_some("reason.not_slicing"), false),
             #[cfg(not(target_arch = "wasm32"))]
-            Cmd::ExportPrint => state(Some("Ctrl+E"), need_shown.or(app.export_refusal()), false),
+            Cmd::ExportPrint => state(Some("file.export_print"), need_shown.or(app.export_refusal()), false),
             #[cfg(target_arch = "wasm32")]
             Cmd::ExportPrint => state(None, Some("reason.export_desktop"), false),
             Cmd::Preview3d => state(None, None, !layer_preview::active(app) || !app.preview.flat),
@@ -303,12 +304,15 @@ fn history_step(app: &ResinApp, forward: bool) -> Option<&'static str> {
 
 /// The app bar's Undo or Redo button: its icon and tooltip.
 fn history_button(app: &ResinApp, ctx: &egui::Context, forward: bool) -> (&'static str, String) {
-    let (icon, shortcut) = if forward { ("redo", &crate::REDO) } else { ("undo", &crate::UNDO) };
+    let (icon, action) = if forward { ("redo", "edit.redo") } else { ("undo", "edit.undo") };
     let tip = match (history_step(app, forward), forward) {
         (Some(cmd), _) => {
             let step = i18n::tr_built(&format!("cmd.{cmd}"));
             let label = if forward { i18n::format("appbar.redo", &[("step", &step)]) } else { i18n::format("appbar.undo", &[("step", &step)]) };
-            format!("{label} ({})", ctx.format_shortcut(shortcut))
+            match crate::keymap::display(app, ctx, action) {
+                Some(key) => format!("{label} ({key})"),
+                None => label,
+            }
         }
         (None, true) => i18n::tr("appbar.nothing_to_redo").to_owned(),
         (None, false) => i18n::tr("appbar.nothing_to_undo").to_owned(),
@@ -317,28 +321,34 @@ fn history_button(app: &ResinApp, ctx: &egui::Context, forward: bool) -> (&'stat
 }
 
 fn file_menu(app: &mut ResinApp, ui: &mut Ui, t: &Tokens) {
+    let ctx = ui.ctx().clone();
+    let keys: std::collections::BTreeMap<&str, String> =
+        ["file.open", "file.save", "file.save_as", "file.export_print", "file.import_stl", "edit.undo", "edit.redo"]
+            .into_iter()
+            .map(|id| (id, crate::keymap::display(app, &ctx, id).unwrap_or_default()))
+            .collect();
+    let shortcut = |_: &Ui, id: &str| keys.get(id).cloned().unwrap_or_default();
     ui_kit::menu_list(ui, |ui| {
-        let shortcut = |ui: &Ui, s: &egui::KeyboardShortcut| ui.ctx().format_shortcut(s);
         let has_models = !app.session.scene.models().is_empty();
         #[cfg(not(target_arch = "wasm32"))]
         let has_shown = app.session.scene.models().iter().any(|m| !m.hidden);
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if MenuItem::new(i18n::tr("menu.open")).shortcut(&shortcut(ui, &crate::OPEN)).show(ui, t).clicked() {
+            if MenuItem::new(i18n::tr("menu.open")).shortcut(&shortcut(ui, "file.open")).show(ui, t).clicked() {
                 app.open_dialog();
             }
-            if MenuItem::new(i18n::tr("menu.save")).shortcut(&shortcut(ui, &crate::SAVE)).show(ui, t).clicked() {
+            if MenuItem::new(i18n::tr("menu.save")).shortcut(&shortcut(ui, "file.save")).show(ui, t).clicked() {
                 app.save_project(false);
             }
-            if MenuItem::new(i18n::tr("menu.save_as")).shortcut(&shortcut(ui, &crate::SAVE_AS)).show(ui, t).clicked() {
+            if MenuItem::new(i18n::tr("menu.save_as")).shortcut(&shortcut(ui, "file.save_as")).show(ui, t).clicked() {
                 app.save_project(true);
             }
             let exportable = has_shown && app.export_refusal().is_none();
-            if MenuItem::new(i18n::tr("menu.export_print")).shortcut(&shortcut(ui, &crate::EXPORT_PRINT)).enabled(exportable).show(ui, t).clicked() {
+            if MenuItem::new(i18n::tr("menu.export_print")).shortcut(&shortcut(ui, "file.export_print")).enabled(exportable).show(ui, t).clicked() {
                 app.export_dialog();
             }
             ui_kit::menu_separator(ui, t);
-            if MenuItem::new(i18n::tr("menu.import")).shortcut(&shortcut(ui, &crate::IMPORT)).show(ui, t).clicked() {
+            if MenuItem::new(i18n::tr("menu.import")).shortcut(&shortcut(ui, "file.import_stl")).show(ui, t).clicked() {
                 app.import_dialog();
             }
         }
@@ -347,11 +357,11 @@ fn file_menu(app: &mut ResinApp, ui: &mut Ui, t: &Tokens) {
         }
         ui_kit::menu_separator(ui, t);
         let undo = history_step(app, false).is_some();
-        if MenuItem::new(i18n::tr("menu.undo")).shortcut(&shortcut(ui, &crate::UNDO)).enabled(undo).show(ui, t).clicked() {
+        if MenuItem::new(i18n::tr("menu.undo")).shortcut(&shortcut(ui, "edit.undo")).enabled(undo).show(ui, t).clicked() {
             app.step_history(false);
         }
         let redo = history_step(app, true).is_some();
-        if MenuItem::new(i18n::tr("menu.redo")).shortcut(&shortcut(ui, &crate::REDO)).enabled(redo).show(ui, t).clicked() {
+        if MenuItem::new(i18n::tr("menu.redo")).shortcut(&shortcut(ui, "edit.redo")).enabled(redo).show(ui, t).clicked() {
             app.step_history(true);
         }
         ui_kit::menu_separator(ui, t);
@@ -506,12 +516,10 @@ fn ribbon_button(ui: &Ui, painter: &egui::Painter, whole: Rect, cmd: Cmd, app: &
         let y = label_top + line_height * (i as f32 + 0.5);
         painter.text(pos2(whole.center().x, y), Align2::CENTER_CENTER, line, FontId::proportional(FONT_BODY), ink);
     }
-    let title = match info.shortcut {
-        // A named key (`key.delete`) is a message; a combination (`Ctrl+I`) is the same everywhere.
-        Some(key) => i18n::format(
-            "ribbon.with_key",
-            &[("label", &label), ("key", &if key.starts_with("key.") { i18n::tr_built(key) } else { key.to_string() })],
-        ),
+    // A named key (`key.delete`) is a message; an action's key is the one it runs from now.
+    let key = info.shortcut.and_then(|k| if k.starts_with("key.") { Some(i18n::tr_built(k)) } else { crate::keymap::display(app, ui.ctx(), k) });
+    let title = match key {
+        Some(key) => i18n::format("ribbon.with_key", &[("label", &label), ("key", &key)]),
         None => label.to_string(),
     };
     let mut tip = format!("{title}\n{}", i18n::tr_built(&cmd.tip()));

@@ -312,6 +312,16 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 **As a** maker, **I want** a Preferences window for the mouse mapping, zoom and orbit behaviour, language and import defaults (lift, arrange), **so that** the app works the way I do.
 - Saved within a second of a change; a setting that doesn't read falls back to its default alone and the status bar says which.
 
+### Change my keyboard shortcuts
+**As a** maker, **I want** to give any action the keys I'm used to, **so that** ResinSupport works like the other tools on my desk.
+- Preferences › Shortcuts lists every action a key can run, folded by edition (All editions, Object, Support, Slice) with how many each holds; a search finds an action by its name or its key, and opens the folds it finds them in.
+- A click on a key waits for the new one: press it with its modifiers, in any order, and let go; it is kept a second after every key is up. Esc stops waiting and keeps the old key. A right-click adds a second key, removes one or puts the action's own keys back.
+- A key another action of the same edition already uses (or any action, for one working in every edition) is reported, and taken from it only with Use anyway. Keys of different editions may be shared: L is the label card in Object edition and the tip line in Support edition.
+- Esc, Delete, Backspace, Enter, Space, Ctrl+C and Ctrl+V stay the app's own. A tool's own keys (X, Y, Z and the digits while typing a Move, Enter and Esc on a card) still come first while it is open.
+- Held actions say `hold`: Hide supports around the pointer (X) works while its key is down.
+- Menus, the ribbon's tooltips and the undo buttons show the keys in use; only the changed keys are saved, so a new default still reaches actions left alone. Restore defaults on the page puts every key back.
+- Keys: `crates/ui-egui/src/keymap.rs` (`ACTIONS`)
+
 **Not yet**
 - **As a** French-speaking maker, **I want** the app in French.
 - **As a** maker on any computer, **I want** to use ResinSupport in a browser.

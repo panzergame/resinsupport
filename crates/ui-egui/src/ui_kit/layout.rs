@@ -237,6 +237,20 @@ pub fn status_line(ui: &mut Ui, t: &Tokens, text: &str, tone: StatusTone) -> Res
     response
 }
 
+/// A list that scrolls when taller than `max_height`, its scroll bars named `name` for a screen
+/// reader. `add`'s result.
+pub fn scroll_list<R>(ui: &mut Ui, id: impl egui::AsIdSalt, max_height: f32, name: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let out = egui::ScrollArea::vertical().id_salt(id).max_height(max_height).auto_shrink([false, false]).show(ui, add);
+    for axis in 0..2_usize {
+        ui.ctx().accesskit_node_builder(out.id.with(axis), |node| {
+            if node.label().is_none_or(str::is_empty) {
+                node.set_label(name);
+            }
+        });
+    }
+    out.inner
+}
+
 /// A full-width line of dim, smaller text: a hint under the rows.
 pub fn hint(ui: &mut Ui, t: &Tokens, text: &str) {
     let response = ui.add(egui::Label::new(RichText::new(text).size(FONT_CAPTION).color(t.form_dim)).wrap());

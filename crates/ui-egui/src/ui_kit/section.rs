@@ -17,9 +17,25 @@ const TRACKING: f32 = 0.04;
 /// to the right edge), and under it `add`'s rows while open. A click on the heading opens or
 /// closes it; that is remembered by `id` in the card, across runs. `add`'s result while open.
 pub fn section<R>(ui: &mut Ui, t: &Tokens, id: impl egui::AsIdSalt, title: &str, default_open: bool, add: impl FnOnce(&mut Ui) -> R) -> Option<R> {
+    section_unfolded(ui, t, id, title, default_open, false, add)
+}
+
+/// [`section`], held open while `unfold` (a search shows what it found) whatever was chosen; a
+/// click on the heading then changes nothing.
+pub fn section_unfolded<R>(
+    ui: &mut Ui,
+    t: &Tokens,
+    id: impl egui::AsIdSalt,
+    title: &str,
+    default_open: bool,
+    unfold: bool,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
     ui.add_space(SPACE_2);
     let id = ui.make_persistent_id(id);
     let mut open = ui.ctx().data_mut(|d| d.get_persisted::<bool>(id)).unwrap_or(default_open);
+    let chosen = open;
+    open |= unfold;
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), CONTROL_HEIGHT), Sense::click());
     super::mark(ui.layer_id(), "section", rect, title);
     if response.hovered() || response.has_focus() {
@@ -41,10 +57,10 @@ pub fn section<R>(ui: &mut Ui, t: &Tokens, id: impl egui::AsIdSalt, title: &str,
         ui.painter().hline(rule_left..=rect.right(), rect.center().y, Stroke::new(1.0, t.dialog_rule));
     }
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::DisclosureTriangle, ui.is_enabled(), open, title));
-    if response.clicked() {
+    if response.clicked() && !unfold {
         open = !open;
     }
-    ui.ctx().data_mut(|d| d.insert_persisted(id, open));
+    ui.ctx().data_mut(|d| d.insert_persisted(id, if unfold { chosen } else { open }));
     open.then(|| ui.push_id(id, add).inner)
 }
 

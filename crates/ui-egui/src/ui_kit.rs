@@ -17,6 +17,7 @@ mod choice;
 mod confirm;
 mod fields;
 mod figure;
+mod keys;
 mod layout;
 mod list;
 mod menu;
@@ -30,16 +31,19 @@ pub use checks::{check_row, checkbox, checkbox_indeterminate, mixed_check_row, s
 pub use choice::segmented;
 pub use confirm::Confirm;
 pub use fields::{
-    choice_row, choice_row_help, dropdown, dropdown_item, dropdown_menu, multiline_text_field, number_field, number_fields, parse_number, slider,
-    text_field,
+    choice_row, choice_row_help, dropdown, dropdown_item, dropdown_menu, multiline_text_field, number_field, number_fields, parse_number,
+    search_field, slider, text_field,
 };
 pub use figure::{FigureField, FigureSlot, MARKER_RADIUS, figure_grid, figure_marker};
-pub use layout::{StatusTone, action_row, caption, hint, row, scope, separator, sized_row, status_line, value_row, warning_caption, wide_button};
+pub use keys::{CapLook, key_cap, key_caption, shortcut_row};
+pub use layout::{
+    StatusTone, action_row, caption, hint, row, scope, scroll_list, separator, sized_row, status_line, value_row, warning_caption, wide_button,
+};
 pub use list::{BrowserRow, BrowserRowResponse, RenameEnd, RowAction, browser_row, rename_row};
 pub use menu::{MenuItem, menu_list, menu_separator};
 pub use preset_row::{PresetAction, PresetRow, PresetRowState, PresetRows};
 pub use search::{SearchChoice, SearchList, search_dropdown};
-pub use section::section;
+pub use section::{section, section_unfolded};
 pub use status::progress;
 pub use tip::Tip;
 

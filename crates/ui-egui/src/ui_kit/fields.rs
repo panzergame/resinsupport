@@ -79,6 +79,13 @@ pub fn text_field(ui: &mut Ui, t: &Tokens, value: &mut String, hint: &str, limit
     response
 }
 
+/// [`text_field`] on its own, outside a row: the search over a list. `hint` is its name too.
+pub fn search_field(ui: &mut Ui, t: &Tokens, value: &mut String, hint: &str, limit: usize) -> Response {
+    let response = text_field(ui, t, value, hint, limit);
+    super::layout::named(&response, hint);
+    response
+}
+
 /// A three-line text row: `label` in the label column, the field in the control column.
 pub fn multiline_text_field(ui: &mut Ui, t: &Tokens, label: &str, value: &mut String) -> Response {
     let height = CONTROL_HEIGHT * 3.0;

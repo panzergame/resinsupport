@@ -24,7 +24,7 @@ const HANDLE_SIZE: egui::Vec2 = vec2(18.0, 10.0);
 /// Clear of the view caption in the viewport's bottom-right corner.
 const SLIDER_BOTTOM_GAP: f32 = 40.0;
 /// Page Up and Page Down (Up and Down in the 2D view) with Shift.
-const BIG_STEP: isize = 10;
+pub(crate) const BIG_STEP: isize = 10;
 /// Clear of the axis gizmo in the viewport's bottom-left corner.
 const CARD_LEFT: f32 = 108.0;
 const CARD_WIDTH: f32 = 240.0;
@@ -203,22 +203,18 @@ pub fn image_dimmed(app: &ResinApp, image: &LayerImage) -> bool {
     stamp != app.session.slice_stamp() || app.slicer.running_stamp().is_some_and(|s| s != stamp)
 }
 
-/// Page Up / Page Down and Up / Down step one layer (Shift: ten), in the 3D and the 2D view; Home
-/// and End jump to the ends. Whether the key was used.
-pub fn key(app: &mut ResinApp, key: egui::Key, mods: egui::Modifiers) -> bool {
-    if !active(app) || mods.ctrl || mods.command || mods.alt {
-        return false;
+/// Step the shown layer `by` (Shift's ten), in the 3D and the 2D view, while there are layers.
+pub fn step(app: &mut ResinApp, by: isize) {
+    if active(app) {
+        app.preview.step(by);
     }
-    let step = if mods.shift { BIG_STEP } else { 1 };
-    let p = &mut app.preview;
-    match key {
-        egui::Key::PageUp | egui::Key::ArrowUp => p.step(step),
-        egui::Key::PageDown | egui::Key::ArrowDown => p.step(-step),
-        egui::Key::Home => p.set_top(0),
-        egui::Key::End => p.set_top(usize::MAX),
-        _ => return false,
+}
+
+/// Show the first layer (`Some(0)`) or the last (`None`), while there are layers.
+pub fn go_to(app: &mut ResinApp, layer: Option<usize>) {
+    if active(app) {
+        app.preview.set_top(layer.unwrap_or(usize::MAX));
     }
-    true
 }
 
 /// The slider's column inside the viewport `rect`.

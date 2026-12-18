@@ -18,15 +18,6 @@ use crate::{EditMode, ResinApp, i18n, object_label};
 
 pub(crate) const CARD_ID: &str = "models";
 
-/// Ctrl+D: duplicate the selected models.
-pub(crate) const DUPLICATE: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::D);
-/// F2: rename the selected model.
-pub(crate) const RENAME: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::NONE, egui::Key::F2);
-/// H: hide the selected models.
-pub(crate) const HIDE: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::NONE, egui::Key::H);
-/// Alt+H: show every hidden model.
-pub(crate) const SHOW_ALL: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::ALT, egui::Key::H);
-
 /// What the card keeps between frames.
 #[derive(Default)]
 pub struct ModelsCard {
@@ -100,9 +91,10 @@ fn rows(app: &mut ResinApp, ui: &mut egui::Ui, t: &Tokens, acts: &mut Vec<Act>) 
     }
     ui.spacing_mut().item_spacing.y = 0.0;
     let shift = ui.input(|i| i.modifiers.shift);
-    let shortcut = |s: &egui::KeyboardShortcut| ui.ctx().format_shortcut(s);
-    let (duplicate_keys, rename_keys) = (shortcut(&DUPLICATE), shortcut(&RENAME));
-    let hide_keys = shortcut(&HIDE);
+    let ctx = ui.ctx().clone();
+    let shortcut = |id: &str| crate::keymap::display(app, &ctx, id).unwrap_or_default();
+    let (duplicate_keys, rename_keys) = (shortcut("object.duplicate"), shortcut("object.rename"));
+    let hide_keys = shortcut("model.hide");
     let reload_tip = &i18n::tr("models.reload_tip");
     for m in scene.models() {
         let title = object_label::titled(m);

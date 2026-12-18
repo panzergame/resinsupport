@@ -18,9 +18,10 @@ pub const TOUCHPAD_NAV: &str = "touchpad";
 
 /// The Preferences pages: title and icon. Every setting below names the page whose Restore
 /// defaults resets it.
-pub const PAGES: &[(&str, &str)] = &[("prefs.page.general", "settings"), ("prefs.page.navigation", "home")];
+pub const PAGES: &[(&str, &str)] = &[("prefs.page.general", "settings"), ("prefs.page.navigation", "home"), ("prefs.page.shortcuts", "keyboard")];
 pub const GENERAL: usize = 0;
 pub const NAVIGATION: usize = 1;
+pub const SHORTCUTS: usize = 2;
 
 // Reduced from SolidCraft's `preference_settings!` (crates/ui-egui/src/prefs.rs at 4bdffef0): one
 // row per setting gives its field, default, page and control, so the struct, its defaults, the
@@ -62,6 +63,10 @@ macro_rules! preference_settings {
     };
     (@control $p:ident, $ui:ident, $t:ident, $field:ident, custom($f:path)) => {
         $f($p, $ui, $t)
+    };
+    // The page draws this setting itself (the Shortcuts page, [`crate::keymap::page`]).
+    (@control $p:ident, $ui:ident, $t:ident, $field:ident, own_page()) => {
+        ()
     };
 }
 
@@ -111,6 +116,8 @@ preference_settings! {
     brace_tool: crate::support_brace::BraceSettings = crate::support_brace::BraceSettings::default();
     /// The tip line's spacing and tips per body (L): tool data, as `brace_tool`.
     line_tool: crate::support_line::LineSettings = crate::support_line::LineSettings::default();
+    /// The keys the user changed from their defaults ([`crate::keymap::ACTIONS`]).
+    shortcuts: crate::keymap::Custom = crate::keymap::Custom::default(), SHORTCUTS => own_page();
 }
 
 const DOUBLE_CLICK: [(&str, &str); 3] = [("home", "prefs.double_click.home"), ("fit", "prefs.double_click.fit"), ("off", "prefs.double_click.off")];
