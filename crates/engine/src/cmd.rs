@@ -108,6 +108,7 @@ pub fn commands() -> &'static [CommandSpec] {
         CommandSpec::new("model.place", "Place Models", model::place).params(
             "models: [{ id, position?: [x, y, z] mm, rotation?: [x, y, z] degrees, scale?: [x, y, z], lifted?: bool }], each measured from the model as imported; without `lifted`, a change of Z alone stops the model following the lift",
         ),
+        CommandSpec::new("model.reload", "Reload Model", model::reload).params("id: integer, path?: string (default the file it was read from)"),
         CommandSpec::new("model.rename", "Rename Model", model::rename).params(
             "id: integer, name: string (trimmed; not empty, at most 255 characters, no control characters)",
         ),

@@ -3,7 +3,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use resin_geom::{Aabb3, Affine3, Item, Label, Mesh, MeshIndex, Placement, RayHit, Rect, Vec3};
-use resin_io::{Project, ProjectBrace, ProjectModel, ProjectSupport};
+use resin_io::{ModelSource, Project, ProjectBrace, ProjectModel, ProjectSupport};
 use resin_render::Camera;
 use resin_slice::SlicingOverride;
 use serde_json::Value;
@@ -19,6 +19,11 @@ pub const SCALE_RANGE: std::ops::RangeInclusive<f64> = 0.001..=1000.0;
 
 /// The longest model name `model.rename` takes, in characters.
 pub const MAX_NAME_CHARS: usize = 255;
+
+/// How far, in degrees, a face may turn from the one a support's tip was on and still take the tip
+/// back when the model's mesh is read again ([`Scene::replace_mesh`]): past it, the nearest point
+/// is on another side of the model (the far face of a thin wall).
+pub const REATTACH_ANGLE: f64 = 45.0;
 
 /// How high above the plate a lifted model's lowest point sits, in millimetres, until changed:
 /// room for supports under it.
@@ -53,6 +58,9 @@ pub struct Model {
     pub label: Option<Label>,
     /// Out of sight with its supports: not drawn, picked, selected, sliced or exported.
     pub hidden: bool,
+    /// The file it was read from, and the hash of its bytes then; `None` for a model from no file
+    /// or from a project saved before models kept theirs.
+    pub source: Option<ModelSource>,
 }
 
 impl Model {
@@ -119,6 +127,10 @@ pub struct Support {
     /// The preset that sizes it ([`SupportSettings::preset`]): a branch's is always its parent's,
     /// as they share one body.
     pub preset: PresetId,
+    /// Reading its model again ([`Scene::replace_mesh`]) found no surface near its tip: the tip
+    /// stays where it was, off the model, and no route is built from it until it is moved onto a
+    /// surface.
+    pub detached: bool,
     /// The same in the model's own coordinates: what the tip keeps as the model is placed.
     local_tip: Vec3,
     local_normal: Vec3,
@@ -239,10 +251,15 @@ impl Scene {
     pub fn bounds_of(&self, ids: &[u64]) -> Aabb3 {
         self.models.iter().filter(|m| ids.contains(&m.id)).fold(Aabb3::EMPTY, |b, m| b.union(&m.bounds))
     }
+    #[cfg(test)]
     pub(crate) fn add(&mut self, name: String, mesh: Mesh) -> u64 {
-        self.add_shared(name, Arc::new(mesh))
+        self.add_shared(name, Arc::new(mesh), None)
     }
-    fn add_shared(&mut self, name: String, mesh: Arc<Mesh>) -> u64 {
+    /// [`Scene::add`] for a model read from the file `source` names.
+    pub(crate) fn add_from(&mut self, name: String, mesh: Mesh, source: Option<ModelSource>) -> u64 {
+        self.add_shared(name, Arc::new(mesh), source)
+    }
+    fn add_shared(&mut self, name: String, mesh: Arc<Mesh>, source: Option<ModelSource>) -> u64 {
         self.next_id += 1;
         self.bump();
         let bounds = mesh.bounds();
@@ -261,6 +278,7 @@ impl Scene {
             slicing: SlicingOverride::default(),
             label: None,
             hidden: false,
+            source,
         });
         self.next_id
     }
@@ -474,6 +492,101 @@ impl Scene {
         self.bump();
         Ok(())
     }
+    /// Give model `id` the mesh read again from its file, and `source` with it, under a new id: a
+    /// model id never names two meshes (the front end keys GPU buffers on it). The new id is
+    /// returned, with the supports that found no surface. The mesh's own coordinates stay where
+    /// they were in the scene, so an unchanged part of the model does not move; a lifted model goes
+    /// back to the lift height, carrying its placed corners as a move does.
+    ///
+    /// Each of its supports' tips goes to the nearest point of the new mesh, in its own
+    /// coordinates, on a face turned no more than [`REATTACH_ANGLE`] from the tip's normal, and no
+    /// farther than `reach(support)` millimetres in the scene. A tip that finds none stays where it
+    /// was, [`Support::detached`]. Refused, changing nothing, for an unknown model, an empty mesh
+    /// or a placement the scene would refuse.
+    pub(crate) fn replace_mesh(
+        &mut self,
+        id: u64,
+        mesh: Mesh,
+        source: Option<ModelSource>,
+        reach: impl Fn(&Support) -> f64,
+    ) -> Result<(u64, Vec<u64>)> {
+        let old = self.model(id).ok_or_else(|| EngineError::BadParams(format!("no model {id}")))?;
+        let bounds = mesh.bounds();
+        if bounds.is_empty() {
+            return Err(EngineError::Failed(format!("model {id}: the new mesh has no triangles")));
+        }
+        let mesh = Arc::new(mesh);
+        let pivot = bounds.center();
+        let mut next = Model {
+            id: self.next_id + 1,
+            name: old.name.clone(),
+            index: Arc::new(MeshIndex::new(&mesh)),
+            mesh,
+            pivot,
+            placement: old.placement,
+            transform: old.transform,
+            bounds: old.bounds,
+            lifted: old.lifted,
+            slicing: old.slicing,
+            label: old.label.clone(),
+            hidden: old.hidden,
+            source,
+        };
+        // Where the old placement put the new pivot: the mesh's coordinates then map as before.
+        let mut placement = old.placement;
+        placement.position = old.transform.point(pivot);
+        let (placement, xf, bounds) = next.placed(placement, old.lifted.then_some(self.lift_height))?;
+        (next.placement, next.transform, next.bounds) = (placement, xf, bounds);
+        // Only a translation tells the old frame from the new: what lifting added, and rounding.
+        let snap = |d: f64| if d.abs() < 1e-9 { 0.0 } else { d };
+        let moved = xf.point(old.pivot) - old.transform.point(old.pivot);
+        let shift = Vec3::new(snap(moved.x), snap(moved.y), snap(moved.z));
+        // A scene distance is at most this many times the same distance in the mesh's coordinates.
+        let k = placement.scale;
+        let shrink = k.x.abs().min(k.y.abs()).min(k.z.abs());
+        let cos = REATTACH_ANGLE.to_radians().cos();
+        let mut detached = Vec::new();
+        for s in self.supports.iter_mut().filter(|s| s.model == id) {
+            let r = reach(s);
+            let was = xf.normal(s.local_normal);
+            let faces = |t: usize| {
+                let n = next.mesh.triangles.get(t).and_then(Mesh::face_normal).and_then(|n| xf.normal(n));
+                matches!((n, was), (Some(n), Some(w)) if n.dot(w) >= cos)
+            };
+            let found = (r.is_finite() && r >= 0.0 && shrink > 0.0)
+                .then(|| next.index.closest_point(&next.mesh, s.local_tip, r / shrink, faces))
+                .flatten()
+                .filter(|(q, _)| xf.point(*q).dist(xf.point(s.local_tip)) <= r);
+            match found.and_then(|(q, t)| Some((q, next.mesh.triangles.get(t).and_then(Mesh::face_normal)?))) {
+                Some((q, n)) => {
+                    (s.local_tip, s.local_normal, s.detached) = (q, n, false);
+                }
+                None => {
+                    s.detached = true;
+                    detached.push(s.id);
+                }
+            }
+            s.model = next.id;
+            s.tip = xf.point(s.local_tip);
+            s.normal = xf.normal(s.local_normal).unwrap_or(s.normal);
+            if let Some(corners) = s.corners.as_mut().filter(|_| shift != Vec3::ZERO) {
+                for c in corners {
+                    *c += shift;
+                }
+            }
+        }
+        self.next_id += 1;
+        let new_id = next.id;
+        if let Some(m) = self.models.iter_mut().find(|m| m.id == id) {
+            *m = next;
+        }
+        if self.selected_models.remove(&id) {
+            self.selected_models.insert(new_id);
+        }
+        self.prune_selection();
+        self.bump();
+        Ok((new_id, detached))
+    }
     /// A tip at scene point `tip` with scene normal `normal` on `model`, which must exist,
     /// following `preset`; when `parent` is given, which must exist too, a branch sharing its body
     /// (a branch of a branch shares the same one) and following its preset instead.
@@ -491,7 +604,18 @@ impl Scene {
         let local_normal = inv.normal(normal).unwrap_or(normal);
         self.next_support_id += 1;
         self.bump();
-        self.supports.push(Support { id: self.next_support_id, model, tip, normal, corners: None, parent, preset, local_tip, local_normal });
+        self.supports.push(Support {
+            id: self.next_support_id,
+            model,
+            tip,
+            normal,
+            corners: None,
+            parent,
+            preset,
+            detached: false,
+            local_tip,
+            local_normal,
+        });
         Ok(self.next_support_id)
     }
     /// Make supports `ids`, with every support sharing a body with one of them, follow `preset`.
@@ -514,7 +638,8 @@ impl Scene {
         Ok(changed)
     }
     /// Put support `id`'s tip at scene point `tip` with scene normal `normal` on `model`, which
-    /// may be another model than its own. Its placed corners and its branches stay.
+    /// may be another model than its own, back on a surface if it was detached. Its placed corners
+    /// and its branches stay.
     pub(crate) fn set_tip(&mut self, id: u64, model: u64, tip: Vec3, normal: Vec3) -> Result<()> {
         let m = self.model(model).ok_or_else(|| EngineError::BadParams(format!("no model {model}")))?;
         let inv = m.transform.inverse().ok_or_else(|| EngineError::Failed(format!("model {model} is degenerate")))?;
@@ -522,10 +647,11 @@ impl Scene {
         let local_normal = inv.normal(normal).unwrap_or(normal);
         let s = self.supports.iter_mut().find(|s| s.id == id).ok_or_else(|| EngineError::BadParams(format!("no support {id}")))?;
         // Putting it where it is must not bump: it would make an empty undo step.
-        if (s.model, s.tip, s.normal) == (model, tip, normal) {
+        if (s.model, s.tip, s.normal) == (model, tip, normal) && !s.detached {
             return Ok(());
         }
         (s.model, s.tip, s.normal, s.local_tip, s.local_normal) = (model, tip, normal, local_tip, local_normal);
+        s.detached = false;
         // A branch's tip leaves the body as it was; a support's own tip moves its head.
         if s.parent.is_none() {
             self.drop_braces_of(&[id]);
@@ -682,6 +808,7 @@ impl Scene {
                 slicing: m.slicing,
                 label: m.label.clone(),
                 hidden: m.hidden,
+                source: m.source.clone(),
             })
             .collect();
         // A branch goes with the support it joins: a parent always comes before its branches, so
@@ -705,6 +832,7 @@ impl Scene {
                 corners: s.corners.clone(),
                 parent,
                 preset: Some(s.preset.id().into()),
+                detached: s.detached,
             });
         }
         let index = |id: u64| kept_supports.iter().position(|k| *k == id);
@@ -749,7 +877,10 @@ impl Scene {
             if let Some(l) = &pm.label {
                 l.validate().map_err(|e| EngineError::Failed(format!("model {}: {e}", pm.name)))?;
             }
-            let id = self.add_shared(pm.name, pm.mesh);
+            if let Some(src) = &pm.source {
+                src.validate().map_err(|e| EngineError::Failed(format!("model {}: {e}", pm.name)))?;
+            }
+            let id = self.add_shared(pm.name, pm.mesh, pm.source);
             let m = self.model(id).ok_or_else(|| EngineError::Internal(format!("model {id} went missing")))?;
             let (placement, transform, bounds) = m.placed(pm.placement, None)?;
             if let Some(m) = self.models.iter_mut().find(|m| m.id == id) {
@@ -796,6 +927,7 @@ impl Scene {
                 corners: ps.corners,
                 parent,
                 preset,
+                detached: ps.detached,
                 local_tip: ps.tip,
                 local_normal,
             });

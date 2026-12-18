@@ -1,10 +1,11 @@
 // Ported from SolidCraft (MIT OR Apache-2.0), crates/ui-kit/src/tree.rs (`tree_row`: a compact
 // scene row's selection and hover fills, its inset, its faded icon and the eye at its end) and
 // crates/ui-egui/src/browser.rs (`inline_rename`: the name edited in its row) at a34756830; see
-// ATTRIBUTION.md. Reduced to one level: no folding, radio, badges, drag, eye drag or status.
+// ATTRIBUTION.md. Reduced to one level: no folding, radio, badges, drag, eye drag or status. The
+// action before the eye is our own, drawn as the eye is.
 
-//! A row of a list of things (the models): its icon, its name, selected or not, and its eye;
-//! and the same row while its name is edited.
+//! A row of a list of things (the models): its icon, its name, selected or not, an action when it
+//! has one, and its eye; and the same row while its name is edited.
 
 use egui::{FontId, Pos2, Rect, Response, Sense, Ui, pos2, vec2};
 
@@ -28,24 +29,41 @@ pub struct BrowserRow<'a> {
     pub selected: bool,
     /// Its eye open; a hidden row is faded and its eye struck through.
     pub visible: bool,
+    /// An action offered before the eye, as an icon from [`crate::icons`] with its tooltip.
+    pub action: Option<RowAction<'a>>,
+}
+
+/// An action a [`browser_row`] offers before its eye.
+pub struct RowAction<'a> {
+    pub icon: &'a str,
+    /// Says what a click does; also its name for a screen reader.
+    pub tip: &'a str,
 }
 
 /// What was done to a [`browser_row`].
 pub struct BrowserRowResponse {
     /// The row itself, for its tooltip and context menu.
     pub row: Response,
-    /// Clicked away from the eye.
+    /// Clicked away from the eye and the action.
     pub clicked: bool,
-    /// Double-clicked away from the eye.
+    /// Double-clicked away from the eye and the action.
     pub double_clicked: bool,
     /// The eye was clicked.
     pub eye: bool,
+    /// The action was clicked.
+    pub action: bool,
 }
 
 /// The row's eye: a target as tall as the row at its end.
 fn eye_rect(r: Rect) -> Rect {
     let glyph = SPACE_12 + SPACE_3;
     Rect::from_center_size(pos2(r.right() - SPACE_6 - glyph / 2.0, r.center().y), vec2(SPACE_16 + SPACE_3, r.height()))
+}
+
+/// The row's action: a target as large as the eye's, just before it.
+fn action_rect(r: Rect) -> Rect {
+    let eye = eye_rect(r);
+    eye.translate(vec2(-eye.width(), 0.0))
 }
 
 /// The row's icon, `SPACE_16` square after a `SPACE_6` inset.
@@ -67,8 +85,15 @@ pub fn browser_row(ui: &mut Ui, t: &Tokens, id: impl std::hash::Hash + std::fmt:
     let eye = eye_rect(r);
     let on_eye = |p: Option<Pos2>| p.is_some_and(|p| eye.contains(p));
     let eye_hovered = on_eye(response.hover_pos());
+    let action = row.action.as_ref().map(|a| (a, action_rect(r)));
+    let on_action = |p: Option<Pos2>| p.is_some_and(|p| action.as_ref().is_some_and(|(_, at)| at.contains(p)));
+    let action_hovered = on_action(response.hover_pos());
     let faded = if row.visible { 1.0 } else { DIM_ICON_OPACITY };
     icons::paint(ui.painter(), icon_rect(r), row.icon, t.dark, faded);
+    if let Some((a, at)) = &action {
+        let glyph = Rect::from_center_size(at.center(), vec2(SPACE_12 + SPACE_3, SPACE_12 + SPACE_3));
+        icons::paint(ui.painter(), glyph, a.icon, t.dark, if action_hovered { 1.0 } else { EYE_OPACITY });
+    }
     let glyph = Rect::from_center_size(eye.center(), vec2(SPACE_12 + SPACE_3, SPACE_12 + SPACE_3));
     let eye_opacity = if eye_hovered {
         1.0
@@ -85,24 +110,30 @@ pub fn browser_row(ui: &mut Ui, t: &Tokens, id: impl std::hash::Hash + std::fmt:
     } else {
         t.form_dim
     };
-    let text = Rect::from_min_max(pos2(icon_rect(r).right() + SPACE_6, r.top()), pos2(eye.left() - SPACE_4, r.bottom()));
+    let end = action.as_ref().map_or(eye.left(), |(_, at)| at.left());
+    let text = Rect::from_min_max(pos2(icon_rect(r).right() + SPACE_6, r.top()), pos2(end - SPACE_4, r.bottom()));
     paint_text(ui, text, row.label, FontId::proportional(FONT_LABEL), ink);
-    if eye_hovered {
+    if eye_hovered || action_hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), row.selected, row.label));
     let pressed_at = response.interact_pointer_pos();
-    let eye_clicked = response.clicked() && on_eye(pressed_at);
+    let elsewhere = !on_eye(pressed_at) && !on_action(pressed_at);
     let out = BrowserRowResponse {
-        clicked: response.clicked() && !on_eye(pressed_at),
-        double_clicked: response.double_clicked() && !on_eye(pressed_at),
-        eye: eye_clicked,
+        clicked: response.clicked() && elsewhere,
+        double_clicked: response.double_clicked() && elsewhere,
+        eye: response.clicked() && on_eye(pressed_at),
+        action: response.clicked() && on_action(pressed_at),
         row: response.clone(),
     };
     if eye_hovered {
         let mut at_eye = response;
         (at_eye.rect, at_eye.interact_rect) = (eye, eye);
         at_eye.on_hover_text(i18n::tr(if row.visible { "ui.hide" } else { "ui.show" }));
+    } else if let Some((a, at)) = action.filter(|_| action_hovered) {
+        let mut at_action = response;
+        (at_action.rect, at_action.interact_rect) = (at, at);
+        at_action.on_hover_text(a.tip);
     }
     out
 }

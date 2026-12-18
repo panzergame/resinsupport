@@ -5,17 +5,20 @@
 //!
 //! A project is a ZIP with nothing in front of it:
 //! - `container.json`: `{"format": "resinsupport-container/1"}`, the package layout;
-//! - `document.json`: `{"format": "resinsupport/7", "models": […], "supports": […], "braces": […]}`,
+//! - `document.json`: `{"format": "resinsupport/8", "models": […], "supports": […], "braces": […]}`,
 //!   Deflated (`resinsupport/1` and `/2`, read too, have no braces and no model slicing settings,
 //!   `/3` no labels, `/4` no label presets, `/5` no hidden models: all shown, `/6` no support
-//!   presets: the reader picks the one they follow);
+//!   presets: the reader picks the one they follow, `/7` no model sources and no detached
+//!   supports);
 //! - `blobs/<lowercase SHA-256>.mesh`: each distinct mesh once, stored, hashed over its bytes.
 //!
 //! A mesh blob is `RSMESH01`, a little-endian `u64` triangle count, then nine little-endian `f32`
 //! per triangle: the model's own triangle soup, exactly. Supports name their model by its index
 //! in `models` and keep their tip and normal in the model's own coordinates; placed corners are in
 //! the scene. A branch names the support it joins by its index in `supports`, always an earlier one.
-//! A support names the preset it follows (`light`, `medium`, `heavy`).
+//! A support names the preset it follows (`light`, `medium`, `heavy`), and is marked `detached`
+//! when reading its model again left its tip off the new surface. A model read from a file names
+//! it as its `source`: the path and the SHA-256 of the file's bytes then.
 //! A brace names its two supports by their index in `supports`, neither a branch. A file of a
 //! newer format than this build knows is refused, never guessed at.
 //!
@@ -30,7 +33,6 @@ use std::sync::Arc;
 use resin_geom::{Label, Mesh, Placement, Vec3};
 use resin_slice::SlicingOverride;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::IoError;
 use crate::stl::MAX_TRIANGLES;
@@ -39,10 +41,12 @@ use crate::stl::MAX_TRIANGLES;
 pub const EXTENSION: &str = "rsup";
 const CONTAINER_FORMAT: &str = "resinsupport-container/1";
 const FORMAT_NAME: &str = "resinsupport/";
-const FORMAT_VERSION: u64 = 7;
+const FORMAT_VERSION: u64 = 8;
 const MESH_MAGIC: &[u8; 8] = b"RSMESH01";
 /// Longer than any support preset's name: a longer one is junk, refused before it is copied.
 const MAX_PRESET_NAME: usize = 32;
+/// Longer than any path a system takes: a longer source path is junk.
+const MAX_SOURCE_PATH: usize = 4096;
 const MESH_HEADER: usize = 16;
 const TRIANGLE_BYTES: usize = 36;
 const MAX_ENTRIES: usize = 10_000;
@@ -73,6 +77,32 @@ pub struct ProjectModel {
     pub label: Option<Label>,
     /// Out of sight, and not printed.
     pub hidden: bool,
+    /// The file it was read from, if any.
+    pub source: Option<ModelSource>,
+}
+
+/// The file a model was read from, and what its bytes were then: a file whose bytes no longer
+/// hash the same has changed since.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelSource {
+    pub path: String,
+    /// Lowercase hex ([`crate::sha256_hex`]).
+    pub sha256: String,
+}
+
+impl ModelSource {
+    /// Refused: an empty or overlong path, one holding a control character, or a hash that is
+    /// not one.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.path.is_empty() || self.path.len() > MAX_SOURCE_PATH || self.path.chars().any(char::is_control) {
+            return Err("its source names no file".into());
+        }
+        if !crate::is_sha256_hex(&self.sha256) {
+            return Err("its source's hash is not a SHA-256".into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -90,6 +120,8 @@ pub struct ProjectSupport {
     /// The name of the support preset it follows (a branch: its parent's); `None` in a file from
     /// before supports had their own, whose reader picks one. The engine knows the names.
     pub preset: Option<String>,
+    /// Reading its model again left its tip off the surface: it is not built until moved back.
+    pub detached: bool,
 }
 
 /// How a brace's struts run. Here rather than in the engine because the project file names it.
@@ -154,6 +186,9 @@ struct ModelEntry {
     label: Option<Label>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     hidden: bool,
+    /// Since `resinsupport/8`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<ModelSource>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -169,6 +204,9 @@ struct SupportEntry {
     /// Since `resinsupport/7`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     preset: Option<String>,
+    /// Since `resinsupport/8`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    detached: bool,
 }
 
 fn invalid(message: impl std::fmt::Display) -> IoError {
@@ -181,7 +219,7 @@ pub fn is_project(bytes: &[u8]) -> bool {
 }
 
 fn digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    crate::sha256_hex(bytes)
 }
 
 fn part_limit(name: &str) -> u64 {
@@ -279,7 +317,7 @@ pub fn write_project(project: &Project) -> Result<Vec<u8>, IoError> {
         if !m.placement.is_finite() {
             return Err(invalid(format!("model {} has a non-finite placement", m.name)));
         }
-        check_model(&m.name, &m.slicing, m.label.as_ref())?;
+        check_model(&m.name, &m.slicing, m.label.as_ref(), m.source.as_ref())?;
         let key = Arc::as_ptr(&m.mesh);
         let blob = match written.iter().find(|(k, _)| *k == key) {
             Some((_, name)) => name.clone(),
@@ -296,6 +334,7 @@ pub fn write_project(project: &Project) -> Result<Vec<u8>, IoError> {
             slicing: m.slicing,
             label: m.label.clone(),
             hidden: m.hidden,
+            source: m.source.clone(),
         });
     }
     let mut supports = Vec::with_capacity(project.supports.len());
@@ -308,6 +347,7 @@ pub fn write_project(project: &Project) -> Result<Vec<u8>, IoError> {
             corners: s.corners.clone(),
             parent: s.parent,
             preset: s.preset.clone(),
+            detached: s.detached,
         });
     }
     for b in &project.braces {
@@ -319,10 +359,11 @@ pub fn write_project(project: &Project) -> Result<Vec<u8>, IoError> {
     writer.finish()
 }
 
-/// A model's own settings: its slicing settings and its label.
-fn check_model(name: &str, slicing: &SlicingOverride, label: Option<&Label>) -> Result<(), IoError> {
+/// A model's own settings: its slicing settings, its label and its source.
+fn check_model(name: &str, slicing: &SlicingOverride, label: Option<&Label>, source: Option<&ModelSource>) -> Result<(), IoError> {
     slicing.validate().map_err(|e| invalid(format!("model {name}: {e}")))?;
-    label.map_or(Ok(()), Label::validate).map_err(|e| invalid(format!("model {name}: {e}")))
+    label.map_or(Ok(()), Label::validate).map_err(|e| invalid(format!("model {name}: {e}")))?;
+    source.map_or(Ok(()), ModelSource::validate).map_err(|e| invalid(format!("model {name}: {e}")))
 }
 
 /// Support number `index` of the project.
@@ -460,7 +501,7 @@ pub fn read_project(bytes: &[u8]) -> Result<Project, IoError> {
                     .mesh_blob
                     .strip_prefix("blobs/")
                     .and_then(|n| n.strip_suffix(".mesh"))
-                    .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+                    .filter(|h| crate::is_sha256_hex(h))
                     .ok_or_else(|| invalid("invalid mesh reference"))?;
                 let bytes = reader.part(&m.mesh_blob)?;
                 if digest(&bytes) != hash {
@@ -471,13 +512,29 @@ pub fn read_project(bytes: &[u8]) -> Result<Project, IoError> {
                 mesh
             }
         };
-        check_model(&m.name, &m.slicing, m.label.as_ref())?;
-        models.push(ProjectModel { name: m.name, mesh, placement: m.placement, slicing: m.slicing, label: m.label, hidden: m.hidden });
+        check_model(&m.name, &m.slicing, m.label.as_ref(), m.source.as_ref())?;
+        models.push(ProjectModel {
+            name: m.name,
+            mesh,
+            placement: m.placement,
+            slicing: m.slicing,
+            label: m.label,
+            hidden: m.hidden,
+            source: m.source,
+        });
     }
     let supports: Vec<ProjectSupport> = document
         .supports
         .into_iter()
-        .map(|s| ProjectSupport { model: s.model, tip: s.tip, normal: s.normal, corners: s.corners, parent: s.parent, preset: s.preset })
+        .map(|s| ProjectSupport {
+            model: s.model,
+            tip: s.tip,
+            normal: s.normal,
+            corners: s.corners,
+            parent: s.parent,
+            preset: s.preset,
+            detached: s.detached,
+        })
         .collect();
     for (i, s) in supports.iter().enumerate() {
         check_support(s, i, models.len())?;
@@ -526,6 +583,7 @@ mod tests {
                     slicing: SlicingOverride::default(),
                     label: None,
                     hidden: false,
+                    source: Some(ModelSource { path: "/parts/cube é.stl".into(), sha256: crate::sha256_hex(b"cube") }),
                 },
                 ProjectModel {
                     name: "copy é".into(),
@@ -541,6 +599,7 @@ mod tests {
                         preset: Some("Calibration".into()),
                     }),
                     hidden: true,
+                    source: None,
                 },
             ],
             supports: vec![
@@ -551,6 +610,7 @@ mod tests {
                     corners: None,
                     parent: None,
                     preset: Some("heavy".into()),
+                    detached: false,
                 },
                 ProjectSupport {
                     model: 1,
@@ -559,6 +619,7 @@ mod tests {
                     corners: Some(vec![Vec3::new(41.0, -2.0, 4.0), Vec3::new(45.0, -2.0, 2.0)]),
                     parent: Some(0),
                     preset: Some("heavy".into()),
+                    detached: false,
                 },
                 ProjectSupport {
                     model: 0,
@@ -567,6 +628,7 @@ mod tests {
                     corners: None,
                     parent: None,
                     preset: Some("light".into()),
+                    detached: true,
                 },
             ],
             braces: vec![ProjectBrace { a: 0, b: 2, pattern: BracePattern::Cross, angle: 50.0, diameter_ratio: 0.4, head_gap: 1.5, foot_gap: 0.5 }],
@@ -638,12 +700,26 @@ mod tests {
     #[test]
     fn newer_formats_are_refused_with_a_reason() {
         let mut d = document();
-        d["format"] = "resinsupport/8".into();
+        d["format"] = "resinsupport/9".into();
         assert!(refused(&with_document(&d)).contains("newer"));
         let bytes = write_project(&sample()).unwrap();
         let mut list: Vec<(String, Vec<u8>)> = parts(&bytes).into_iter().filter(|(n, _)| n != "container.json").collect();
         list.push(("container.json".into(), br#"{"format":"resinsupport-container/9"}"#.to_vec()));
         assert!(refused(&package(&list.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect::<Vec<_>>())).contains("newer"));
+    }
+
+    #[test]
+    fn a_seventh_format_project_reads_with_no_sources_and_every_support_attached() {
+        let mut d = document();
+        d["format"] = "resinsupport/7".into();
+        assert_eq!(d["supports"][2]["detached"], true, "written only when detached");
+        assert!(d["supports"][0].get("detached").is_none());
+        assert!(d["models"][1].get("source").is_none(), "written only when there is one");
+        d["models"][0].as_object_mut().unwrap().remove("source");
+        d["supports"][2].as_object_mut().unwrap().remove("detached");
+        let back = read_project(&with_document(&d)).unwrap();
+        assert!(back.models.iter().all(|m| m.source.is_none()));
+        assert!(back.supports.iter().all(|s| !s.detached));
     }
 
     #[test]
@@ -748,6 +824,25 @@ mod tests {
         let mut d = document();
         d["braces"][0]["pattern"] = "spiral".into();
         refused(&with_document(&d));
+        for source in [
+            serde_json::json!({ "path": "", "sha256": crate::sha256_hex(b"") }),
+            serde_json::json!({ "path": "a\u{0}b.stl", "sha256": crate::sha256_hex(b"") }),
+            serde_json::json!({ "path": "x".repeat(5000), "sha256": crate::sha256_hex(b"") }),
+            serde_json::json!({ "path": "a.stl", "sha256": "ABC" }),
+            serde_json::json!({ "path": "a.stl", "sha256": crate::sha256_hex(b"").to_uppercase() }),
+            serde_json::json!({ "path": "a.stl" }),
+            serde_json::json!({ "path": "a.stl", "sha256": crate::sha256_hex(b""), "mtime": 3 }),
+            serde_json::json!("a.stl"),
+        ] {
+            let mut d = document();
+            d["models"][0]["source"] = source;
+            refused(&with_document(&d));
+        }
+        for detached in [serde_json::json!("yes"), serde_json::json!(1), serde_json::json!(null)] {
+            let mut d = document();
+            d["supports"][0]["detached"] = detached;
+            refused(&with_document(&d));
+        }
         for hidden in [serde_json::json!("yes"), serde_json::json!(1), serde_json::json!(null)] {
             let mut d = document();
             d["models"][0]["hidden"] = hidden;

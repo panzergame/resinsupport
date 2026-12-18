@@ -14,6 +14,9 @@
 //! in the scene. Once the user has placed a support's corners ([`Support::corners`]) its route
 //! is those corners as they are, never searched again, only checked.
 //!
+//! A detached support ([`Support::detached`]) has no route: its tip is off the model, so nothing is
+//! built from it, and it counts as one that cannot reach the plate until it is moved back.
+//!
 //! A branch ([`Support::parent`]) is a tip alone: straight from its contact to its parent's head,
 //! sharing the parent's body, with no body or joint of its own. A head is known without a route
 //! ([`support_head`]), so a branch never waits on its parent's.
@@ -50,8 +53,8 @@ pub struct Route {
     /// The tip's upper end, where the body starts.
     pub head: Vec3,
     /// The body's corners: `head`, the knee where it bends if it does, and its foot on the plate
-    /// (Z = 0). Empty when no path reaches the plate. A branch's is its head alone: it has no
-    /// body of its own.
+    /// (Z = 0). Empty when no path reaches the plate, or the tip is detached. A branch's is its
+    /// head alone: it has no body of its own.
     pub body: Vec<Vec3>,
     /// The body ends on the plate, on a base: not a branch's.
     pub foot: bool,
@@ -170,6 +173,10 @@ pub fn support_head(scene: &Scene, s: &Support, p: &SupportPreset) -> Option<Vec
 /// The path of support `s` in `scene`, sized by preset `p`.
 pub fn route(scene: &Scene, s: &Support, p: &SupportPreset) -> Route {
     let models = scene.models();
+    if s.detached {
+        let axis = tip_axis(s.normal, &p.tip).unwrap_or(s.normal);
+        return Route { contact: s.tip, axis, head: s.tip + axis * p.tip.length, body: Vec::new(), tests: 0, fault: false, foot: s.parent.is_none() };
+    }
     if s.parent.is_some() {
         return branch(scene, s, p);
     }

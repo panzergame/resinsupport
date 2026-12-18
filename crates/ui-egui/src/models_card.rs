@@ -2,7 +2,9 @@
 //! browser lists bodies, one level deep. A click selects (Shift toggles; in Slice edition one model
 //! at a time), the eye hides or shows the model, a double click or F2 renames it in its row, and a
 //! right click opens its menu: Duplicate, Rename, Hide or Show, Delete. H hides the
-//! selected models and Alt+H shows every hidden one. The chevron folds the card to its header.
+//! selected models and Alt+H shows every hidden one. The chevron folds the card to its header. In
+//! Object edition, a model whose file changed since it was read shows a round arrow before its
+//! eye (and Reload in its menu): a click reads it again and puts its supports back on it.
 
 use egui::{Pos2, pos2, vec2};
 use resin_engine::MAX_NAME_CHARS;
@@ -11,7 +13,7 @@ use serde_json::json;
 use crate::theme::Tokens;
 use crate::theme::metrics::{FORM_BROWSER_WIDTH, SPACE_12};
 use crate::ui_kit::Tip as _;
-use crate::ui_kit::{self, Action, BrowserRow, Buttons, Card, MenuItem, RenameEnd};
+use crate::ui_kit::{self, Action, BrowserRow, Buttons, Card, MenuItem, RenameEnd, RowAction};
 use crate::{EditMode, ResinApp, i18n, object_label};
 
 pub(crate) const CARD_ID: &str = "models";
@@ -52,6 +54,7 @@ enum Act {
     MenuOn(u64),
     Duplicate(Vec<u64>),
     Delete(Vec<u64>),
+    Reload(u64),
 }
 
 /// Where the card's top left goes in the viewport: its first corner.
@@ -100,10 +103,13 @@ fn rows(app: &mut ResinApp, ui: &mut egui::Ui, t: &Tokens, acts: &mut Vec<Act>) 
     let shortcut = |s: &egui::KeyboardShortcut| ui.ctx().format_shortcut(s);
     let (duplicate_keys, rename_keys) = (shortcut(&DUPLICATE), shortcut(&RENAME));
     let hide_keys = shortcut(&HIDE);
+    let reload_tip = &i18n::tr("models.reload_tip");
     for m in scene.models() {
         let title = object_label::titled(m);
         let selected = scene.selected_models.contains(&m.id);
-        let row = BrowserRow { icon: "box", label: &title, selected, visible: !m.hidden };
+        let stale = app.mode == EditMode::Object && app.sources.stale(m);
+        let action = stale.then_some(RowAction { icon: "refresh", tip: reload_tip });
+        let row = BrowserRow { icon: "box", label: &title, selected, visible: !m.hidden, action };
         if let Some(r) = app.models_card.renaming.as_mut().filter(|r| r.id == m.id) {
             match ui_kit::rename_row(ui, t, m.id, &row, &mut r.text, &mut r.fresh, MAX_NAME_CHARS) {
                 RenameEnd::Editing => {}
@@ -113,7 +119,9 @@ fn rows(app: &mut ResinApp, ui: &mut egui::Ui, t: &Tokens, acts: &mut Vec<Act>) 
             continue;
         }
         let out = ui_kit::browser_row(ui, t, m.id, &row);
-        if out.eye {
+        if out.action {
+            acts.push(Act::Reload(m.id));
+        } else if out.eye {
             acts.push(Act::Visible(vec![m.id], m.hidden));
         } else if out.double_clicked {
             acts.push(Act::StartRename(m.id));
@@ -133,6 +141,9 @@ fn rows(app: &mut ResinApp, ui: &mut egui::Ui, t: &Tokens, acts: &mut Vec<Act>) 
                 }
                 if MenuItem::new(i18n::tr("models.rename")).icon("rename").shortcut(&rename_keys).show(ui, t).clicked() {
                     acts.push(Act::StartRename(m.id));
+                }
+                if stale && MenuItem::new(i18n::tr("models.reload")).icon("refresh").show(ui, t).clicked() {
+                    acts.push(Act::Reload(m.id));
                 }
                 // A hidden model is never selected: its menu acts on it alone.
                 let visibility = if m.hidden {
@@ -194,6 +205,7 @@ fn apply(app: &mut ResinApp, act: Act) {
         }
         Act::Duplicate(ids) => duplicate(app, ids),
         Act::Delete(ids) => delete(app, ids),
+        Act::Reload(id) => reload(app, id),
     }
 }
 
@@ -254,6 +266,21 @@ fn duplicate(app: &mut ResinApp, ids: Vec<u64>) {
         let beside = v["beside"].as_array().map_or(0, Vec::len);
         let id = if beside > 0 { "status.duplicated_models_beside" } else { "status.duplicated_models" };
         app.status = Some((i18n::count(id, n, &[("beside", &beside)]), false));
+    }
+}
+
+/// Read model `id` again from its file, saying how many of its supports found no surface.
+fn reload(app: &mut ResinApp, id: u64) {
+    let Some(name) = app.session.scene.model(id).map(object_label::titled) else { return };
+    // The open tool remembers the model by its id, which the reloaded model no longer has.
+    app.tool = None;
+    if let Some(v) = app.run("model.reload", json!({ "id": id })) {
+        let detached = v["detached"].as_array().map_or(0, Vec::len);
+        app.status = Some(if detached == 0 {
+            (i18n::format("status.reloaded", &[("name", &name)]), false)
+        } else {
+            (i18n::count("status.reloaded_detached", detached, &[("name", &name)]), true)
+        });
     }
 }
 
@@ -499,5 +526,67 @@ mod tests {
 
         r.key(Key::D, Modifiers::COMMAND);
         assert_eq!(r.app.session.scene.models().len(), 3, "Ctrl+D duplicates the selection");
+    }
+
+    #[test]
+    fn a_model_whose_file_changed_offers_to_reload_in_object_edition() {
+        let dir = std::env::temp_dir().join(format!("resin-ui-models-reload-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("slab.stl");
+        let slab = |z: f32| {
+            let v = |i: usize| format!("{} {} {}", (i & 1) * 20, (i >> 1 & 1) * 20, if i >> 2 & 1 == 1 { 12.0 } else { z });
+            let mut text = String::from("solid s\n");
+            for [a, b, c, d] in [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]] {
+                for [p, q, r] in [[a, b, c], [a, c, d]] {
+                    text += &format!("facet normal 0 0 0\nouter loop\nvertex {}\nvertex {}\nvertex {}\nendloop\nendfacet\n", v(p), v(q), v(r));
+                }
+            }
+            std::fs::write(&path, text + "endsolid s\n").unwrap();
+        };
+        slab(10.0);
+        let mut app = ResinApp::build(Prefs { language: "en".into(), ..Prefs::default() }, &[]);
+        app.import(&path);
+        let m = &app.session.scene.models()[0];
+        // Wherever importing put it: the point under the slab, in its own coordinates.
+        let (id, under) = (m.id, m.transform.point(resin_engine::geom::Vec3::new(5.0, 5.0, 10.0)));
+        let tip = app.run("support.add", json!({ "model": id, "point": under, "normal": [0, 0, -1] })).unwrap()["id"].as_u64().unwrap();
+        let mut r = Rig { ctx: egui::Context::default(), app, ids: vec![id] };
+        let stale = |r: &Rig| r.app.session.scene.models().first().is_some_and(|m| r.app.sources.stale(m));
+        // Frames, the window taking the focus, until the watcher has looked and hashed.
+        let settle = |r: &mut Rig| {
+            r.frame(vec![Event::WindowFocused(true)]);
+            for _ in 0..2000 {
+                r.frame(Vec::new());
+                if r.app.sources.idle() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        };
+        settle(&mut r);
+        assert!(!stale(&r), "the file is as it was read");
+
+        slab(9.875);
+        settle(&mut r);
+        assert!(stale(&r), "the file changed");
+        let arrow = r.row(0, true) - vec2(crate::theme::metrics::SPACE_16 + crate::theme::metrics::SPACE_3, 0.0);
+        r.app.set_mode(EditMode::Support);
+        r.frame(Vec::new());
+        let depth = r.app.session.undo_depth();
+        r.click(arrow, PointerButton::Primary, Modifiers::NONE);
+        assert_eq!(r.app.session.undo_depth(), depth, "no arrow outside Object edition");
+        r.app.set_mode(EditMode::Object);
+        r.frame(Vec::new());
+        r.click(arrow, PointerButton::Primary, Modifiers::NONE);
+        assert_eq!(r.app.session.undo_depth(), depth + 1, "the arrow reloads, one step");
+        let m = &r.app.session.scene.models()[0];
+        assert_ne!(m.id, id);
+        let t = r.app.session.scene.supports().iter().find(|t| t.id == tip).unwrap();
+        let on = m.transform.point(resin_engine::geom::Vec3::new(5.0, 5.0, 9.875));
+        assert!(!t.detached && (t.tip - on).len() < 1e-6, "its tip back on the new surface: {t:?}");
+        assert!(r.app.status.as_ref().is_some_and(|(msg, error)| msg.starts_with("Reloaded s:") && !error), "{:?}", r.app.status);
+        settle(&mut r);
+        assert!(!stale(&r), "read again, nothing to offer");
+        std::fs::remove_dir_all(dir).ok();
     }
 }

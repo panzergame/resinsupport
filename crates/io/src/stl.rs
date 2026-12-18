@@ -45,6 +45,18 @@ pub fn read_stl_file(path: &std::path::Path) -> Result<StlImport, IoError> {
     read_stl(&std::fs::read(path)?)
 }
 
+/// [`read_stl_file`], with the SHA-256 of the file's bytes ([`crate::source::sha256_hex`]): what
+/// tells later that the file changed.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_stl_file_hashed(path: &std::path::Path) -> Result<(StlImport, String), IoError> {
+    let len = std::fs::metadata(path)?.len();
+    if len > MAX_FILE_BYTES {
+        return Err(IoError::TooLarge(format!("{len} bytes, the limit is {MAX_FILE_BYTES}")));
+    }
+    let bytes = std::fs::read(path)?;
+    Ok((read_stl(&bytes)?, crate::source::sha256_hex(&bytes)))
+}
+
 /// The triangle count when `bytes` is a binary STL: the count field matches the length exactly,
 /// or the file carries trailing bytes after a complete table (some exporters pad). ASCII files
 /// that happen to start with `solid` are binary only if the count also fits.

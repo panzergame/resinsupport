@@ -26,7 +26,7 @@ pub(crate) fn import_stl(s: &mut Session, p: &Value) -> Result<Value> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let read = resin_io::read_stl_file(path)?;
+        let (read, sha256) = resin_io::read_stl_file_hashed(path)?;
         if read.mesh.is_empty() {
             return Err(EngineError::Failed(format!("{} has no usable triangles ({} dropped)", path.display(), read.dropped)));
         }
@@ -35,7 +35,11 @@ pub(crate) fn import_stl(s: &mut Session, p: &Value) -> Result<Value> {
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| path.file_stem().map_or_else(|| "model".into(), |s| s.to_string_lossy().into_owned()));
         let triangles = read.mesh.triangle_count();
-        let id = s.scene.add(name.clone(), read.mesh);
+        // A path that is not Unicode can't be kept: the model then has no source to read again.
+        // Absolute, so a later working directory reads the same file again.
+        let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let source = absolute.to_str().map(|p| resin_io::ModelSource { path: p.to_string(), sha256 }).filter(|src| src.validate().is_ok());
+        let id = s.scene.add_from(name.clone(), read.mesh, source);
         if lifted && let Some(at) = s.scene.model(id).map(|m| m.placement) {
             s.scene.place(&[(id, at, Some(true))])?;
         }
@@ -48,6 +52,40 @@ pub(crate) fn import_stl(s: &mut Session, p: &Value) -> Result<Value> {
             s.camera.fit(&s.scene.bounds());
         }
         Ok(answer)
+    }
+}
+
+/// `id`, `path?` (default the file the model was read from): read the model's mesh again from its
+/// STL file and put its supports back on it ([`crate::Scene::replace_mesh`]): each tip goes to the
+/// nearest point of the new surface facing the same way, within twice its contact's diameter, or
+/// stays where it was, detached. The model takes a new id, as a new mesh does.
+pub(crate) fn reload(s: &mut Session, p: &Value) -> Result<Value> {
+    refuse_unknown(p, &["id", "path"])?;
+    let id = id_param(p)?;
+    let m = s.scene.model(id).ok_or_else(|| EngineError::BadParams(format!("no model {id}")))?;
+    let path = match p.get("path") {
+        None | Some(Value::Null) => {
+            m.source.as_ref().map(|src| src.path.clone()).ok_or_else(|| EngineError::BadParams(format!("model {id} was read from no file")))?
+        }
+        Some(_) => str_param(p, "path")?.to_string(),
+    };
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (s, path);
+        Err(EngineError::Failed("not supported yet: reading a model from a path in the browser".into()))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let (read, sha256) = resin_io::read_stl_file_hashed(std::path::Path::new(&path))?;
+        if read.mesh.is_empty() {
+            return Err(EngineError::Failed(format!("{path} has no usable triangles ({} dropped)", read.dropped)));
+        }
+        let triangles = read.mesh.triangle_count();
+        let source = resin_io::ModelSource { path, sha256 };
+        source.validate().map_err(EngineError::BadParams)?;
+        let settings = s.support_settings;
+        let (new_id, detached) = s.scene.replace_mesh(id, read.mesh, Some(source), |t| 2.0 * settings.of(t).tip.contact_diameter)?;
+        Ok(json!({ "id": new_id, "previous": id, "triangles": triangles, "dropped": read.dropped, "detached": detached }))
     }
 }
 

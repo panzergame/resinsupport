@@ -7,18 +7,22 @@ pub mod printer_file;
 pub mod project;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod safe_write;
+pub mod source;
 pub mod stl;
 
 pub use ctb::{CtbFile, CtbFormat, CtbOptions, read_ctb, write_ctb, write_ctb_with};
 pub use printer_file::{FileSummary, FormatSpec, Preview, Previews, WriteOptions};
 #[cfg(not(target_arch = "wasm32"))]
 pub use project::read_project_file;
-pub use project::{BracePattern, Project, ProjectBrace, ProjectModel, ProjectSupport, read_project, write_project};
+pub use project::{BracePattern, ModelSource, Project, ProjectBrace, ProjectModel, ProjectSupport, read_project, write_project};
 #[cfg(not(target_arch = "wasm32"))]
 pub use safe_write::write_atomic;
+pub use source::{FileStamp, is_sha256_hex, sha256_hex};
 #[cfg(not(target_arch = "wasm32"))]
-pub use stl::read_stl_file;
+pub use source::{file_sha256, file_stamp};
 pub use stl::{StlImport, read_stl};
+#[cfg(not(target_arch = "wasm32"))]
+pub use stl::{read_stl_file, read_stl_file_hashed};
 
 #[derive(Debug, thiserror::Error)]
 pub enum IoError {

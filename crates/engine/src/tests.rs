@@ -571,7 +571,8 @@ fn hostile_params_never_panic() {
 
 /// What a step must put back, selection aside: the models, where they are, their supports.
 fn content(s: &Session) -> String {
-    let models: Vec<_> = s.scene.models().iter().map(|m| (m.id, &m.name, m.placement, m.bounds, m.lifted, m.slicing, &m.label, m.hidden)).collect();
+    let models: Vec<_> =
+        s.scene.models().iter().map(|m| (m.id, &m.name, m.placement, m.bounds, m.lifted, m.slicing, &m.label, m.hidden, &m.source)).collect();
     format!("{models:?} {:?} {:?} {}", s.scene.supports(), s.scene.braces(), s.scene.lift_height())
 }
 
@@ -1117,6 +1118,126 @@ fn moving_a_model_moves_its_supports_routes() {
     assert_eq!(routes(&s)[0].head.z, 13.0);
 }
 
+/// `mesh` as an ASCII STL at `path`.
+fn write_stl(path: &std::path::Path, mesh: &resin_geom::Mesh) {
+    let mut text = String::from("solid part\n");
+    for t in &mesh.triangles {
+        text += "facet normal 0 0 0\nouter loop\n";
+        for [x, y, z] in t {
+            text += &format!("vertex {x} {y} {z}\n");
+        }
+        text += "endloop\nendfacet\n";
+    }
+    text += "endsolid part\n";
+    std::fs::write(path, text).unwrap();
+}
+
+#[test]
+fn reloading_a_model_puts_its_supports_back_on_the_new_surface() {
+    let dir = temp_dir("reload");
+    let path = dir.join("slab.stl");
+    write_stl(&path, &boxes(&[([0.0, 0.0, 10.0], [20.0, 20.0, 12.0])]));
+    let mut s = Session::new();
+    let old = s.execute("file.import_stl", &json!({ "path": path })).unwrap()["id"].as_u64().unwrap();
+    let source = s.scene.model(old).and_then(|m| m.source.clone()).unwrap();
+    assert_eq!(source.path, path.to_str().unwrap());
+    assert_eq!(source.sha256, resin_io::sha256_hex(&std::fs::read(&path).unwrap()));
+    let add = |s: &mut Session, x: f64, y: f64| {
+        s.execute("support.add", &json!({ "model": old, "point": [x, y, 10], "normal": [0, 0, -1] })).unwrap()["id"].as_u64().unwrap()
+    };
+    let (kept, lost) = (add(&mut s, 5.0, 5.0), add(&mut s, 15.0, 15.0));
+    s.execute("model.select", &json!({ "ids": [old] })).unwrap();
+    let reach = 2.0 * s.support_settings().of(&s.scene.supports()[0]).tip.contact_diameter;
+    assert!(reach > 0.125, "the new bottom must be within reach: {reach}");
+
+    // The bottom drops 0.125 mm and the slab loses its far half: its bounds centre moves, the model
+    // must not.
+    write_stl(&path, &boxes(&[([0.0, 0.0, 9.875], [10.0, 20.0, 12.0])]));
+    let before = fingerprint(&s);
+    let r = s.execute("model.reload", &json!({ "id": old })).unwrap();
+    let new = r["id"].as_u64().unwrap();
+    assert_ne!(new, old, "a new mesh takes a new id");
+    assert_eq!((r["previous"].as_u64(), r["detached"].clone()), (Some(old), json!([lost])));
+    let m = s.scene.model(new).unwrap();
+    assert!(s.scene.model(old).is_none());
+    assert_eq!((m.bounds.min, m.bounds.max), (Vec3::new(0.0, 0.0, 9.875), Vec3::new(10.0, 20.0, 12.0)));
+    assert_ne!(m.source.as_ref().map(|src| &src.sha256), Some(&source.sha256));
+    assert!(s.scene.selected_models.contains(&new), "the selection follows the model");
+    let tip = |s: &Session, id: u64| s.scene.supports().iter().find(|t| t.id == id).cloned().unwrap();
+    let (k, l) = (tip(&s, kept), tip(&s, lost));
+    assert_eq!((k.model, l.model), (new, new));
+    assert!((k.tip - Vec3::new(5.0, 5.0, 9.875)).len() < 1e-6 && (k.normal - Vec3::new(0.0, 0.0, -1.0)).len() < 1e-9, "{k:?}");
+    assert!(!k.detached);
+    assert_eq!((l.tip, l.detached), (Vec3::new(15.0, 15.0, 10.0), true), "left where it was");
+    let rs = routes(&s);
+    assert!(rs[0].reachable() && !rs[1].reachable(), "a detached tip is not built");
+    assert_eq!(s.slice_source().input().1, 1, "nor printed");
+    let listed = s.execute("support.list", &json!({})).unwrap();
+    assert_eq!((listed["supports"][0]["detached"].clone(), listed["supports"][1]["detached"].clone()), (json!(false), json!(true)));
+
+    // Saved and opened, the source and the detached tip stay.
+    let back = resin_io::read_project(&resin_io::write_project(&s.scene.project()).unwrap()).unwrap();
+    assert_eq!(back.models[0].source, s.scene.model(new).unwrap().source);
+    assert_eq!(back.supports.iter().map(|t| t.detached).collect::<Vec<_>>(), [false, true]);
+
+    // Undo puts the old mesh, ids and tips back.
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(fingerprint(&s), before);
+    s.execute("edit.redo", &json!({})).unwrap();
+    // Moving the tip onto the model attaches it again.
+    s.execute("support.move_tip", &json!({ "support": lost, "model": new, "point": [8, 15, 9.875] })).unwrap();
+    assert!(!tip(&s, lost).detached && routes(&s)[1].reachable());
+
+    // A turned, scaled, lifted model read again from the same bytes: every tip stays put.
+    write_stl(&path, &boxes(&[([0.0, 0.0, 10.0], [20.0, 20.0, 12.0])]));
+    let mut s = Session::new();
+    let id = s.execute("file.import_stl", &json!({ "path": path })).unwrap()["id"].as_u64().unwrap();
+    s.execute("model.place", &json!({ "models": [{ "id": id, "rotation": [0, 0, 30], "scale": [1.5, 0.5, 2] }] })).unwrap();
+    s.execute("model.lift", &json!({ "ids": [id], "lifted": true })).unwrap();
+    let m = s.scene.model(id).unwrap();
+    let under = m.transform.point(Vec3::new(4.0, 7.0, 10.0));
+    s.execute("support.add", &json!({ "model": id, "point": under, "normal": [0, 0, -1] })).unwrap();
+    s.execute(
+        "support.place_joints",
+        &json!({ "joints": [{ "support": s.scene.supports()[0].id, "joint": 0, "position": [under.x + 1.0, under.y, under.z - 3.0] }] }),
+    )
+    .unwrap();
+    let was = s.scene.supports()[0].clone();
+    let r = s.execute("model.reload", &json!({ "id": id })).unwrap();
+    assert_eq!(r["detached"], json!([]));
+    let now = &s.scene.supports()[0];
+    assert!((now.tip - was.tip).len() < 1e-6 && (now.normal - was.normal).len() < 1e-6, "{was:?} {now:?}");
+    assert_eq!(now.corners, was.corners);
+    assert!(s.scene.models()[0].lifted);
+
+    // Lifted, and its bottom drops: it goes back to the lift height. The tip, on the new bottom,
+    // stays at that height; the model's frame rises by the drop (doubled by the Z scale), and
+    // the placed corners with it, as a move carries them.
+    write_stl(&path, &boxes(&[([0.0, 0.0, 9.875], [20.0, 20.0, 12.0])]));
+    let (lowest, corners) = (s.scene.models()[0].bounds.min.z, s.scene.supports()[0].corners.clone().unwrap());
+    let id = s.scene.models()[0].id;
+    s.execute("model.reload", &json!({ "id": id })).unwrap();
+    let m = &s.scene.models()[0];
+    assert!((m.bounds.min.z - lowest).abs() < 1e-9, "still at the lift height");
+    let now = &s.scene.supports()[0];
+    assert!(!now.detached && (now.tip - m.transform.point(Vec3::new(4.0, 7.0, 9.875))).len() < 1e-6, "{now:?}");
+    assert!((now.tip.z - was.tip.z).abs() < 1e-6, "{was:?} {now:?}");
+    let rise = m.transform.point(Vec3::new(4.0, 7.0, 12.0)).z - was.tip.z - 4.0;
+    assert!((rise - 0.25).abs() < 1e-6, "the top, 2 mm above the old bottom scaled by 2, rose by 0.25 mm: {rise}");
+    for (c, old) in now.corners.as_ref().unwrap().iter().zip(&corners) {
+        assert!((*c - (*old + Vec3::new(0.0, 0.0, rise))).len() < 1e-9, "{c:?} {old:?}");
+    }
+
+    // A model from no file, an unknown one, or a file that is gone: refused, changing nothing.
+    let slab = s.scene.add("slab".into(), boxes(&[([0.0, 0.0, 0.0], [5.0, 5.0, 5.0])]));
+    let depth = s.undo_depth();
+    assert!(s.execute("model.reload", &json!({ "id": slab })).is_err());
+    assert!(s.execute("model.reload", &json!({ "id": 999 })).is_err());
+    let id = s.scene.models()[0].id;
+    assert!(s.execute("model.reload", &json!({ "id": id, "path": dir.join("gone.stl") })).is_err());
+    assert_eq!(s.undo_depth(), depth);
+}
+
 /// Two cubes (the first selected, moved off the second) and a selected tip on the first; a
 /// floating slab with two braced supports under it.
 struct Fixture {
@@ -1187,6 +1308,7 @@ fn sample(id: &str, f: &Fixture) -> Option<Option<Value>> {
         "scene.lift_height" => Some(json!({ "height": 8 })),
         "model.move" => Some(json!({ "by": [1, 2, 3] })),
         "model.place" => Some(json!({ "models": [{ "id": b, "position": [0, 40, 5], "rotation": [0, 0, 30], "scale": [2, 1, 1] }] })),
+        "model.reload" => Some(json!({ "id": a })),
         "model.rename" => Some(json!({ "id": a, "name": " Part A " })),
         "model.rotate" => Some(json!({ "degrees": [0, 90, 0] })),
         "model.scale" => Some(json!({ "factors": 1.5 })),

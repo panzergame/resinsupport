@@ -25,6 +25,7 @@ pub mod prefs;
 pub mod prefs_writer;
 pub mod print_settings;
 pub mod slice_runner;
+pub mod source_watch;
 pub mod support_brace;
 pub mod support_line;
 pub mod support_routes;
@@ -150,6 +151,8 @@ pub struct ResinApp {
     pub(crate) preset_rows: ui_kit::PresetRows,
     /// The Models card: folded or not, the name being typed.
     pub(crate) models_card: models_card::ModelsCard,
+    /// Which models' files changed since they were read.
+    pub(crate) sources: source_watch::SourceWatch,
     /// The layers shown in Slice edition, and how.
     pub(crate) preview: layer_preview::LayerPreview,
     /// The device's largest texture side: a layer is cut into tiles no bigger.
@@ -229,6 +232,7 @@ impl ResinApp {
             slicer: Default::default(),
             preset_rows: Default::default(),
             models_card: Default::default(),
+            sources: Default::default(),
             preview: Default::default(),
             max_texture: DEFAULT_MAX_TEXTURE,
             prefs_writer: writer,
@@ -674,9 +678,18 @@ impl ResinApp {
                     ui.separator();
                     ui.label(i18n::tr(msg));
                 }
-                let unreachable = self.routes.unreachable(&self.session.scene);
-                if unreachable > 0 {
-                    ui.colored_label(tokens.support_unreachable, i18n::count("status.unreachable", unreachable, &[]));
+                // Support edition counts every support drawn in error; Object edition, those the
+                // plate can't take.
+                if self.mode == EditMode::Support {
+                    let errors = self.routes.in_error(&self.session.scene);
+                    if errors > 0 {
+                        ui.colored_label(tokens.support_unreachable, i18n::count("status.support_errors", errors, &[]));
+                    }
+                } else {
+                    let unreachable = self.routes.unreachable(&self.session.scene);
+                    if unreachable > 0 {
+                        ui.colored_label(tokens.support_unreachable, i18n::count("status.unreachable", unreachable, &[]));
+                    }
                 }
             }
             if let Some((msg, error)) = &self.status {
@@ -989,6 +1002,10 @@ impl ResinApp {
         }
         self.keys(&ctx);
         self.drive_slicer(&ctx);
+        let focused = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true))));
+        if let Some(wait) = self.sources.poll(&self.session.scene, self.time, focused) {
+            ctx.request_repaint_after(wait);
+        }
         self.preview.sync(self.session.job());
         self.update_title(&ctx);
         toolbar::app_bar(self, ui, &tokens);

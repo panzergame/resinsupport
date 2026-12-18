@@ -260,7 +260,8 @@ pub(crate) fn add_braces(s: &mut Session, p: &Value) -> Result<Value> {
 /// Each support with the preset it follows and its route under it: `path` runs from the contact through the
 /// tip's upper end to the foot on the plate (a branch's stops at the head it shares), or stops at
 /// the tip when the route has no body. `reachable`: the route reaches the plate, a branch's through its
-/// parents, as the slicer prints it. The selected joints and segments are those the route still has.
+/// parents, as the slicer prints it. `detached`: its tip is off the model ([`crate::Support::detached`]).
+/// The selected joints and segments are those the route still has.
 pub(crate) fn list(s: &mut Session, _: &Value) -> Result<Value> {
     let settings = s.support_settings;
     // A parent comes before its branches.
@@ -295,6 +296,7 @@ pub(crate) fn list(s: &mut Session, _: &Value) -> Result<Value> {
                 "reachable": reachable,
                 "edited": t.corners.is_some(),
                 "fault": r.fault,
+                "detached": t.detached,
                 "selected_joints": picked(|p| if let SupportPart::Joint(i) = p { Some(i) } else { None }),
                 "selected_segments": picked(|p| if let SupportPart::Segment(i) = p { Some(i) } else { None }),
             })

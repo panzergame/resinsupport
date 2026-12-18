@@ -1,5 +1,6 @@
 // Ported from SolidCraft (MIT OR Apache-2.0), crates/geom/src/bvh.rs at 4bdffef0; see
-// ATTRIBUTION.md. Reduced to ray and box queries; `MeshIndex` works on our triangle soup.
+// ATTRIBUTION.md. Reduced to ray and box queries; `MeshIndex` works on our triangle soup. The
+// nearest-point query is our own.
 //! A bounding volume hierarchy over boxes: the nearest hit along a ray without looking at each
 //! item. Built once (median split on the widest axis of the box centres, a few items per leaf)
 //! and only read afterwards. [`MeshIndex`] holds one over a mesh's triangles, for picking.
@@ -127,6 +128,47 @@ impl Bvh {
         best
     }
 
+    /// The nearest item to point `p` no farther than `max`: `dist` gives an item's distance from
+    /// `p` (`None`: not a candidate). Equal distances go to the lowest item. Boxes are entered
+    /// nearest first, and one farther than the best so far is skipped.
+    pub fn closest(&self, p: Vec3, max: f64, mut dist: impl FnMut(u32) -> Option<f64>) -> Option<(f64, u32)> {
+        if !p.is_finite() || !(max >= 0.0) {
+            return None;
+        }
+        let mut best: Option<(f64, u32)> = None;
+        let root = self.nodes.first().map(|n| box_distance(p, &n.bounds)).filter(|d| *d <= max)?;
+        let mut stack = vec![(0usize, root)];
+        while let Some((n, d0)) = stack.pop() {
+            if d0 > max || best.is_some_and(|(bd, _)| d0 > bd) {
+                continue;
+            }
+            let Some(node) = self.nodes.get(n) else { continue };
+            if node.count > 0 {
+                let (a, b) = (node.first as usize, node.first as usize + node.count as usize);
+                for &i in self.order.get(a..b).unwrap_or(&[]) {
+                    if let Some(d) = dist(i).filter(|d| *d <= max)
+                        && best.is_none_or(|(bd, bi)| d < bd || (d == bd && i < bi))
+                    {
+                        best = Some((d, i));
+                    }
+                }
+                continue;
+            }
+            let (l, r) = (node.first as usize, node.first as usize + 1);
+            let dl = self.nodes.get(l).map(|c| box_distance(p, &c.bounds));
+            let dr = self.nodes.get(r).map(|c| box_distance(p, &c.bounds));
+            // The nearer child is popped first.
+            match (dl, dr) {
+                (Some(a), Some(b)) if a <= b => stack.extend([(r, b), (l, a)]),
+                (Some(a), Some(b)) => stack.extend([(l, a), (r, b)]),
+                (Some(a), None) => stack.push((l, a)),
+                (None, Some(b)) => stack.push((r, b)),
+                (None, None) => {}
+            }
+        }
+        best
+    }
+
     /// Whether `test` holds for any item whose box overlaps `b`; stops at the first that does.
     pub fn any_overlapping(&self, b: &Aabb3, mut test: impl FnMut(u32) -> bool) -> bool {
         if b.is_empty() || !finite(b) {
@@ -153,6 +195,12 @@ impl Bvh {
 
 fn finite(b: &Aabb3) -> bool {
     b.min.is_finite() && b.max.is_finite()
+}
+
+/// How far point `p` is from box `b`: 0 inside it.
+fn box_distance(p: Vec3, b: &Aabb3) -> f64 {
+    let gap = |v: f64, lo: f64, hi: f64| (lo - v).max(v - hi).max(0.0);
+    Vec3::new(gap(p.x, b.min.x, b.max.x), gap(p.y, b.min.y, b.max.y), gap(p.z, b.min.z, b.max.z)).len()
 }
 
 /// Where the ray from `o` along `d` (`inv` = 1 / `d` per axis) enters box `b`, from 0 on; `None`
@@ -218,6 +266,30 @@ impl MeshIndex {
             point: origin + dir * t,
             triangle: i as usize,
         })
+    }
+
+    /// The point of `mesh` nearest `p`, no farther than `max`, among the triangles `keep` takes:
+    /// the point and its triangle. In the mesh's own coordinates. For a mesh other than the one
+    /// indexed, a plain scan answers.
+    pub fn closest_point(&self, mesh: &Mesh, p: Vec3, max: f64, keep: impl Fn(usize) -> bool) -> Option<(Vec3, usize)> {
+        let near = |i: u32| {
+            let t = mesh.triangles.get(i as usize).filter(|_| keep(i as usize))?;
+            let [a, b, c] = t.map(Vec3::from);
+            let q = crate::closest_point_triangle(p, a, b, c);
+            q.is_finite().then(|| q.dist(p))
+        };
+        let (_, i) = if mesh.triangles.len() == self.triangle_count {
+            self.triangles.closest(p, max, near)?
+        } else {
+            if !p.is_finite() || !(max >= 0.0) {
+                return None;
+            }
+            (0..mesh.triangles.len().min(u32::MAX as usize) as u32)
+                .filter_map(|i| near(i).filter(|d| *d <= max).map(|d| (d, i)))
+                .min_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)))?
+        };
+        let [a, b, c] = mesh.triangles.get(i as usize)?.map(Vec3::from);
+        Some((crate::closest_point_triangle(p, a, b, c), i as usize))
     }
 
     /// Whether any triangle of `mesh`, placed in the scene by `xf` (`inv` its inverse), comes
@@ -297,6 +369,53 @@ mod tests {
         }
         assert!(hits > 20 && hits < 850, "the cases should go both ways: {hits}");
         assert!(!index.near_segment(&mesh, &xf, &inv, Vec3::new(f64::NAN, 0.0, 0.0), Vec3::ZERO, 1.0));
+    }
+
+    #[test]
+    fn closest_point_answers_as_the_scan_does() {
+        let mut tris = Vec::new();
+        for k in 0..20 {
+            let off = k as f32 * 15.0;
+            tris.extend(cube(10.0).triangles.iter().map(|t| t.map(|[x, y, z]| [x + off, y, z])));
+        }
+        let mesh = Mesh::new(tris);
+        let index = MeshIndex::new(&mesh);
+        let scan = |p: Vec3, max: f64, keep: &dyn Fn(usize) -> bool| {
+            mesh.triangles
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| keep(*i))
+                .map(|(i, t)| {
+                    let [a, b, c] = t.map(Vec3::from);
+                    (crate::closest_point_triangle(p, a, b, c).dist(p), i)
+                })
+                .filter(|(d, _)| *d <= max)
+                .min_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)))
+                .map(|(_, i)| i)
+        };
+        let mut found = 0;
+        for i in 0..300 {
+            let p = Vec3::new(f64::from(i) * 1.03 - 10.0, f64::from(i % 13) * 1.7 - 6.0, f64::from(i % 7) * 2.9 - 5.0);
+            for max in [0.5, 3.0, 50.0] {
+                let odd = |t: usize| t % 2 == 1;
+                for keep in [&(|_: usize| true) as &dyn Fn(usize) -> bool, &odd] {
+                    let got = index.closest_point(&mesh, p, max, keep);
+                    assert_eq!(got.map(|(_, t)| t), scan(p, max, keep), "{p:?} {max}");
+                    if let Some((q, t)) = got {
+                        let [a, b, c] = mesh.triangles[t].map(Vec3::from);
+                        assert_eq!(q, crate::closest_point_triangle(p, a, b, c));
+                        found += 1;
+                    }
+                }
+            }
+        }
+        assert!(found > 300 && found < 1800, "the cases should go both ways: {found}");
+        // Inside a cube, a face is still found; past `max`, none.
+        let inside = index.closest_point(&mesh, Vec3::new(5.0, 5.0, 2.0), 3.0, |_| true).unwrap();
+        assert_eq!(inside.0, Vec3::new(5.0, 5.0, 0.0));
+        assert!(index.closest_point(&mesh, Vec3::new(5.0, 5.0, 2.0), 1.0, |_| true).is_none());
+        assert!(index.closest_point(&mesh, Vec3::new(f64::NAN, 0.0, 0.0), 10.0, |_| true).is_none());
+        assert!(index.closest_point(&mesh, Vec3::ZERO, f64::NAN, |_| true).is_none());
     }
 
     #[test]

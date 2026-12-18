@@ -56,6 +56,7 @@ const MASTERS: &[(&str, &str)] = &[
     ("play", include_str!("../icons/play.svg")),
     ("plus", include_str!("../icons/plus.svg")),
     ("redo", include_str!("../icons/redo.svg")),
+    ("refresh", include_str!("../icons/refresh.svg")),
     ("rename", include_str!("../icons/rename.svg")),
     ("revolve", include_str!("../icons/revolve.svg")),
     ("scale", include_str!("../icons/scale.svg")),

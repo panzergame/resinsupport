@@ -124,6 +124,15 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 - A right click opens its menu: Duplicate (Ctrl+D) adds a copy with its supports beside the others, Rename, Hide or Show, Delete; on a selected model it acts on the whole selection.
 - Commands: `model.visibility`, `model.rename`, `model.duplicate`
 
+### Reload a model whose file changed
+**As a** maker, **I want** to read a model again after editing it in my CAD tool, **so that** I keep its place and its supports instead of starting over.
+- In Object edition, a model whose STL file changed since it was read (its bytes hash differently; a file saved again unchanged does not count) shows a round arrow before its eye on the Models card, and Reload in its menu. The files are checked every few seconds and when the window takes the focus.
+- A click reads the file again: the model keeps its place (a lifted one goes back to the lift height, its supports with it), its slicing settings and its label. Each support's tip goes to the nearest point of the new surface that faces the same way (within 45°), at most twice its contact's diameter away.
+- A tip that finds no surface stays where it was, in the air. It is drawn in error with no body, left out of the slice, and the status bar says how many there are. Moving it onto the model brings it back.
+- In Support edition the status bar counts every support in error: detached, unable to reach the plate, or breaking a rule.
+- One undo step. A project keeps which file each model came from, and which supports are detached.
+- Command: `model.reload`
+
 **Not yet**
 - **As a** maker, **I want** to lay a chosen face flat on the plate, **so that** I can orient a model in one click.
 - **As a** maker, **I want** an Arrange button and mirroring.

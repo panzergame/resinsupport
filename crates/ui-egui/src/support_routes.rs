@@ -412,6 +412,18 @@ impl RouteCache {
         scene.supports().iter().filter(|s| scene.shows(s.model) && self.routes.contains_key(&s.id) && !grounded.contains(&s.id)).count()
     }
 
+    /// How many supports of shown models are drawn in error: those whose route does not reach the
+    /// plate (a detached one among them) or breaks a rule.
+    pub fn in_error(&self, scene: &Scene) -> usize {
+        let grounded = self.grounded(scene);
+        scene
+            .supports()
+            .iter()
+            .filter(|s| scene.shows(s.model))
+            .filter(|s| self.routes.get(&s.id).is_some_and(|(r, _)| r.fault || !grounded.contains(&s.id)))
+            .count()
+    }
+
     /// The supports whose route reaches the plate, a branch's through its parents; and those not
     /// yet routed, which are not known to fail.
     fn grounded(&self, scene: &Scene) -> BTreeSet<u64> {

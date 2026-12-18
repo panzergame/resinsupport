@@ -35,7 +35,7 @@ pub use fields::{
 };
 pub use figure::{FigureField, FigureSlot, MARKER_RADIUS, figure_grid, figure_marker};
 pub use layout::{StatusTone, action_row, caption, hint, row, scope, separator, sized_row, status_line, value_row, warning_caption, wide_button};
-pub use list::{BrowserRow, BrowserRowResponse, RenameEnd, browser_row, rename_row};
+pub use list::{BrowserRow, BrowserRowResponse, RenameEnd, RowAction, browser_row, rename_row};
 pub use menu::{MenuItem, menu_list, menu_separator};
 pub use preset_row::{PresetAction, PresetRow, PresetRowState, PresetRows};
 pub use search::{SearchChoice, SearchList, search_dropdown};
