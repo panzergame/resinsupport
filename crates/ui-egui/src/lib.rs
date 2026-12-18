@@ -38,6 +38,8 @@ pub mod transform;
 pub mod ui_kit;
 #[cfg(test)]
 mod ui_kit_guard_tests;
+#[cfg(test)]
+mod user_guide_tests;
 pub mod viewport;
 
 use resin_engine::Session;

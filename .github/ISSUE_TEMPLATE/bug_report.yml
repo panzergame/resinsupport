@@ -1,0 +1,59 @@
+name: Bug report
+description: Something is broken, wrong, or crashes.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. Please check the
+        [Troubleshooting](https://panzergame.github.io/resinsupport/troubleshooting.html) page and the
+        [open issues](https://github.com/panzergame/resinsupport/issues) first.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you do, what did you expect, and what happened instead? Step by step, from opening the app.
+      placeholder: |
+        1. Imported part.stl
+        2. In Support edition, clicked under the overhang
+        3. Expected a support; got nothing, and the status bar said …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: ResinSupport version
+      description: Shown at the top right of the window, or by `resinsupport --version`.
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - Windows
+        - macOS (Apple silicon)
+        - macOS (Intel)
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System details
+      description: Your OS version, graphics card, and display scaling if it's about how things look.
+      placeholder: Ubuntu 24.04, Wayland, AMD RX 6600, 150 %
+  - type: input
+    id: printer
+    attributes:
+      label: Printer and file format
+      description: If it's about slicing or exporting.
+      placeholder: Elegoo Saturn 2, encrypted CTB
+  - type: textarea
+    id: files
+    attributes:
+      label: Files and screenshots
+      description: |
+        Drop the `.rsup` project and the STL here (zip them) if you can share them, and a screenshot or
+        recording if it's about what you see. A small model that shows the problem is best.

@@ -245,6 +245,54 @@ mod tests {
         assert!(ResinPresetKind::check(&Estimates { resin_density: -1.0, ..settings.estimates }).is_err());
     }
 
+    /// The user guide's printer list (`docs/book/src/generated/printers.md`), written from the
+    /// bundled printers so it can't drift from them. `cargo xtask docs --fix` rewrites it.
+    #[test]
+    fn user_guide_printer_list_is_current() {
+        let file = |s: &PrinterSettings| {
+            let id = s.file_format.id();
+            let kind = match (s.file_format == FileFormat::CTB, s.ctb_format, s.file_version) {
+                (true, CtbFormat::Encrypted, _) => "CTB, encrypted v5".to_string(),
+                (true, CtbFormat::V2, v) => format!("CTB, plain v{}", v.unwrap_or(2)),
+                (false, _, Some(v)) if id == "goo" => format!("`.goo` V{}.{}", v / 10, v % 10),
+                _ => format!("`.{id}`"),
+            };
+            let written = if crate::io::printer_file::is_written(s.file_format) { "yes" } else { "not yet" };
+            (kind, written)
+        };
+        let mm = |v: f64| format!("{v:.2}").trim_end_matches('0').trim_end_matches('.').to_string();
+        let mut out = String::from(
+            "<!-- Written by the resin-engine test print_presets::tests::user_guide_printer_list_is_current from the\n     bundled printers. Do not edit: run `cargo xtask docs --fix`. -->\n",
+        );
+        let mut maker = "";
+        for p in PrinterPresetKind::bundled() {
+            let first = p.name.split_whitespace().next().unwrap_or("");
+            if first != maker {
+                maker = first;
+                out.push_str(&format!(
+                    "\n## {maker}\n\n| Printer | Resolution (px) | Screen (mm) | Build height (mm) | File | Exported |\n|---|---|---|---|---|---|\n"
+                ));
+            }
+            let s = &p.settings;
+            let (kind, written) = file(s);
+            out.push_str(&format!(
+                "| {} | {} × {} | {} × {} | {} | {kind} | {written} |\n",
+                p.name,
+                s.resolution_x,
+                s.resolution_y,
+                mm(s.display_x),
+                mm(s.display_y),
+                mm(s.build_height)
+            ));
+        }
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/book/src/generated/printers.md");
+        if std::env::var_os("RESIN_DOCS_FIX").is_some() {
+            std::fs::write(&path, &out).unwrap();
+        }
+        let have = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(have == out, "docs/book/src/generated/printers.md is out of date: run `cargo xtask docs --fix`");
+    }
+
     #[test]
     fn bundled_printers_are_all_presets() {
         let all = PrinterPresetKind::bundled();

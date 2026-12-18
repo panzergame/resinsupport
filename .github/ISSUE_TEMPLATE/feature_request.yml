@@ -1,0 +1,29 @@
+name: Idea or feature request
+description: Ask for a feature, a printer format, or a change in how something works.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the [roadmap](https://panzergame.github.io/resinsupport/roadmap.html) and the
+        [open issues](https://github.com/panzergame/resinsupport/issues) first: if it's already
+        there, a 👍 on it helps decide what comes next.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you're trying to do
+      description: The task or the print, and what gets in the way today.
+      placeholder: I print small figures and have to click every tip under each arm …
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: How you'd like it to work. A program that does it well, or a sketch, is welcome.
+  - type: input
+    id: printer
+    attributes:
+      label: Printer and file format
+      description: If you're asking for a printer or a file format.
+      placeholder: Anycubic Photon Mono X 6K, .pwmb

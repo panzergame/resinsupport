@@ -4,6 +4,7 @@
 mod design_export;
 mod design_pull;
 mod design_tokens;
+mod docs;
 mod fast;
 mod figcraft;
 mod i18n;
@@ -41,13 +42,14 @@ fn main() -> ExitCode {
         "lists" => report("lists", i18n::lists(&root, flag("--fix"))),
         "i18n" => report("i18n", i18n::i18n(&root, flag("--check"), flag("--add-missing"))),
         "skills" => report("skills", skills::skills(&root)),
+        "docs" => report("docs", docs::docs(&root, flag("--fix"))),
         "design-tokens" => report("design-tokens", design_tokens::design_tokens(&root, flag("--check"))),
         "design-export" => report("design-export", design_export::design_export(&root, flag("--force"))),
         "design-pull" => report("design-pull", design_pull::design_pull(&root)),
         "printer-catalog" => report("printer-catalog", printer_catalog::printer_catalog(&root, args.get(1).map(String::as_str))),
         _ => {
             eprintln!(
-                "usage: cargo xtask <{}> (fast [--base REF] [-p PACKAGE]... [--no-tests] [--list], lists --fix, i18n --check | --add-missing, design-tokens --check, design-export --force, printer-catalog <dir>)",
+                "usage: cargo xtask <{}> (fast [--base REF] [-p PACKAGE]... [--no-tests] [--list], lists --fix, i18n --check | --add-missing, design-tokens --check, design-export --force, docs --fix, printer-catalog <dir>)",
                 skills::TASKS.join(" | ")
             );
             false
@@ -72,6 +74,7 @@ fn ci(root: &Path) -> bool {
         && report("i18n", i18n::i18n(root, true, false))
         && report("skills", skills::skills(root))
         && report("design-tokens", design_tokens::design_tokens(root, true))
+        && report("docs", [docs::roadmap(root, false), docs::links(root)].concat())
         && steps.iter().all(|(name, args)| {
             eprintln!("== {name}");
             let ok = Command::new(env!("CARGO")).args(*args).current_dir(root).status().is_ok_and(|s| s.success());

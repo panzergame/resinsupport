@@ -123,6 +123,13 @@ pub fn effective_language(preference: &str) -> &'static str {
     if preference == SYSTEM { system_language() } else { CATALOGS.iter().find(|c| c.id == preference).map_or_else(system_language, |c| c.id) }
 }
 
+/// Message `id` in English whatever the current language: for text written out of the app, such as
+/// the user guide's pages, which other tests switching the language must not change.
+#[cfg(test)]
+pub(crate) fn english(id: &str) -> Option<&'static str> {
+    ENGLISH.messages().get(id).map(String::as_str)
+}
+
 /// Whether English has message `id`.
 pub fn has(id: &str) -> bool {
     ENGLISH.messages().contains_key(id)

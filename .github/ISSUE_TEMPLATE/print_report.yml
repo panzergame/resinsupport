@@ -1,0 +1,65 @@
+name: Print report
+description: Tell us how a file exported by ResinSupport printed, good or bad.
+labels: [print report]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        No file exported by ResinSupport has been printed by its developers yet, so every report
+        counts, including "it just worked". Thank you!
+  - type: input
+    id: printer
+    attributes:
+      label: Printer
+      placeholder: Elegoo Saturn 2
+    validations:
+      required: true
+  - type: input
+    id: format
+    attributes:
+      label: File format
+      description: As set on the Printer tab of Print Settings.
+      placeholder: CTB, encrypted v5
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: ResinSupport version
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: listed
+    attributes:
+      label: Did the printer list the file and show its preview?
+      options:
+        - Yes, with the preview
+        - Listed, but no preview or a wrong one
+        - The printer didn't list the file
+        - The printer refused the file
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: How did it print?
+      options:
+        - Printed as expected
+        - Printed, with problems (details below)
+        - Failed partway
+        - Didn't print at all
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: |
+        Resin and exposure, what went wrong if anything (supports, size, orientation, adhesion), and
+        anything you changed from the defaults.
+  - type: textarea
+    id: photos
+    attributes:
+      label: Photos and files
+      description: Photos of the print, and the `.rsup` project or the exported file if you can share them (zip them).

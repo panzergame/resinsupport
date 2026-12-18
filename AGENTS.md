@@ -21,6 +21,7 @@ ResinSupport is a pure-Rust, multiplatform app that prepares STL models for resi
 | Working on | Read |
 |---|---|
 | What the app already does, a feature prompt | `docs/features.md` |
+| The user guide (`docs/book`, an mdBook; `src/generated/` pages come from the app and `docs/features.md`), `README.md`, issue forms | `docs/book/src/SUMMARY.md`, `cargo xtask docs` |
 | Licences, assets, porting, wording | `.agents/skills/resinsupport-ground-rules/SKILL.md` |
 | Non-test Rust, hostile input, a crash | `.agents/skills/resinsupport-crash-safety/SKILL.md` |
 | A command, a crate boundary | `.agents/skills/resinsupport-commands/SKILL.md` |

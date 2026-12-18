@@ -1,0 +1,15 @@
+[book]
+title = "ResinSupport"
+description = "Prepare STL models for resin (MSLA) printers: place, support, slice."
+authors = ["ResinSupport contributors"]
+language = "en"
+src = "src"
+
+[output.html]
+site-url = "/resinsupport/"
+git-repository-url = "https://github.com/panzergame/resinsupport"
+edit-url-template = "https://github.com/panzergame/resinsupport/edit/master/docs/book/{path}"
+no-section-label = true
+
+[output.html.search]
+enable = true

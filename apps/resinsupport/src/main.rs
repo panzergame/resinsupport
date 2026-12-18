@@ -146,6 +146,21 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
+    /// The user guide's command-line help (`docs/book/src/generated/usage.md`), written from
+    /// [`USAGE`] so it can't drift from it. `cargo xtask docs --fix` rewrites it.
+    #[test]
+    fn user_guide_usage_is_current() {
+        let out = format!(
+            "<!-- Written by the resinsupport test tests::user_guide_usage_is_current from USAGE.\n     Do not edit: run `cargo xtask docs --fix`. -->\n\n```text\n{USAGE}```\n"
+        );
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/book/src/generated/usage.md");
+        if std::env::var_os("RESIN_DOCS_FIX").is_some() {
+            std::fs::write(&path, &out).unwrap();
+        }
+        let have = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(have == out, "docs/book/src/generated/usage.md is out of date: run `cargo xtask docs --fix`");
+    }
+
     fn args(a: &[&str]) -> Vec<OsString> {
         a.iter().map(OsString::from).collect()
     }
