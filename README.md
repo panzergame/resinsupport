@@ -17,7 +17,7 @@
   <a href="#feedback"><strong>Feedback</strong></a>
 </p>
 
-![Supports placed under a bracket and an arch, each standing on its own raft](docs/book/src/images/support-edition.png)
+![A tilted tower held by supports of different heights, standing on one raft](docs/book/src/images/support-edition.png)
 
 ## What it does
 
@@ -42,7 +42,7 @@ Not there yet: automatic supports, hollowing, OBJ and 3MF import, and island che
 <table>
   <tr>
     <td><img alt="Typing a move of 30 mm with the Move tool open" src="docs/book/src/images/object-move-typed.png"></td>
-    <td><img alt="The 3D view cut at a layer, with the Layer and Cross-section cards" src="docs/book/src/images/slice-3d.png"></td>
+    <td><img alt="The 3D view from above, cut at a layer to show its cross-section, with the Layer and Cross-section cards" src="docs/book/src/images/slice-3d.png"></td>
   </tr>
   <tr>
     <td align="center">Place models with a gizmo or typed values</td>

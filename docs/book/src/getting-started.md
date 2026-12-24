@@ -30,7 +30,7 @@ sha256sum --check --ignore-missing SHA256SUMS.txt
 
 ## The window
 
-![ResinSupport in Object edition, with two models on the build plate](images/object-edition.png)
+![ResinSupport in Object edition, with a tilted model above the build plate](images/object-edition.png)
 
 ResinSupport works in three **editions**, one for each stage of preparing a print. The tabs at
 the top of the ribbon switch between them, and so does <kbd>Tab</kbd>:
@@ -88,7 +88,7 @@ Every model is listed on the **Models** card, where you can rename it (<kbd>F2</
 
 ## 4. Support it
 
-![Supports under the overhangs, each standing on its own raft](images/support-edition.png)
+![Supports under a tilted model, standing on one raft](images/support-edition.png)
 
 Go to **Support** edition. Pick a strength in **Support Settings**: **Light**, **Medium** or
 **Heavy**. Each preset sets the size of the tip, the body and the base.
@@ -119,7 +119,7 @@ When it's done, step through the layers with <kbd>Up</kbd> and <kbd>Down</kbd> (
 shows the current layer's exposure and lit area. The **Cross-section** card charts the lit
 area of every layer: click it to jump to a layer.
 
-![The 3D view cut at layer 502, with the Layer and Cross-section cards](images/slice-3d.png)
+![The 3D view from above, cut at layer 371, with the Layer and Cross-section cards](images/slice-3d.png)
 
 ## 6. Export
 

@@ -3,7 +3,7 @@
 Slice edition turns the plate into layers and lets you check them before you print. Switch to
 it with the **Slice** tab or <kbd>Tab</kbd>.
 
-![Slice edition: the 3D view cut at a layer, with the Print Settings, Layer and Cross-section cards](images/slice-3d.png)
+![Slice edition: the 3D view from above, cut at a layer, with the Print Settings, Layer and Cross-section cards](images/slice-3d.png)
 
 ## Slicing
 
@@ -76,4 +76,4 @@ screen will light it, mirrored if your printer is set to mirror.
 
 Both cards fold into their headers and move by them.
 
-![The Layer view of layer 502, as the printer's screen will show it](images/slice-layer-2d.png)
+![The Layer view of layer 371, zoomed in, as the printer's screen will show it](images/slice-layer-2d.png)

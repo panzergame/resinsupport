@@ -6,7 +6,7 @@ Support edition is where you hold your models up. Switch to it with the **Suppor
 ResinSupport doesn't place supports automatically yet: you choose each point a support
 touches, and it routes the rest down to the plate.
 
-![Support edition: supports under the overhangs, the Support Settings card on the left](images/support-edition.png)
+![Support edition: supports under a tilted model, the Support Settings card on the left](images/support-edition.png)
 
 ## Place tips
 
@@ -64,7 +64,7 @@ it. <kbd>Esc</kbd> stops. Fewer bodies use less resin and leave fewer marks.
 Tall supports sway while the print peels off the film. <kbd>Z</kbd> braces the selected
 supports together:
 
-![The Braces card previewing struts between three supports](images/support-braces.png)
+![The Braces card previewing struts between the tall supports](images/support-braces.png)
 
 - **Pattern**: zig-zag or crossed struts.
 - **Pairing**: **Chain**, **Nearest neighbours**, or **Every pair in reach**.

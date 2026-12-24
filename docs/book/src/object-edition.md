@@ -3,7 +3,7 @@
 Object edition is where you bring models in and put them where they'll print. Switch to it with
 the **Object** tab or <kbd>Tab</kbd>.
 
-![Object edition: the Models card, Object Settings and two models on the plate](images/object-edition.png)
+![Object edition: the Models card, Object Settings and a tilted model above the plate](images/object-edition.png)
 
 ## Import models
 
