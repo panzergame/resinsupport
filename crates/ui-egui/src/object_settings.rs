@@ -262,6 +262,78 @@ mod tests {
     }
 
     #[test]
+    fn typed_negative_turns() {
+        use egui::Key;
+        let ctx = egui::Context::default();
+        for (axis, dir) in [(None, 2), (Some(Key::X), 0), (Some(Key::Y), 1), (Some(Key::Z), 2)] {
+            for start in [[0.0, 0.0, 0.0], [30.0, 20.0, 10.0], [90.0, 0.0, 0.0], [0.0, 90.0, 0.0]] {
+                let (mut app, id) = app_with_a_cube(Prefs::default());
+                app.run("model.select", json!({ "ids": [id] }));
+                app.run("model.place", json!({ "models": [{ "id": id, "rotation": start }] }));
+                type_in(&ctx, &mut app, &[Key::R], "r");
+                if let Some(axis) = axis {
+                    type_in(&ctx, &mut app, &[axis], "");
+                }
+                // Shift and the keypad's minus type U+2212 on the French "oss" layout.
+                let minus = if start[0] == 0.0 { "\u{2212}" } else { "-" };
+                for (key, text) in [(Key::Minus, minus), (Key::Num9, "9"), (Key::Num0, "0")] {
+                    type_in(&ctx, &mut app, &[key], text);
+                }
+                type_in(&ctx, &mut app, &[Key::Enter], "");
+                let axes = [resin_engine::geom::Vec3::X, resin_engine::geom::Vec3::Y, resin_engine::geom::Vec3::Z];
+                let turn = resin_engine::geom::Affine3::rotation_about(axes[dir], -std::f64::consts::FRAC_PI_2);
+                let want = resin_engine::geom::Affine3::rotation_xyz(start.into()).then(&turn);
+                let got = resin_engine::geom::Affine3::rotation_xyz(placement(&app).rotation);
+                for v in axes {
+                    let (w, g) = (want.vector(v), got.vector(v));
+                    assert!((w - g).len() < 1e-6, "{axis:?} from {start:?}: {w:?}, got {g:?} ({:?})", placement(&app).rotation);
+                }
+            }
+        }
+    }
+
+    /// Keys struck during one slow frame arrive together: each is read in the order it was struck.
+    #[test]
+    fn typing_faster_than_the_frames_keeps_the_order() {
+        use egui::Key;
+        let typed = |strokes: &[(Key, &str)]| {
+            let (mut app, id) = app_with_a_cube(Prefs::default());
+            app.run("model.select", json!({ "ids": [id] }));
+            let mut events = Vec::new();
+            for &(key, text) in strokes {
+                events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE });
+                if !text.is_empty() {
+                    events.push(egui::Event::Text(text.into()));
+                }
+                events.push(egui::Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: egui::Modifiers::NONE });
+            }
+            let ctx = egui::Context::default();
+            let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| app.keys(ui.ctx()));
+            out.textures_delta.clear();
+            assert!(app.tool.is_none(), "Enter puts the tool away: {strokes:?}");
+            placement(&app).rotation.z
+        };
+        let (r, minus, nine, zero, enter) = ((Key::R, "r"), (Key::Minus, "-"), (Key::Num9, "9"), (Key::Num0, "0"), (Key::Enter, ""));
+        let z = typed(&[r, minus, nine, zero, enter]);
+        assert!((z + 90.0).abs() < 1e-6, "R - 9 0: {z}");
+        let z = typed(&[r, minus, nine, nine, (Key::Backspace, ""), zero, enter]);
+        assert!((z + 90.0).abs() < 1e-6, "a digit taken back: {z}");
+    }
+
+    /// A stroke's text is read before its key: the digit that opens a tool is not its amount.
+    #[test]
+    fn a_digit_bound_to_a_tool_is_not_typed_in_it() {
+        let (mut app, id) = app_with_a_cube(Prefs::default());
+        app.run("model.select", json!({ "ids": [id] }));
+        app.prefs.shortcuts.0.insert("object.rotate".into(), vec!["1".into()]);
+        let key = egui::Event::Key { key: egui::Key::Num1, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        let events = vec![key, egui::Event::Text("1".into())];
+        let mut out = egui::Context::default().run_ui(egui::RawInput { events, ..Default::default() }, |ui| app.keys(ui.ctx()));
+        out.textures_delta.clear();
+        assert!(app.tool.is_some() && !transform::typing(&app));
+    }
+
+    #[test]
     fn hostile_typing_never_panics_or_moves_wildly() {
         use egui::Key;
         let (mut app, id) = app_with_a_cube(Prefs::default());

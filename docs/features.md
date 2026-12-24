@@ -99,6 +99,7 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 ### Type an exact transform
 **As a** maker, **I want** to type `R 90` or `T X 50` with a tool open, **so that** I can get exact values without aiming with the mouse.
 - Shown live; Enter applies and closes; Esc puts it back.
+- `-` turns the sign over (`R - 90`); keys typed faster than the window draws are read in order.
 
 ### Keep models lifted off the plate
 **As a** maker, **I want** models held at a set height above the plate (5 mm by default), **so that** there is room for supports underneath.

@@ -299,13 +299,14 @@ pub fn key(app: &mut ResinApp, key: egui::Key, mods: egui::Modifiers) -> bool {
     true
 }
 
-/// Text typed while a tool is open: digits, a decimal point (`.` or `,`) and `-`, which turns
-/// the sign over. Anything else is not the amount's.
+/// Text typed while a tool is open: digits, a decimal point (`.` or `,`) and a minus, which turns
+/// the sign over: `-`, or U+2212, which Shift and the keypad's minus type on the French "oss"
+/// layout. Anything else is not the amount's.
 pub fn text(app: &mut ResinApp, text: &str) {
     if typable(app).is_none() {
         return;
     }
-    for c in text.chars() {
+    for c in text.chars().map(|c| if c == '\u{2212}' { '-' } else { c }) {
         if !(c.is_ascii_digit() || matches!(c, '.' | ',' | '-')) {
             continue;
         }

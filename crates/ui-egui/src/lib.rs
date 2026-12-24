@@ -722,28 +722,23 @@ impl ResinApp {
             return;
         }
         self.clipboard_keys(ctx);
-        let typed: Vec<String> = ctx.input(|i| {
-            i.events
-                .iter()
-                .filter_map(|e| match e {
-                    egui::Event::Text(t) => Some(t.clone()),
-                    _ => None,
-                })
-                .collect()
-        });
-        for t in &typed {
-            transform::text(self, t);
-        }
-        let pressed: Vec<(egui::Key, egui::Modifiers, bool)> = ctx.input(|i| {
-            i.events
-                .iter()
-                .filter_map(|e| match e {
-                    egui::Event::Key { key, pressed: true, repeat, modifiers, .. } => Some((*key, *modifiers, *repeat)),
-                    _ => None,
-                })
-                .collect()
-        });
-        for (key, mods, repeat) in pressed {
+        // In the order they came: a slow frame brings several strokes at once, and the `-` of
+        // `R - 9 0` is the amount's only once R has opened the tool.
+        let mut events = ctx.input(|i| i.events.clone()).into_iter().peekable();
+        while let Some(event) = events.next() {
+            let (key, mods, repeat) = match event {
+                egui::Event::Text(t) => {
+                    transform::text(self, &t);
+                    continue;
+                }
+                egui::Event::Key { key, pressed: true, repeat, modifiers, .. } => (key, modifiers, repeat),
+                _ => continue,
+            };
+            // A stroke's own text comes right after its key, and is read first: a digit bound to
+            // a tool opens it without being typed in it.
+            if let Some(egui::Event::Text(t)) = events.next_if(|e| matches!(e, egui::Event::Text(_))) {
+                transform::text(self, &t);
+            }
             if !repeat && transform::key(self, key, mods) {
                 // Taken from the tool's card too: its Enter and Esc would end the tool its own way.
                 ctx.input_mut(|i| i.consume_key(mods, key));
