@@ -1,25 +1,46 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- ResinSupport app icon master (original artwork, GPL-3.0-or-later): a resin part standing on
-     its supports on the build plate. packaging/icons.sh exports it to every platform's format. -->
+<!-- ResinSupport app icon master (original artwork, GPL-3.0-or-later): an icosahedron standing on
+     its supports and their raft, in the colours of the app's own viewport. packaging/icons.sh
+     exports it to every platform's format. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
   <defs>
     <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#34306a"/>
-      <stop offset="1" stop-color="#16152e"/>
+      <stop offset="0" stop-color="#464d59"/>
+      <stop offset="1" stop-color="#24282e"/>
     </linearGradient>
-    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#d4d9e4"/>
-      <stop offset="1" stop-color="#8d95a8"/>
+    <linearGradient id="pillar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#d9811f"/>
+      <stop offset="0.3" stop-color="#ffab4d"/>
+      <stop offset="0.6" stop-color="#e28828"/>
+      <stop offset="1" stop-color="#8a5014"/>
+    </linearGradient>
+    <linearGradient id="raft" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#e78b29"/>
+      <stop offset="0.4" stop-color="#ff9f38"/>
+      <stop offset="1" stop-color="#b46b1d"/>
     </linearGradient>
   </defs>
   <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#tile)"/>
-  <g fill="#f7b844">
-    <path d="M82 124 l4 0 l5 16 l0 60 l-14 0 l0 -60 z"/>
-    <path d="M126 148 l4 0 l5 14 l0 38 l-14 0 l0 -38 z"/>
-    <path d="M170 124 l4 0 l5 16 l0 60 l-14 0 l0 -60 z"/>
+  <!-- Supports: conical foot, then pillar and tip, each shaded across its own width; the front one
+       is the shorter. -->
+  <g fill="url(#pillar)">
+    <path d="M88 189 h14 l16 11 h-46 z"/>
+    <path d="M92 138 h6 l4 26 v26 h-14 v-26 z"/>
+    <path d="M154 189 h14 l16 11 h-46 z"/>
+    <path d="M158 138 h6 l4 26 v26 h-14 v-26 z"/>
+    <path d="M121 191 h14 l18 9 h-50 z"/>
+    <path d="M125.5 156 h5 l4.5 20 v16 h-14 v-16 z"/>
   </g>
-  <rect x="44" y="198" width="168" height="18" rx="5" fill="url(#plate)"/>
-  <path d="M128 36 L182 64 L128 92 L74 64 Z" fill="#ffd98a"/>
-  <path d="M74 64 L128 92 L128 150 L74 122 Z" fill="#f5a524"/>
-  <path d="M182 64 L128 92 L128 150 L182 122 Z" fill="#c9750c"/>
+  <path d="M58 198 H198 L212 216 H44 Z" fill="url(#raft)" stroke="url(#raft)" stroke-width="3" stroke-linejoin="round"/>
+  <!-- The silhouette lies under the faces, so no background shows between them. -->
+  <path d="M128 32 L165 46 L188 75 V116 L165 146 L128 159 L91 146 L68 116 V75 L91 46 Z" fill="#7b589b"/>
+  <path d="M128 32 L165 46 H91 Z" fill="#a578ce"/>
+  <path d="M91 46 H165 L128 98 L68 116 Z" fill="#b886e6"/>
+  <path d="M91 46 L68 75 V116 Z" fill="#a276cc"/>
+  <path d="M165 46 L128 98 L188 116 Z" fill="#966dbd"/>
+  <path d="M165 46 L188 75 V116 Z" fill="#61457b"/>
+  <path d="M68 116 L128 98 V159 Z" fill="#946bba"/>
+  <path d="M188 116 L128 98 V159 Z" fill="#7b589b"/>
+  <path d="M68 116 L128 159 L91 146 Z" fill="#60447a"/>
+  <path d="M188 116 L128 159 L165 146 Z" fill="#604479"/>
 </svg>
