@@ -1,14 +1,14 @@
 <!-- Written by the ui-egui test user_guide_tests::shortcuts_page_is_current from keymap::ACTIONS.
      Do not edit: run `cargo xtask docs --fix`. -->
 
-### All editions
+### All tabs
 
 | Action | Default keys |
 |---|---|
 | Open preferences | none |
 | Redo | <kbd>Ctrl+Y</kbd> or <kbd>Ctrl+Shift+Z</kbd> |
 | Undo | <kbd>Ctrl+Z</kbd> |
-| Next edition | <kbd>Tab</kbd> |
+| Next tab | <kbd>Tab</kbd> |
 | Export the print file | <kbd>Ctrl+E</kbd> |
 | Import STL | <kbd>Ctrl+I</kbd> |
 | Open a project | <kbd>Ctrl+O</kbd> |
