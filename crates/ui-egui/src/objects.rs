@@ -94,7 +94,7 @@ mod tests {
 
         let along_y = |x: f64, z: f64| (Vec3::new(x, -50.0, z), Vec3::new(0.0, 1.0, 0.0));
         let (o, d) = along_y(8.0, 10.0);
-        assert_eq!(object_hit(&app, o, d, false), vec![a], "the first support's body");
+        assert_eq!(object_hit(&app, o, d, false), vec![a], "the first support's pillar");
         let (o, d) = along_y(30.0, 10.0);
         assert!(object_hit(&app, o, d, false).is_empty(), "nothing there");
 
@@ -109,8 +109,8 @@ mod tests {
 
         // Down onto the second support's raft, beside its base.
         app.routes.wait_raft();
-        let foot = app.routes.route(supports[1]).and_then(|r| r.body.last().copied()).unwrap();
-        let x = foot.x + preset.current().base.diameter / 2.0 + preset.raft.margin / 2.0;
+        let foot = app.routes.route(supports[1]).and_then(|r| r.pillar.last().copied()).unwrap();
+        let x = foot.x + preset.current().pillar_base.diameter / 2.0 + preset.raft.margin / 2.0;
         let (o, d) = (Vec3::new(x, foot.y, 1.0), Vec3::new(0.0, 0.0, -1.0));
         assert!(app.routes.raft_hit(&app.session.scene, o, d).is_some(), "the raft is there");
         assert_eq!(object_hit(&app, o, d, false), vec![b], "the raft picks its model");

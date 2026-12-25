@@ -1,4 +1,4 @@
-//! Braces (Z in Support edition): struts between the bodies of the selected supports, a selected
+//! Braces (Z in Support edition): struts between the pillars of the selected supports, a selected
 //! segment standing for its support. The card sets the pattern, how supports are paired, the
 //! angle, the struts' diameter, the gaps at the head and above the base, and how far apart braced
 //! supports may stand; the struts show live, and the selection may change while it is open.
@@ -29,7 +29,7 @@ type Key = (u64, u64, Vec<u64>, BraceParams, BracePairing, f64);
 #[derive(Default)]
 pub struct Preview {
     key: Option<Key>,
-    /// The supports to brace, each the one whose body it shares.
+    /// The supports to brace, each the one whose pillar it shares.
     pub supports: Vec<u64>,
     /// Each pair with struts to make, and those.
     pub braces: Vec<(u64, u64, Vec<(Vec3, Vec3)>)>,
@@ -135,7 +135,7 @@ pub(crate) fn tool(app: &ResinApp) -> Option<&Preview> {
     }
 }
 
-/// The selected supports and those with selected parts, each the one whose body it shares.
+/// The selected supports and those with selected parts, each the one whose pillar it shares.
 fn selected_roots(app: &ResinApp) -> Vec<u64> {
     let scene = &app.session.scene;
     let mut ids: Vec<u64> =
@@ -166,7 +166,7 @@ pub fn refresh(app: &mut ResinApp) {
     let replaced = scene.braces().iter().filter(|b| supports.contains(&b.a) && supports.contains(&b.b)).count();
     let feet: Vec<(u64, Vec3)> = supports
         .iter()
-        .filter_map(|id| app.routes.route(*id).filter(|r| r.reachable() && r.foot).and_then(|r| r.body.last()).map(|f| (*id, *f)))
+        .filter_map(|id| app.routes.route(*id).filter(|r| r.reachable() && r.foot).and_then(|r| r.pillar.last()).map(|f| (*id, *f)))
         .collect();
     let pairs = brace_pairs(&feet, app.brace.pairing, app.brace.max_distance);
     // The command refuses these; working out their struts here would stall the window first.

@@ -1,5 +1,5 @@
 //! The support settings card, shown for as long as Support edition lasts: a tab per part of a
-//! support (Tip, Body, Base, Raft) drawing its part close up, its dimensions numbered as the
+//! support (Tip, Pillar, Pillar base, Raft) drawing its part close up, its dimensions numbered as the
 //! fields under it and lit with the field in use, the part's geometry and its placement limits
 //! in two sections, Restore defaults, the strip that picks the preset in use (the one edited, and the one new
 //! supports follow) and Assign, which makes the selected supports follow it. Every edit runs
@@ -8,7 +8,7 @@
 //! preferences. Assign is an undo step.
 
 use egui::{Painter, Pos2, Rect, Stroke, pos2, vec2};
-use resin_engine::{BodyShape, ContactShape, GROUPS, PresetId, RaftEdge, SEGMENTS, SupportPreset, range};
+use resin_engine::{ContactShape, GROUPS, PillarShape, PresetId, RaftEdge, SEGMENTS, SupportPreset, range};
 use serde_json::{Value, json};
 
 use crate::theme::Tokens;
@@ -18,10 +18,10 @@ use crate::ui_kit::{self, Action, Buttons, Card, Confirm, FigureField, FigureSlo
 use crate::{EditMode, ResinApp, i18n};
 
 /// The card's tabs: the catalog ids of their names, in order.
-pub const TABS: [&str; 4] = ["supports.tab.tip", "supports.tab.body", "supports.tab.base", "supports.tab.raft"];
+pub const TABS: [&str; 4] = ["supports.tab.tip", "supports.tab.pillar", "supports.tab.pillar_base", "supports.tab.raft"];
 const TIP: usize = 0;
-const BODY: usize = 1;
-const BASE: usize = 2;
+const PILLAR: usize = 1;
+const PILLAR_BASE: usize = 2;
 const RAFT: usize = 3;
 
 pub fn preset_label(id: PresetId) -> &'static str {
@@ -78,8 +78,8 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
         ui_kit::segmented(ui, &t, &mut tab, &tabs);
         match tab {
             TIP => tip_rows(ui, &t, &mut p),
-            BODY => body_rows(ui, &t, &mut p),
-            BASE => base_rows(ui, &t, &mut p),
+            PILLAR => pillar_rows(ui, &t, &mut p),
+            PILLAR_BASE => pillar_base_rows(ui, &t, &mut p),
             _ => raft_rows(ui, &t, &mut p),
         }
         ui_kit::separator(ui, &t);
@@ -138,7 +138,7 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
 
 /// `support.configure`'s parameters for what differs from `before` to `after`.
 /// How many supports Assign would make follow `preset`: the selected ones and those with selected
-/// parts, with every support sharing their bodies, that follow another.
+/// parts, with every support sharing their pillars, that follow another.
 fn assignable(app: &ResinApp, preset: PresetId) -> usize {
     let scene = &app.session.scene;
     let roots: std::collections::BTreeSet<u64> =
@@ -211,17 +211,17 @@ fn edge_name(e: RaftEdge) -> (&'static str, &'static str) {
     }
 }
 
-fn body_name(s: BodyShape) -> (&'static str, &'static str) {
+fn pillar_name(s: PillarShape) -> (&'static str, &'static str) {
     match s {
-        BodyShape::Cylinder => (s.id(), "supports.shape.cylinder"),
-        BodyShape::Prism => (s.id(), "supports.shape.prism"),
+        PillarShape::Cylinder => (s.id(), "supports.shape.cylinder"),
+        PillarShape::Prism => (s.id(), "supports.shape.prism"),
     }
 }
 
 /// The figures' heights: each tab draws its part close up, as tall as it needs.
 const TIP_FIGURE: f32 = 136.0;
-const BODY_FIGURE: f32 = 124.0;
-const BASE_FIGURE: f32 = 137.0;
+const PILLAR_FIGURE: f32 = 124.0;
+const PILLAR_BASE_FIGURE: f32 = 137.0;
 const RAFT_FIGURE: f32 = 128.0;
 
 /// The section of each tab that shapes its part, and the one that limits where it goes.
@@ -262,42 +262,42 @@ fn tip_rows(ui: &mut egui::Ui, t: &Tokens, p: &mut SupportPreset) {
     });
 }
 
-fn body_rows(ui: &mut egui::Ui, t: &Tokens, p: &mut SupportPreset) {
+fn pillar_rows(ui: &mut egui::Ui, t: &Tokens, p: &mut SupportPreset) {
     let shown = *p;
     geometry(ui, t, |ui| {
-        let body = &mut p.body;
+        let pillar = &mut p.pillar;
         ui_kit::figure_grid(
             ui,
             t,
-            "body",
-            BODY_FIGURE,
-            &mut [field("supports.body.diameter", &mut body.diameter, "body", "diameter", " mm")],
-            |painter, rect, slots| body_figure(&Fig { p: painter, t, rect, slots }, &shown),
+            "pillar",
+            PILLAR_FIGURE,
+            &mut [field("supports.pillar.diameter", &mut pillar.diameter, "pillar", "diameter", " mm")],
+            |painter, rect, slots| pillar_figure(&Fig { p: painter, t, rect, slots }, &shown),
         );
-        shape_row(ui, t, "supports.body.shape", "body_shape", &mut body.shape, &BodyShape::ALL, body_name);
-        ui_kit::row(ui, t, i18n::tr("supports.body.segments"), |ui| ui_kit::number_field(ui, &mut body.segments, SEGMENTS, 0.1, "", 0));
+        shape_row(ui, t, "supports.pillar.shape", "pillar_shape", &mut pillar.shape, &PillarShape::ALL, pillar_name);
+        ui_kit::row(ui, t, i18n::tr("supports.pillar.segments"), |ui| ui_kit::number_field(ui, &mut pillar.segments, SEGMENTS, 0.1, "", 0));
     });
     placement(ui, t, |ui| {
-        number_row(ui, t, "supports.body.max_angle", &mut p.body.max_angle, "body", "max_angle", "°");
-        number_row(ui, t, "supports.body.clearance", &mut p.body.clearance, "body", "clearance", " mm");
+        number_row(ui, t, "supports.pillar.max_angle", &mut p.pillar.max_angle, "pillar", "max_angle", "°");
+        number_row(ui, t, "supports.pillar.clearance", &mut p.pillar.clearance, "pillar", "clearance", " mm");
     });
 }
 
-fn base_rows(ui: &mut egui::Ui, t: &Tokens, p: &mut SupportPreset) {
+fn pillar_base_rows(ui: &mut egui::Ui, t: &Tokens, p: &mut SupportPreset) {
     let shown = *p;
     // A base has nothing that limits where it goes: no placement section.
     geometry(ui, t, |ui| {
-        let base = &mut p.base;
+        let base = &mut p.pillar_base;
         ui_kit::figure_grid(
             ui,
             t,
-            "base",
-            BASE_FIGURE,
+            "pillar_base",
+            PILLAR_BASE_FIGURE,
             &mut [
-                field("supports.base.height", &mut base.height, "base", "height", " mm"),
-                field("supports.base.diameter", &mut base.diameter, "base", "diameter", " mm"),
+                field("supports.pillar_base.height", &mut base.height, "pillar_base", "height", " mm"),
+                field("supports.pillar_base.diameter", &mut base.diameter, "pillar_base", "diameter", " mm"),
             ],
-            |painter, rect, slots| base_figure(&Fig { p: painter, t, rect, slots }, &shown),
+            |painter, rect, slots| pillar_base_figure(&Fig { p: painter, t, rect, slots }, &shown),
         );
     });
 }
@@ -345,7 +345,7 @@ fn tip_figure(f: &Fig, p: &SupportPreset) {
     let bottom = top + px(p.tip.length, k, 24.0, 92.0);
     let c = px(p.tip.contact_diameter, k / 2.0, 1.5, 30.0);
     let u = px(p.tip.upper_diameter, k / 2.0, 1.5, 40.0);
-    let b = px(p.body.diameter, k / 2.0, u, 60.0_f32.max(u));
+    let b = px(p.pillar.diameter, k / 2.0, u, 60.0_f32.max(u));
     let cut = 128.0;
     f.hatch(surface);
     f.part(&[(cx - b, bottom), (cx + b, bottom), (cx + b, cut), (cx - b, cut)], false);
@@ -364,29 +364,29 @@ fn tip_figure(f: &Fig, p: &SupportPreset) {
 }
 
 /// The column between the tip and the base, both faded: its diameter.
-fn body_figure(f: &Fig, p: &SupportPreset) {
+fn pillar_figure(f: &Fig, p: &SupportPreset) {
     let (k, cx, top, bottom) = (40.0, 120.0, 18.0, 104.0);
-    let b = px(p.body.diameter, k / 2.0, 3.0, 80.0);
+    let b = px(p.pillar.diameter, k / 2.0, 3.0, 80.0);
     let u = px(p.tip.upper_diameter, k / 2.0, 1.5, b);
     let c = px(p.tip.contact_diameter, k / 2.0, 1.0, u);
-    let base = px(p.base.diameter, k / 2.0, b, b + 42.0);
+    let base = px(p.pillar_base.diameter, k / 2.0, b, b + 42.0);
     f.part(&[(cx - c, 0.0), (cx + c, 0.0), (cx + u, top), (cx - u, top)], false);
     f.part(&[(cx - b, top), (cx + b, top), (cx + b, bottom), (cx - b, bottom)], true);
-    if p.body.shape == BodyShape::Prism {
+    if p.pillar.shape == PillarShape::Prism {
         // A prism shows its front edge.
         f.line((cx, top), (cx, bottom), Stroke::new(1.0, f.t.form_primary.gamma_multiply(0.6)));
     }
-    f.part(&[(cx - b, bottom), (cx + b, bottom), (cx + base, BODY_FIGURE), (cx - base, BODY_FIGURE)], false);
+    f.part(&[(cx - b, bottom), (cx + b, bottom), (cx + base, PILLAR_FIGURE), (cx - base, PILLAR_FIGURE)], false);
     f.hdim(1, (cx - b, cx + b), 60.0, None, (cx + b + 13.0, 60.0));
 }
 
 /// The base under the faded column, on the faded raft: its height and diameter.
-fn base_figure(f: &Fig, p: &SupportPreset) {
+fn pillar_base_figure(f: &Fig, p: &SupportPreset) {
     let (k, cx, plate) = (36.0, 104.0, 115.0);
     let bottom = if p.raft.enabled { plate - 14.0 } else { plate };
-    let top = bottom - px(p.base.height, k, 6.0, 50.0);
-    let rb = px(p.base.diameter, k / 2.0, 8.0, 100.0);
-    let rt = px(p.body.diameter, k / 2.0, 2.0, rb);
+    let top = bottom - px(p.pillar_base.height, k, 6.0, 50.0);
+    let rb = px(p.pillar_base.diameter, k / 2.0, 8.0, 100.0);
+    let rt = px(p.pillar.diameter, k / 2.0, 2.0, rb);
     f.part(&[(cx - rt, 10.0), (cx + rt, 10.0), (cx + rt, top), (cx - rt, top)], false);
     f.cut(cx - rt - 3.0, cx + rt + 3.0, 10.0);
     if p.raft.enabled {
@@ -408,9 +408,9 @@ fn raft_figure(f: &Fig, p: &SupportPreset) {
     let slope = (r.slope() as f32).clamp(-1.5, 1.5);
     let thick = px(r.thickness, k, 4.0, 36.0);
     let raft_top = plate - thick;
-    let base_top = raft_top - px(p.base.height, k, 6.0, 40.0);
-    let base_r = cx + px(p.base.diameter, k / 2.0, 8.0, 70.0);
-    let body_r = cx + px(p.body.diameter, k / 2.0, 2.0, base_r - cx);
+    let base_top = raft_top - px(p.pillar_base.height, k, 6.0, 40.0);
+    let base_r = cx + px(p.pillar_base.diameter, k / 2.0, 8.0, 70.0);
+    let pillar_r = cx + px(p.pillar.diameter, k / 2.0, 2.0, base_r - cx);
     let edge_top = base_r + px(r.margin, k, 4.0, 70.0);
     let foot = edge_top + thick * slope;
     let rim = r.rim_height > 0.0;
@@ -418,9 +418,9 @@ fn raft_figure(f: &Fig, p: &SupportPreset) {
     let rim_top = raft_top - rim_h;
     let rim_out = edge_top - rim_h * slope;
     let rim_in = (rim_out.min(edge_top) - px(r.rim_width, k, 3.0, 50.0)).max(base_r);
-    f.part(&[(0.0, 6.0), (body_r, 6.0), (body_r, base_top), (0.0, base_top)], false);
-    f.cut(-2.0, body_r + 3.0, 6.0);
-    f.part(&[(0.0, raft_top), (base_r, raft_top), (body_r, base_top), (0.0, base_top)], false);
+    f.part(&[(0.0, 6.0), (pillar_r, 6.0), (pillar_r, base_top), (0.0, base_top)], false);
+    f.cut(-2.0, pillar_r + 3.0, 6.0);
+    f.part(&[(0.0, raft_top), (base_r, raft_top), (pillar_r, base_top), (0.0, base_top)], false);
     f.part(&[(0.0, plate), (foot, plate), (edge_top, raft_top), (0.0, raft_top)], r.enabled);
     let rim_shape = [(rim_in, raft_top), (edge_top, raft_top), (rim_out, rim_top), (rim_in, rim_top)];
     if rim {
@@ -676,7 +676,7 @@ mod tests {
         frame(&ctx, &mut app, vec![button(true)]);
         frame(&ctx, &mut app, vec![button(false)]);
         frame(&ctx, &mut app, vec![]);
-        assert_eq!(app.settings_tab, BASE);
+        assert_eq!(app.settings_tab, PILLAR_BASE);
         assert_eq!((*app.session.support_settings(), app.session.undo_depth()), (settings, depth));
         assert_eq!(app.prefs.support_settings, settings);
     }
@@ -689,15 +689,15 @@ mod tests {
         let mut p = app.session.support_settings().current();
         let before = p;
         p.tip.length = 2.9;
-        p.body.shape = BodyShape::Prism;
+        p.pillar.shape = PillarShape::Prism;
         configure(&mut app, changes(&before, &p).unwrap());
         assert_eq!((app.session.undo_depth(), app.session.redo_depth()), (undo, redo));
         assert_eq!(app.prefs.support_settings.medium.tip.length, 2.9);
-        assert_eq!(app.prefs.support_settings.medium.body.shape, BodyShape::Prism);
+        assert_eq!(app.prefs.support_settings.medium.pillar.shape, PillarShape::Prism);
         assert_eq!(app.prefs.support_settings, *app.session.support_settings());
         // So does one run from elsewhere (a script).
-        app.run("support.configure", json!({ "preset": "light", "base": { "height": 0.9 } }));
-        assert_eq!(app.prefs.support_settings.light.base.height, 0.9);
+        app.run("support.configure", json!({ "preset": "light", "pillar_base": { "height": 0.9 } }));
+        assert_eq!(app.prefs.support_settings.light.pillar_base.height, 0.9);
         assert_eq!(changes(&p, &p), None);
     }
 
@@ -795,8 +795,8 @@ mod tests {
         for s in ContactShape::ALL {
             assert!(i18n::has(contact_name(s).1));
         }
-        for s in BodyShape::ALL {
-            assert!(i18n::has(body_name(s).1));
+        for s in PillarShape::ALL {
+            assert!(i18n::has(pillar_name(s).1));
         }
         for e in RaftEdge::ALL {
             assert!(i18n::has(edge_name(e).1));

@@ -102,9 +102,9 @@ preference_settings! {
     /// Imported models are arranged on the plate around the others (off: they stay where the
     /// file puts them, as before arranging).
     arrange_on_import: bool = true, GENERAL => check("prefs.arrange_on_import", "prefs.arrange_on_import.help");
-    /// In Support edition, the supports' bodies fade as the view looks up at them (off: always
+    /// In Support edition, the supports' pillars fade as the view looks up at them (off: always
     /// opaque, as before).
-    fade_bodies_from_below: bool = true, GENERAL => check("prefs.fade_bodies_from_below", "prefs.fade_bodies_from_below.help");
+    fade_pillars_from_below: bool = true, GENERAL => check("prefs.fade_pillars_from_below", "prefs.fade_pillars_from_below.help");
     /// The view shows the printer's build plate: opaque, a 10 mm grid, an arrow at its front
     /// (off: the ground grid following the zoom and the plate's outline, as before).
     build_plate: bool = true, GENERAL => check("prefs.build_plate", "prefs.build_plate.help");
@@ -114,7 +114,7 @@ preference_settings! {
     /// The brace card's settings (Z): tool data, on no page, like `support_settings`. A value
     /// out of range keeps its default ([`crate::support_brace::BraceState::restore`]).
     brace_tool: crate::support_brace::BraceSettings = crate::support_brace::BraceSettings::default();
-    /// The tip line's spacing and tips per body (L): tool data, as `brace_tool`.
+    /// The tip line's spacing and tips per pillar (L): tool data, as `brace_tool`.
     line_tool: crate::support_line::LineSettings = crate::support_line::LineSettings::default();
     /// The keys the user changed from their defaults ([`crate::keymap::ACTIONS`]).
     shortcuts: crate::keymap::Custom = crate::keymap::Custom::default(), SHORTCUTS => own_page();
@@ -587,7 +587,7 @@ mod tests {
         app.brace.pairing = resin_engine::BracePairing::All;
         app.brace.max_distance = 25.0;
         app.line.spacing = 3.5;
-        app.line.per_body = 5;
+        app.line.per_pillar = 5;
         app.keep_settings();
         let saved: serde_json::Value = serde_json::from_str(&to_json(&app.prefs).unwrap()).unwrap();
         let (stored, problems) = lenient(&saved);
@@ -599,16 +599,16 @@ mod tests {
         let mut bad = saved.clone();
         bad["brace_tool"]["angle"] = 1000.into();
         bad["brace_tool"]["pairing"] = "spiral".into();
-        bad["line_tool"]["per_body"] = 0.into();
+        bad["line_tool"]["per_pillar"] = 0.into();
         let (stored, problems) = lenient(&bad);
         assert!(problems.is_empty(), "read as written; the tools check their ranges: {problems:?}");
         let again = crate::ResinApp::build(stored, &[]);
         let d = crate::support_brace::BraceState::default();
         assert_eq!((again.brace.params.angle, again.brace.pairing), (d.params.angle, d.pairing));
         assert_eq!(again.brace.max_distance, 25.0, "the others kept");
-        assert_eq!((again.line.spacing, again.line.per_body), (3.5, crate::support_line::LineState::default().per_body));
+        assert_eq!((again.line.spacing, again.line.per_pillar), (3.5, crate::support_line::LineState::default().per_pillar));
         let status = again.status.as_ref().map(|(m, _)| m.clone()).unwrap_or_default();
-        assert!(status.contains("brace_tool.angle") && status.contains("brace_tool.pairing") && status.contains("line_tool.per_body"), "{status}");
+        assert!(status.contains("brace_tool.angle") && status.contains("brace_tool.pairing") && status.contains("line_tool.per_pillar"), "{status}");
 
         // A value of the wrong type falls back with its whole tool.
         let mut broken = saved;
@@ -658,8 +658,8 @@ mod tests {
             "support_settings": {
                 "active": "light",
                 "light": { "tip": { "length": 2.5, "contact_diameter": 99 }, "raft": { "enabled": "maybe" } },
-                "heavy": { "body": { "diameter": 0.3 } },
-                "medium": { "base": { "height": 0.9 } },
+                "heavy": { "pillar": { "diameter": 0.3 } },
+                "medium": { "pillar_base": { "height": 0.9 } },
             },
         });
         let (p, mut problems) = lenient(&saved);
@@ -676,7 +676,7 @@ mod tests {
             (resin_engine::PresetId::Light, 2.5, light.tip.contact_diameter, true)
         );
         assert_eq!(s.heavy, resin_engine::PresetId::Heavy.defaults().sizes());
-        assert_eq!(s.medium.base.height, 0.9);
+        assert_eq!(s.medium.pillar_base.height, 0.9);
         assert!(s.validate().is_ok());
 
         // Not settings at all: every default, and said so.

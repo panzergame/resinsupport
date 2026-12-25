@@ -116,16 +116,16 @@ pub struct Support {
     pub tip: Vec3,
     /// The surface's outward unit normal at the tip, in the scene.
     pub normal: Vec3,
-    /// The body's corners the user placed (the head, then each knee), in the scene; the foot
+    /// The pillar's corners the user placed (the head, then each knee), in the scene; the foot
     /// drops straight down from the last. `None` while the route is worked out from the tip.
     /// Moving the model carries them with it, under the plate too (flagged); turning or scaling it
     /// leaves them where they were put, and the tip stretches to them.
     pub corners: Option<Vec<Vec3>>,
-    /// For a branch, the support whose head its tip runs straight to, sharing that support's body:
+    /// For a branch, the support whose head its tip runs straight to, sharing that support's pillar:
     /// never itself a branch, and always one before it in [`Scene::supports`].
     pub parent: Option<u64>,
     /// The preset that sizes it ([`SupportSettings::preset`]): a branch's is always its parent's,
-    /// as they share one body.
+    /// as they share one pillar.
     pub preset: PresetId,
     /// Reading its model again ([`Scene::replace_mesh`]) found no surface near its tip: the tip
     /// stays where it was, off the model, and no route is built from it until it is moved onto a
@@ -136,7 +136,7 @@ pub struct Support {
     local_normal: Vec3,
 }
 
-/// A part of a support, numbered along its route's body ([`crate::Route::body`]): joint `i` is
+/// A part of a support, numbered along its route's pillar ([`crate::Route::pillar`]): joint `i` is
 /// corner `i` (the head is 0, a knee 1), segment `i` runs from corner `i` to corner `i + 1`.
 /// Routes are derived, so a number can outlive the route it named: anything reading one skips a
 /// number the route no longer has.
@@ -147,17 +147,17 @@ pub enum SupportPart {
 }
 
 impl SupportPart {
-    /// The corners of `body` it spans, if the route still has it: one for a joint (never the
+    /// The corners of `pillar` it spans, if the route still has it: one for a joint (never the
     /// foot), two for a segment.
-    pub fn corners(self, body: &[Vec3]) -> Option<(Vec3, Option<Vec3>)> {
+    pub fn corners(self, pillar: &[Vec3]) -> Option<(Vec3, Option<Vec3>)> {
         match self {
             SupportPart::Joint(i) => {
                 let i = i as usize;
-                (i + 1 < body.len()).then(|| body.get(i).map(|&p| (p, None))).flatten()
+                (i + 1 < pillar.len()).then(|| pillar.get(i).map(|&p| (p, None))).flatten()
             }
             SupportPart::Segment(i) => {
                 let i = i as usize;
-                Some((*body.get(i)?, Some(*body.get(i + 1)?)))
+                Some((*pillar.get(i)?, Some(*pillar.get(i + 1)?)))
             }
         }
     }
@@ -171,7 +171,7 @@ pub struct Scene {
     // makes a command an undo step and invalidates pick caches.
     models: Vec<Model>,
     supports: Vec<Support>,
-    /// Struts between two supports' bodies, neither a branch.
+    /// Struts between two supports' pillars, neither a branch.
     braces: Vec<Brace>,
     /// Selected supports, by id; only ids in `supports`.
     pub selected: BTreeSet<u64>,
@@ -588,7 +588,7 @@ impl Scene {
         Ok((new_id, detached))
     }
     /// A tip at scene point `tip` with scene normal `normal` on `model`, which must exist,
-    /// following `preset`; when `parent` is given, which must exist too, a branch sharing its body
+    /// following `preset`; when `parent` is given, which must exist too, a branch sharing its pillar
     /// (a branch of a branch shares the same one) and following its preset instead.
     pub(crate) fn add_support(&mut self, model: u64, tip: Vec3, normal: Vec3, parent: Option<u64>, preset: PresetId) -> Result<u64> {
         let (parent, preset) = match parent {
@@ -618,7 +618,7 @@ impl Scene {
         });
         Ok(self.next_support_id)
     }
-    /// Make supports `ids`, with every support sharing a body with one of them, follow `preset`.
+    /// Make supports `ids`, with every support sharing a pillar with one of them, follow `preset`.
     /// The supports that changed, in scene order; none changing makes no step. All or nothing: an
     /// unknown support changes nothing.
     pub(crate) fn assign_preset(&mut self, ids: &[u64], preset: PresetId) -> Result<Vec<u64>> {
@@ -652,7 +652,7 @@ impl Scene {
         }
         (s.model, s.tip, s.normal, s.local_tip, s.local_normal) = (model, tip, normal, local_tip, local_normal);
         s.detached = false;
-        // A branch's tip leaves the body as it was; a support's own tip moves its head.
+        // A branch's tip leaves the pillar as it was; a support's own tip moves its head.
         if s.parent.is_none() {
             self.drop_braces_of(&[id]);
         }
@@ -695,8 +695,8 @@ impl Scene {
         }
         removed
     }
-    /// Remove these tips. A body goes with its last tip: when a support goes and some of its
-    /// branches stay, the first of them takes its body, as placed corners under its preset, and the
+    /// Remove these tips. A pillar goes with its last tip: when a support goes and some of its
+    /// branches stay, the first of them takes its pillar, as placed corners under its preset, and the
     /// others branch from it.
     pub(crate) fn remove_supports(&mut self, ids: &[u64], settings: &SupportSettings) {
         let before = self.supports.len();
@@ -742,7 +742,7 @@ impl Scene {
         for (a, b, params) in pairs {
             for id in [a, b] {
                 if !self.supports.iter().any(|s| s.id == *id && s.parent.is_none()) {
-                    return Err(EngineError::BadParams(format!("support {id} is not a support with a body")));
+                    return Err(EngineError::BadParams(format!("support {id} is not a support with a pillar")));
                 }
             }
             if a == b {
@@ -959,7 +959,7 @@ impl Scene {
         }
         std::mem::replace(self, older)
     }
-    /// The support whose body `id` shares: itself unless it is a branch. `None` when `id` is unknown.
+    /// The support whose pillar `id` shares: itself unless it is a branch. `None` when `id` is unknown.
     pub fn root_of(&self, id: u64) -> Option<u64> {
         let s = self.supports.iter().find(|s| s.id == id)?;
         match s.parent {

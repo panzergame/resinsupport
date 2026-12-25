@@ -6,11 +6,11 @@
 //! show live, green where they land, in the warning colour on the straight line where they land
 //! nowhere; Shift+wheel or the card changes the spacing. Enter (OK) runs `support.add_line`, one
 //! step; Esc, Cancel, undo, a mode change or an end going away puts the line away, the scene
-//! and the undo history untouched. The spacing and tips per body are kept in the preferences.
+//! and the undo history untouched. The spacing and tips per pillar are kept in the preferences.
 
 use egui::vec2;
 use resin_engine::geom::Vec3;
-use resin_engine::{DEFAULT_LINE_SPACING, DEFAULT_TIPS_PER_BODY, LinePoint, line_points};
+use resin_engine::{DEFAULT_LINE_SPACING, DEFAULT_TIPS_PER_PILLAR, LinePoint, line_points};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -25,8 +25,8 @@ use crate::{ActiveTool, EditMode, ResinApp, i18n};
 pub const SPACING_RANGE: std::ops::RangeInclusive<f64> = 0.2..=50.0;
 /// What one wheel notch adds to the spacing, in mm.
 const SPACING_STEP: f64 = 0.1;
-/// The most tips the card lets share one new body.
-const MAX_TIPS_PER_BODY: usize = 50;
+/// The most tips the card lets share one new pillar.
+const MAX_TIPS_PER_PILLAR: usize = 50;
 
 /// The line's other end.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,12 +54,12 @@ pub struct LineTool {
 /// What the tool keeps from one line to the next.
 pub struct LineState {
     pub spacing: f64,
-    pub per_body: usize,
+    pub per_pillar: usize,
 }
 
 impl Default for LineState {
     fn default() -> Self {
-        LineState { spacing: DEFAULT_LINE_SPACING, per_body: DEFAULT_TIPS_PER_BODY }
+        LineState { spacing: DEFAULT_LINE_SPACING, per_pillar: DEFAULT_TIPS_PER_PILLAR }
     }
 }
 
@@ -68,7 +68,7 @@ impl Default for LineState {
 #[serde(default)]
 pub struct LineSettings {
     pub spacing: f64,
-    pub per_body: usize,
+    pub per_pillar: usize,
 }
 
 impl Default for LineSettings {
@@ -79,7 +79,7 @@ impl Default for LineSettings {
 
 impl LineState {
     pub fn settings(&self) -> LineSettings {
-        LineSettings { spacing: self.spacing, per_body: self.per_body }
+        LineSettings { spacing: self.spacing, per_pillar: self.per_pillar }
     }
     /// Take the stored settings, each one out of range keeping its default; those, by name.
     pub fn restore(&mut self, s: &LineSettings) -> Vec<&'static str> {
@@ -89,10 +89,10 @@ impl LineState {
         } else {
             bad.push("spacing");
         }
-        if (1..=MAX_TIPS_PER_BODY).contains(&s.per_body) {
-            self.per_body = s.per_body;
+        if (1..=MAX_TIPS_PER_PILLAR).contains(&s.per_pillar) {
+            self.per_pillar = s.per_pillar;
         } else {
-            bad.push("per_body");
+            bad.push("per_pillar");
         }
         bad
     }
@@ -251,8 +251,8 @@ pub fn guide(app: &ResinApp) -> Option<(Vec3, Vec3, Option<Vec3>)> {
     Some((a.0, b.0, new_end))
 }
 
-/// Whether both ends share one body: the new tips then join it.
-fn same_body(app: &ResinApp) -> bool {
+/// Whether both ends share one pillar: the new tips then join it.
+fn same_pillar(app: &ResinApp) -> bool {
     let scene = &app.session.scene;
     match tool(app).and_then(|t| t.to.map(|to| (t.from, to))) {
         Some((from, End::Support(to))) => scene.root_of(from).is_some_and(|r| scene.root_of(to) == Some(r)),
@@ -260,7 +260,7 @@ fn same_body(app: &ResinApp) -> bool {
     }
 }
 
-/// The card: the spacing, how many tips share a body, and what Enter would add.
+/// The card: the spacing, how many tips share a pillar, and what Enter would add.
 pub fn card(app: &mut ResinApp, ctx: &egui::Context) {
     let Some(tool) = tool(app) else { return };
     let (to, from) = (tool.to, tool.from);
@@ -268,8 +268,8 @@ pub fn card(app: &mut ResinApp, ctx: &egui::Context) {
     let landed = points(app).iter().filter(|p| p.hit.is_some()).count();
     let off = points(app).len() - landed;
     let adds = landed + usize::from(matches!(to, Some(End::Surface { .. })));
-    let same = same_body(app);
-    let (mut spacing, mut per_body) = (app.line.spacing, app.line.per_body);
+    let same = same_pillar(app);
+    let (mut spacing, mut per_pillar) = (app.line.spacing, app.line.per_pillar);
     let card = Card {
         id: egui::Id::unique("support_line"),
         title: i18n::tr("tool.line"),
@@ -282,11 +282,11 @@ pub fn card(app: &mut ResinApp, ctx: &egui::Context) {
     // Opens at the view's top right, clear of the support settings at its top left.
     let action = card.show_placed(ctx, &t, egui::Align2::RIGHT_TOP, vec2(-SPACE_12, SPACE_12), |ui| {
         ui_kit::row(ui, &t, i18n::tr("tool.line.spacing"), |ui| ui_kit::number_field(ui, &mut spacing, SPACING_RANGE, 0.05, " mm", 2));
-        ui_kit::row(ui, &t, i18n::tr("tool.line.per_body"), |ui| {
-            ui.add_enabled_ui(!same, |ui| ui_kit::number_field(ui, &mut per_body, 1..=MAX_TIPS_PER_BODY, 0.05, "", 0))
+        ui_kit::row(ui, &t, i18n::tr("tool.line.per_pillar"), |ui| {
+            ui.add_enabled_ui(!same, |ui| ui_kit::number_field(ui, &mut per_pillar, 1..=MAX_TIPS_PER_PILLAR, 0.05, "", 0))
                 .inner
-                .tip(i18n::tr("tool.line.per_body_tip"))
-                .disabled_tip(i18n::tr("tool.line.same_body"))
+                .tip(i18n::tr("tool.line.per_pillar_tip"))
+                .disabled_tip(i18n::tr("tool.line.same_pillar"))
         });
         if to.is_none() {
             ui_kit::hint(ui, &t, i18n::tr("status.line_place"));
@@ -299,7 +299,7 @@ pub fn card(app: &mut ResinApp, ctx: &egui::Context) {
         ui_kit::hint(ui, &t, i18n::tr("tool.line.wheel"));
     });
     app.line.spacing = spacing.clamp(*SPACING_RANGE.start(), *SPACING_RANGE.end());
-    app.line.per_body = per_body.clamp(1, MAX_TIPS_PER_BODY);
+    app.line.per_pillar = per_pillar.clamp(1, MAX_TIPS_PER_PILLAR);
     match action {
         Action::Ok => make(app, from, to),
         Action::Cancel => app.tool = None,
@@ -314,7 +314,7 @@ fn make(app: &mut ResinApp, from: u64, to: Option<End>) {
         Some(End::Surface { model, point, normal }) => json!({ "model": model, "point": point, "normal": normal }),
         None => return,
     };
-    let params = json!({ "from": from, "to": to, "spacing": app.line.spacing, "per_body": app.line.per_body });
+    let params = json!({ "from": from, "to": to, "spacing": app.line.spacing, "per_pillar": app.line.per_pillar });
     if let Some(v) = app.run("support.add_line", params) {
         let n = v["ids"].as_array().map_or(0, Vec::len);
         app.status = Some((i18n::count("status.line_added", n, &[]), false));

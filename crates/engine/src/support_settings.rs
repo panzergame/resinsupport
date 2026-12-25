@@ -2,7 +2,7 @@
 // Apache-2.0), crates/ui-egui/src/hole_presets.rs at 4bdffef0; see ATTRIBUTION.md.
 
 //! The settings for manually placed supports: three presets (Light, Medium, Heavy), each sizing
-//! a support's tip, body and base, which one new supports take, and the one raft every support
+//! a support's tip, pillar and base, which one new supports take, and the one raft every support
 //! stands on. They live on the session beside the camera, outside the scene, so changing them is
 //! never an undo step; which preset each support follows is the scene's
 //! ([`crate::Support::preset`]), so editing a preset changes every support that follows it.
@@ -46,7 +46,7 @@ impl PresetId {
 
     /// The built-in sizes, on the default raft: what Restore defaults puts back.
     pub fn defaults(self) -> SupportPreset {
-        let (contact, penetration, length, upper, body, segments, base, base_h) = match self {
+        let (contact, penetration, length, upper, pillar, segments, base, base_h) = match self {
             PresetId::Light => (0.25, 0.1, 1.5, 0.5, 0.7, 8, 3.0, 0.6),
             PresetId::Medium => (0.35, 0.15, 2.0, 0.7, 1.0, 12, 4.2, 0.8),
             PresetId::Heavy => (0.5, 0.25, 2.6, 1.0, 1.4, 16, 5.6, 1.0),
@@ -62,8 +62,8 @@ impl PresetId {
                 max_normal_angle: 60.0,
                 clearance: 0.5,
             },
-            body: Body { shape: BodyShape::Cylinder, diameter: body, max_angle: 40.0, clearance: 0.5, segments },
-            base: Base { diameter: base, height: base_h },
+            pillar: Pillar { shape: PillarShape::Cylinder, diameter: pillar, max_angle: 40.0, clearance: 0.5, segments },
+            pillar_base: PillarBase { diameter: base, height: base_h },
             raft: Raft::default(),
         }
     }
@@ -89,7 +89,7 @@ pub enum ContactShape {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum BodyShape {
+pub enum PillarShape {
     Cylinder,
     Prism,
 }
@@ -126,12 +126,12 @@ impl ContactShape {
     }
 }
 
-impl BodyShape {
-    pub const ALL: [BodyShape; 2] = [BodyShape::Cylinder, BodyShape::Prism];
+impl PillarShape {
+    pub const ALL: [PillarShape; 2] = [PillarShape::Cylinder, PillarShape::Prism];
     pub fn id(self) -> &'static str {
         match self {
-            BodyShape::Cylinder => "cylinder",
-            BodyShape::Prism => "prism",
+            PillarShape::Cylinder => "cylinder",
+            PillarShape::Prism => "prism",
         }
     }
 }
@@ -144,7 +144,7 @@ pub struct Tip {
     /// How deep the contact sinks into the model.
     pub penetration: f64,
     pub length: f64,
-    /// Where the tip meets the body.
+    /// Where the tip meets the pillar.
     pub upper_diameter: f64,
     /// Degrees from straight down (0: vertical, 90: horizontal): the tip follows the surface
     /// normal, turned towards straight down until it leans no further. Kept by branches too: a
@@ -152,27 +152,27 @@ pub struct Tip {
     pub max_angle: f64,
     /// Degrees from the surface normal: a tip meeting the surface more obliquely holds poorly.
     pub max_normal_angle: f64,
-    /// The gap the top of the body keeps from every model, for one body clearance radius below
-    /// the head: a head beside a lip can start its body there and still keep `body.clearance`
+    /// The gap the top of the pillar keeps from every model, for one pillar clearance radius below
+    /// the head: a head beside a lip can start its pillar there and still keep `pillar.clearance`
     /// further down.
     pub clearance: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-pub struct Body {
-    pub shape: BodyShape,
+pub struct Pillar {
+    pub shape: PillarShape,
     pub diameter: f64,
     /// Degrees from vertical.
     pub max_angle: f64,
-    /// The gap the body and base keep from every model; only the tip touches one.
+    /// The gap the pillar and base keep from every model; only the tip touches one.
     pub clearance: f64,
     /// Sides of a prism, facets of a cylinder.
     pub segments: u32,
 }
 
-/// A cone under the body, from `diameter` on the raft (or the plate) to the body's at `height`.
+/// A cone under the pillar, from `diameter` on the raft (or the plate) to the pillar's at `height`.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-pub struct Base {
+pub struct PillarBase {
     pub diameter: f64,
     pub height: f64,
 }
@@ -229,8 +229,8 @@ impl Raft {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct SupportPreset {
     pub tip: Tip,
-    pub body: Body,
-    pub base: Base,
+    pub pillar: Pillar,
+    pub pillar_base: PillarBase,
     pub raft: Raft,
 }
 
@@ -238,17 +238,17 @@ pub struct SupportPreset {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct PresetSizes {
     pub tip: Tip,
-    pub body: Body,
-    pub base: Base,
+    pub pillar: Pillar,
+    pub pillar_base: PillarBase,
 }
 
 impl SupportPreset {
     pub fn sizes(&self) -> PresetSizes {
-        PresetSizes { tip: self.tip, body: self.body, base: self.base }
+        PresetSizes { tip: self.tip, pillar: self.pillar, pillar_base: self.pillar_base }
     }
 
     fn on(sizes: PresetSizes, raft: Raft) -> SupportPreset {
-        SupportPreset { tip: sizes.tip, body: sizes.body, base: sizes.base, raft }
+        SupportPreset { tip: sizes.tip, pillar: sizes.pillar, pillar_base: sizes.pillar_base, raft }
     }
 
     /// Where the bases stand: on the raft, or on the plate without one.
@@ -258,12 +258,12 @@ impl SupportPreset {
 
     /// The top of the bases' cones.
     pub fn base_top(&self) -> f64 {
-        self.foot_z() + self.base.height
+        self.foot_z() + self.pillar_base.height
     }
 }
 
 /// The groups of a preset, as named in parameters and stored settings.
-pub const GROUPS: [&str; 4] = ["tip", "body", "base", "raft"];
+pub const GROUPS: [&str; 4] = ["tip", "pillar", "pillar_base", "raft"];
 
 /// Every number's group, key and accepted range: beyond them a value is a typo, not an intent.
 const NUMBERS: &[(&str, &str, f64, f64)] = &[
@@ -274,11 +274,11 @@ const NUMBERS: &[(&str, &str, f64, f64)] = &[
     ("tip", "max_angle", 0.0, 90.0),
     ("tip", "max_normal_angle", 0.0, 90.0),
     ("tip", "clearance", 0.0, 5.0),
-    ("body", "diameter", 0.2, 10.0),
-    ("body", "max_angle", 0.0, 80.0),
-    ("body", "clearance", 0.0, 5.0),
-    ("base", "diameter", 0.5, 30.0),
-    ("base", "height", 0.1, 5.0),
+    ("pillar", "diameter", 0.2, 10.0),
+    ("pillar", "max_angle", 0.0, 80.0),
+    ("pillar", "clearance", 0.0, 5.0),
+    ("pillar_base", "diameter", 0.5, 30.0),
+    ("pillar_base", "height", 0.1, 5.0),
     ("raft", "thickness", 0.1, 5.0),
     ("raft", "margin", 0.0, 20.0),
     ("raft", "merge_distance", 0.0, 50.0),
@@ -311,11 +311,11 @@ impl SupportPreset {
             ("tip", "max_angle") => &mut self.tip.max_angle,
             ("tip", "max_normal_angle") => &mut self.tip.max_normal_angle,
             ("tip", "clearance") => &mut self.tip.clearance,
-            ("body", "diameter") => &mut self.body.diameter,
-            ("body", "max_angle") => &mut self.body.max_angle,
-            ("body", "clearance") => &mut self.body.clearance,
-            ("base", "diameter") => &mut self.base.diameter,
-            ("base", "height") => &mut self.base.height,
+            ("pillar", "diameter") => &mut self.pillar.diameter,
+            ("pillar", "max_angle") => &mut self.pillar.max_angle,
+            ("pillar", "clearance") => &mut self.pillar.clearance,
+            ("pillar_base", "diameter") => &mut self.pillar_base.diameter,
+            ("pillar_base", "height") => &mut self.pillar_base.height,
             ("raft", "thickness") => &mut self.raft.thickness,
             ("raft", "margin") => &mut self.raft.margin,
             ("raft", "merge_distance") => &mut self.raft.merge_distance,
@@ -337,15 +337,15 @@ impl SupportPreset {
                     _ => return Err(bad("\"cone\" or \"sphere\"")),
                 }
             }
-            ("body", "shape") => {
-                self.body.shape = match v.as_str() {
-                    Some("cylinder") => BodyShape::Cylinder,
-                    Some("prism") => BodyShape::Prism,
+            ("pillar", "shape") => {
+                self.pillar.shape = match v.as_str() {
+                    Some("cylinder") => PillarShape::Cylinder,
+                    Some("prism") => PillarShape::Prism,
                     _ => return Err(bad("\"cylinder\" or \"prism\"")),
                 }
             }
-            ("body", "segments") => {
-                self.body.segments = v
+            ("pillar", "segments") => {
+                self.pillar.segments = v
                     .as_u64()
                     .and_then(|n| u32::try_from(n).ok())
                     .filter(|n| SEGMENTS.contains(n))
@@ -376,18 +376,18 @@ impl SupportPreset {
                 return Err(format!("`{group}.{key}` must be a number from {lo} to {hi}"));
             }
         }
-        if !SEGMENTS.contains(&self.body.segments) {
-            return Err(format!("`body.segments` must be from {} to {}", SEGMENTS.start(), SEGMENTS.end()));
+        if !SEGMENTS.contains(&self.pillar.segments) {
+            return Err(format!("`pillar.segments` must be from {} to {}", SEGMENTS.start(), SEGMENTS.end()));
         }
-        let (tip, body, base) = (&self.tip, &self.body, &self.base);
+        let (tip, pillar, base) = (&self.tip, &self.pillar, &self.pillar_base);
         if tip.contact_diameter > tip.upper_diameter {
             return Err("the contact diameter must not exceed the tip's upper diameter".into());
         }
-        if tip.upper_diameter > body.diameter {
-            return Err("the tip's upper diameter must not exceed the body diameter".into());
+        if tip.upper_diameter > pillar.diameter {
+            return Err("the tip's upper diameter must not exceed the pillar diameter".into());
         }
-        if body.diameter > base.diameter {
-            return Err("the body diameter must not exceed the base diameter".into());
+        if pillar.diameter > base.diameter {
+            return Err("the pillar diameter must not exceed the pillar base diameter".into());
         }
         if tip.penetration > tip.length {
             return Err("the penetration must not exceed the tip length".into());
@@ -418,9 +418,9 @@ impl SupportPreset {
                 Some(_) => problems.push(format!("{}.{group}", id.id())),
             }
         }
-        // Stored before the tip had a clearance of its own: the body's applied up to the head.
+        // Stored before the tip had a clearance of its own: the pillar's applied up to the head.
         if o.get("tip").and_then(|t| t.get("clearance")).is_none() {
-            p.tip.clearance = p.body.clearance;
+            p.tip.clearance = p.pillar.clearance;
         }
         // Stored before the tip had a limit from the normal: none held but leaving the surface.
         if o.get("tip").and_then(|t| t.get("max_normal_angle")).is_none() {
@@ -510,19 +510,19 @@ impl SupportSettings {
 
     /// Of `ids`, the preset whose `key` is largest; the one in use when there is none. What a
     /// thing shared by supports of several presets is sized by: a raft by their widest base, a
-    /// brace by its thicker body.
+    /// brace by its thicker pillar.
     fn widest(&self, ids: impl IntoIterator<Item = PresetId>, key: fn(&SupportPreset) -> f64) -> SupportPreset {
         ids.into_iter().map(|id| self.preset(id)).max_by(|a, b| key(a).total_cmp(&key(b))).unwrap_or_else(|| self.current())
     }
 
     /// What a raft under supports following `ids` is sized by: their widest base.
     pub fn raft_preset(&self, ids: impl IntoIterator<Item = PresetId>) -> SupportPreset {
-        self.widest(ids, |p| p.base.diameter)
+        self.widest(ids, |p| p.pillar_base.diameter)
     }
 
-    /// What a brace between supports following `a` and `b` is sized by: the thicker body.
+    /// What a brace between supports following `a` and `b` is sized by: the thicker pillar.
     pub fn brace_preset(&self, a: PresetId, b: PresetId) -> SupportPreset {
-        self.widest([a, b], |p| p.body.diameter)
+        self.widest([a, b], |p| p.pillar.diameter)
     }
 
     /// Everything but which preset is in use: what supports already placed are built from.
@@ -538,8 +538,8 @@ impl SupportSettings {
         Ok(())
     }
 
-    /// Merge `support.configure`'s parameters: `preset?`, `active?` and partial `tip?`, `body?`,
-    /// `base?`, `raft?`. All or nothing: the result is validated as a whole before it replaces
+    /// Merge `support.configure`'s parameters: `preset?`, `active?` and partial `tip?`, `pillar?`,
+    /// `pillar_base?`, `raft?`. All or nothing: the result is validated as a whole before it replaces
     /// these settings. `preset` defaults to the active preset (the new one when `active` is given).
     pub(crate) fn configure(&mut self, p: &Value) -> Result<()> {
         let empty = serde_json::Map::new();

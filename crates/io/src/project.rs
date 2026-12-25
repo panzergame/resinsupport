@@ -157,7 +157,7 @@ pub struct ProjectBrace {
     pub pattern: BracePattern,
     /// Degrees from horizontal.
     pub angle: f64,
-    /// Of the body's diameter.
+    /// Of the pillar's diameter.
     pub diameter_ratio: f64,
     /// Millimetres.
     pub head_gap: f64,
@@ -388,7 +388,7 @@ fn check_support(s: &ProjectSupport, index: usize, models: usize) -> Result<(), 
 fn check_brace(b: &ProjectBrace, supports: &[ProjectSupport]) -> Result<(), IoError> {
     let root = |i: usize| supports.get(i).is_some_and(|s| s.parent.is_none());
     if b.a == b.b || !root(b.a) || !root(b.b) {
-        return Err(invalid(format!("a brace joins supports {} and {}, which are not two supports with bodies", b.a, b.b)));
+        return Err(invalid(format!("a brace joins supports {} and {}, which are not two supports with pillars", b.a, b.b)));
     }
     if ![b.angle, b.diameter_ratio, b.head_gap, b.foot_gap].iter().all(|v| v.is_finite()) {
         return Err(invalid("a brace has a non-finite setting"));

@@ -11,8 +11,8 @@ use crate::Scene;
 pub const MAX_LINE_TIPS: usize = 1000;
 /// The spacing a line starts with, in mm.
 pub const DEFAULT_LINE_SPACING: f64 = 2.0;
-/// How many of a line's tips share one new body when its two ends have bodies of their own.
-pub const DEFAULT_TIPS_PER_BODY: usize = 3;
+/// How many of a line's tips share one new pillar when its two ends have pillars of their own.
+pub const DEFAULT_TIPS_PER_PILLAR: usize = 3;
 
 /// One point of a line.
 #[derive(Clone, Copy, Debug, PartialEq)]

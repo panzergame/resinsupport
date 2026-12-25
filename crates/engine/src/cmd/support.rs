@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{ids_param, num_param, select_ids, vec3_param};
 use crate::route::{free_head, tip_fits};
 use crate::session::MAX_EXTENT;
-use crate::support_line::{DEFAULT_TIPS_PER_BODY, MAX_LINE_TIPS, line_points};
+use crate::support_line::{DEFAULT_TIPS_PER_PILLAR, MAX_LINE_TIPS, line_points};
 use crate::support_settings::preset_param;
 use crate::{
     BracePairing, BraceParams, BracePattern, DEFAULT_MAX_DISTANCE, EngineError, MAX_BRACES, MAX_DISTANCE_RANGE, PresetId, Result, Route, Session,
@@ -55,7 +55,7 @@ pub(crate) fn add(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Tips between support `from` and `to` (a support, or a surface where a new support goes first),
 /// both on one model.
-/// Ends sharing one body give it every new tip; otherwise the new tips go in runs of `per_body`
+/// Ends sharing one pillar give it every new tip; otherwise the new tips go in runs of `per_pillar`
 /// along the line, each run's middle tip a new support and the others its branches, so no tip
 /// reaches far sideways to its head. A tip whose way to the head would break its tilt limits
 /// (down from the joint, too far from the normal) is a new support instead. Points that land on
@@ -64,13 +64,13 @@ pub(crate) fn add_line(s: &mut Session, p: &Value) -> Result<Value> {
     let from = p.get("from").and_then(Value::as_u64).ok_or_else(|| EngineError::BadParams("`from` must be a support id".into()))?;
     check_known(s, &[from])?;
     let spacing = num_param(p, "spacing")?.ok_or_else(|| EngineError::BadParams("`spacing` is required".into()))?;
-    let per_body = match p.get("per_body") {
-        None | Some(Value::Null) => DEFAULT_TIPS_PER_BODY,
+    let per_pillar = match p.get("per_pillar") {
+        None | Some(Value::Null) => DEFAULT_TIPS_PER_PILLAR,
         Some(v) => v
             .as_u64()
             .and_then(|n| usize::try_from(n).ok())
             .filter(|n| (1..=MAX_LINE_TIPS).contains(n))
-            .ok_or_else(|| EngineError::BadParams(format!("`per_body` must be a whole number from 1 to {MAX_LINE_TIPS}")))?,
+            .ok_or_else(|| EngineError::BadParams(format!("`per_pillar` must be a whole number from 1 to {MAX_LINE_TIPS}")))?,
     };
     let tip_of = |s: &Session, id: u64| s.scene.supports().iter().find(|t| t.id == id).map(|t| (t.model, (t.tip, t.normal)));
     let (model, a) = tip_of(s, from).ok_or_else(|| EngineError::BadParams(format!("no support {from}")))?;
@@ -94,7 +94,7 @@ pub(crate) fn add_line(s: &mut Session, p: &Value) -> Result<Value> {
         .ok_or_else(|| EngineError::BadParams(format!("`spacing` must be positive and make at most {MAX_LINE_TIPS} tips")))?;
     let mut ids = Vec::new();
     let preset = s.support_settings.active;
-    // A new destination is a body of its own, never `from`'s.
+    // A new destination is a pillar of its own, never `from`'s.
     let to_root = to.as_u64().and_then(|id| s.scene.root_of(id));
     let hits: Vec<(u64, Vec3, Vec3)> = points.iter().filter_map(|q| q.hit).collect();
     let skipped = points.len() - hits.len();
@@ -102,21 +102,21 @@ pub(crate) fn add_line(s: &mut Session, p: &Value) -> Result<Value> {
     let fits = |head: Option<Vec3>, point: Vec3, normal: Vec3, tip: &crate::Tip| head.is_some_and(|h| tip_fits(point, normal, h, tip));
     match s.scene.root_of(from).filter(|r| Some(*r) == to_root) {
         Some(root) => {
-            let body = s.scene.supports().iter().find(|t| t.id == root).map(|t| {
+            let pillar = s.scene.supports().iter().find(|t| t.id == root).map(|t| {
                 let p = s.support_settings.of(t);
                 (support_head(&s.scene, t, &p), p.tip)
             });
-            let (head, root_tip) = body.ok_or_else(|| EngineError::BadParams(format!("no support {root}")))?;
+            let (head, root_tip) = pillar.ok_or_else(|| EngineError::BadParams(format!("no support {root}")))?;
             for &(model, point, normal) in &hits {
                 let parent = fits(head, point, normal, &root_tip).then_some(root);
                 ids.push(s.scene.add_support(model, point, normal, parent, preset)?);
             }
         }
         None => {
-            // A point landing nowhere ends a run: a body must not reach across the gap it marks.
+            // A point landing nowhere ends a run: a pillar must not reach across the gap it marks.
             let stretches = points.split(|q| q.hit.is_none()).map(|stretch| stretch.iter().filter_map(|q| q.hit).collect::<Vec<_>>());
             for stretch in stretches {
-                for run in stretch.chunks(per_body) {
+                for run in stretch.chunks(per_pillar) {
                     let mid = run.len() / 2;
                     let Some(&(model, point, normal)) = run.get(mid) else { continue };
                     // Before its branches, as a parent must be.
@@ -149,7 +149,7 @@ pub(crate) fn move_tip(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Supports `ids` and braces `braces`; with neither, the selected ones of both and, for each
-/// selected part, its whole body: the support and every branch on it. A brace goes with either of
+/// selected part, its whole pillar: the support and every branch on it. A brace goes with either of
 /// its supports.
 pub(crate) fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     let (ids, braces) = (ids_param(p, "support")?, braces_param(p)?);
@@ -163,8 +163,8 @@ pub(crate) fn delete(s: &mut Session, p: &Value) -> Result<Value> {
         (None, None) => {
             let scene = &s.scene;
             let roots: BTreeSet<u64> = scene.selected_parts.iter().filter_map(|(id, _)| scene.root_of(*id)).collect();
-            let bodies = scene.supports().iter().filter(|t| roots.contains(&t.id) || t.parent.is_some_and(|p| roots.contains(&p))).map(|t| t.id);
-            let ids: BTreeSet<u64> = scene.selected.iter().copied().chain(bodies).collect();
+            let pillars = scene.supports().iter().filter(|t| roots.contains(&t.id) || t.parent.is_some_and(|p| roots.contains(&p))).map(|t| t.id);
+            let ids: BTreeSet<u64> = scene.selected.iter().copied().chain(pillars).collect();
             (ids.into_iter().collect(), scene.selected_braces.iter().copied().collect())
         }
         (ids, braces) => (ids.unwrap_or_default(), braces.unwrap_or_default()),
@@ -198,7 +198,7 @@ fn brace_params(p: &Value) -> Result<BraceParams> {
 }
 
 /// The supports a brace command acts on: those given, or the selected ones and those with
-/// selected parts; each as the support whose body it shares.
+/// selected parts; each as the support whose pillar it shares.
 fn brace_roots(s: &Session, p: &Value) -> Result<BTreeSet<u64>> {
     let ids: Vec<u64> = match ids_param(p, "support")? {
         Some(ids) => {
@@ -210,7 +210,7 @@ fn brace_roots(s: &Session, p: &Value) -> Result<BTreeSet<u64>> {
     Ok(ids.into_iter().filter_map(|id| s.scene.root_of(id)).collect())
 }
 
-/// Brace the supports' bodies, paired as `pairing` says, those standing at most `max_distance`
+/// Brace the supports' pillars, paired as `pairing` says, those standing at most `max_distance`
 /// apart, in place of every brace already joining two of them: changing the pairing or a setting
 /// and running it again rebuilds them. A pair with no strut to make (too close, too short, every
 /// strut near a model) is skipped.
@@ -238,7 +238,7 @@ pub(crate) fn add_braces(s: &mut Session, p: &Value) -> Result<Value> {
         .map(|t| (t.id, (route(scene, t, &settings.of(t)), t.preset)))
         .filter(|(_, (r, _))| r.reachable() && r.foot)
         .collect();
-    let feet: Vec<(u64, Vec3)> = routes.iter().filter_map(|(id, (r, _))| r.body.last().map(|f| (*id, *f))).collect();
+    let feet: Vec<(u64, Vec3)> = routes.iter().filter_map(|(id, (r, _))| r.pillar.last().map(|f| (*id, *f))).collect();
     let pairs = brace_pairs(&feet, pairing, max_distance);
     if pairs.len() > MAX_BRACES {
         return Err(EngineError::BadParams(format!("{} braces asked for, at most {MAX_BRACES} at once", pairs.len())));
@@ -259,7 +259,7 @@ pub(crate) fn add_braces(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Each support with the preset it follows and its route under it: `path` runs from the contact through the
 /// tip's upper end to the foot on the plate (a branch's stops at the head it shares), or stops at
-/// the tip when the route has no body. `reachable`: the route reaches the plate, a branch's through its
+/// the tip when the route has no pillar. `reachable`: the route reaches the plate, a branch's through its
 /// parents, as the slicer prints it. `detached`: its tip is off the model ([`crate::Support::detached`]).
 /// The selected joints and segments are those the route still has.
 pub(crate) fn list(s: &mut Session, _: &Value) -> Result<Value> {
@@ -276,12 +276,12 @@ pub(crate) fn list(s: &mut Session, _: &Value) -> Result<Value> {
             if reachable {
                 grounded.insert(t.id);
             }
-            let path: Vec<Vec3> = [r.contact, r.head].into_iter().chain(r.body.iter().skip(1).copied()).collect();
+            let path: Vec<Vec3> = [r.contact, r.head].into_iter().chain(r.pillar.iter().skip(1).copied()).collect();
             let picked = |pick: fn(SupportPart) -> Option<u32>| -> Vec<u32> {
                 s.scene
                     .selected_parts
                     .range((t.id, SupportPart::Joint(0))..=(t.id, SupportPart::Segment(u32::MAX)))
-                    .filter_map(|&(_, part)| part.corners(&r.body).and(pick(part)))
+                    .filter_map(|&(_, part)| part.corners(&r.pillar).and(pick(part)))
                     .collect()
             };
             json!({
@@ -361,7 +361,7 @@ pub(crate) fn place_joints(s: &mut Session, p: &Value) -> Result<Value> {
                     // can then move to where there is one.
                     None => {
                         let r = route(&s.scene, t, &settings.of(t));
-                        match r.body.split_last() {
+                        match r.pillar.split_last() {
                             Some((_, c)) => c.to_vec(),
                             None => vec![r.head],
                         }
@@ -377,7 +377,7 @@ pub(crate) fn place_joints(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Make supports follow preset `preset` (default the one in use): `ids`, or the selected supports
-/// and those with selected parts; each with every support sharing its body. The supports whose
+/// and those with selected parts; each with every support sharing its pillar. The supports whose
 /// preset changed.
 pub(crate) fn assign_preset(s: &mut Session, p: &Value) -> Result<Value> {
     let preset = preset_param(p, "preset")?.unwrap_or(s.support_settings.active);

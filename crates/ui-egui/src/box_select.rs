@@ -137,12 +137,12 @@ pub fn apply(app: &mut ResinApp, proj: &Proj, bx: BoxSel, add: bool) {
 }
 
 /// Is support `s` wholly inside the box (window), or touched by it (crossing)? Its tip and its
-/// body down to the foot; the contact alone until the route is in.
+/// pillar down to the foot; the contact alone until the route is in.
 fn takes_support(app: &ResinApp, bx: &BoxSel, proj: &Proj, s: &Support) -> bool {
     let mut pts = vec![s.tip];
     if let Some(r) = app.routes.route(s.id) {
         pts.push(r.head);
-        pts.extend(r.body.iter().skip(1));
+        pts.extend(r.pillar.iter().skip(1));
     }
     let screen: Option<Vec<Pos2>> = pts.iter().map(|p| proj.to_screen(*p)).collect();
     screen.is_some_and(|s| bx.takes(&s))

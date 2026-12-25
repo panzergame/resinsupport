@@ -1,13 +1,13 @@
-//! Braces: struts between the bodies of two supports, in a zig-zag or crossed in each bay, that
+//! Braces: struts between the pillars of two supports, in a zig-zag or crossed in each bay, that
 //! stiffen tall supports against the peel. A brace stores its two supports and its own settings;
 //! its struts are worked out from the supports' routes each time, never stored, as routes are.
 //! The braced span runs from `foot_gap` above the top of the base cones to `head_gap` below the
-//! lower head, cut into sections at the bodies' corners (knees). Within a section both bodies are
+//! lower head, cut into sections at the pillars' corners (knees). Within a section both pillars are
 //! straight, and its struts rise at `angle` from horizontal as measured in the section's plane,
-//! the one holding the gap and the bodies' direction; made only steeper, so that a whole number
-//! of bays fills each section. A strut that would come within `body.clearance` of a model is
+//! the one holding the gap and the pillars' direction; made only steeper, so that a whole number
+//! of bays fills each section. A strut that would come within `pillar.clearance` of a model is
 //! left out. Editing a braced support (its tip, its joints, its route) removes its braces: the
-//! user makes them again on the new bodies.
+//! user makes them again on the new pillars.
 
 use resin_geom::Vec3;
 
@@ -47,7 +47,7 @@ pub struct BraceParams {
     pub pattern: BracePattern,
     /// Degrees from horizontal: the struts' least slope.
     pub angle: f64,
-    /// The struts' diameter as a fraction of the body's.
+    /// The struts' diameter as a fraction of the pillar's.
     pub diameter_ratio: f64,
     /// Millimetres left free below the lower head.
     pub head_gap: f64,
@@ -93,9 +93,9 @@ pub struct Brace {
     pub params: BraceParams,
 }
 
-/// The point of `body` (head first, going down) at height `z`.
-fn at_height(body: &[Vec3], z: f64) -> Option<Vec3> {
-    body.windows(2).find_map(|w| match w {
+/// The point of `pillar` (head first, going down) at height `z`.
+fn at_height(pillar: &[Vec3], z: f64) -> Option<Vec3> {
+    pillar.windows(2).find_map(|w| match w {
         [p, q] if p.z >= z && z >= q.z => {
             let drop = p.z - q.z;
             Some(if drop > 0.0 { *p + (*q - *p) * ((p.z - z) / drop) } else { *p })
@@ -109,7 +109,7 @@ fn flat_dist(p: Vec3, q: Vec3) -> f64 {
 }
 
 /// The plane a section's struts are measured in: it holds the horizontal gap direction `u` and
-/// the bodies' mean direction, so `up` is the bodies' slope within it. Exact when both segments lie
+/// the pillars' mean direction, so `up` is the pillars' slope within it. Exact when both segments lie
 /// in one plane (parallel or meeting), the nearest fit when they are skew.
 #[derive(Clone, Copy, Debug)]
 struct SectionPlane {
@@ -118,12 +118,12 @@ struct SectionPlane {
 }
 
 impl SectionPlane {
-    /// The plane of a section whose bodies run from `a0` to `a1` and from `b0` to `b1`, upwards.
+    /// The plane of a section whose pillars run from `a0` to `a1` and from `b0` to `b1`, upwards.
     fn of(a0: Vec3, a1: Vec3, b0: Vec3, b1: Vec3) -> Option<SectionPlane> {
         let gap = (b0 + b1 - a0 - a1) * 0.5;
         let u = Vec3::new(gap.x, gap.y, 0.0).normalized()?;
         let along = ((a1 - a0).normalized()? + (b1 - b0).normalized()?).normalized()?;
-        // Bodies leaning along the gap leave the plane vertical, with `along` in it.
+        // Pillars leaning along the gap leave the plane vertical, with `along` in it.
         let up = match u.cross(along).normalized() {
             Some(n) => n.cross(u),
             None => Vec3::Z,
@@ -168,12 +168,12 @@ fn fit_section(
 ) -> Option<(usize, Vec<(Vec3, Vec3)>)> {
     let (a0, a1, b0, b1) = (at_height(a, z0)?, at_height(a, z1)?, at_height(b, z0)?, at_height(b, z1)?);
     let plane = SectionPlane::of(a0, a1, b0, b1)?;
-    // Within a section both bodies are straight, so the gap along `u` is widest at an end.
+    // Within a section both pillars are straight, so the gap along `u` is widest at an end.
     let widest = (b0 - a0).dot(plane.u).abs().max((b1 - a1).dot(plane.u).abs());
     let height = ((a1 - a0).dot(plane.up) + (b1 - b0).dot(plane.up)) / 2.0;
     let estimate = (height / (widest * slope)).floor();
     // Rounding down makes each bay taller: the struts only ever get steeper. A strut is longer
-    // along `u` than the gap at either of its heights where the bodies lean, hence the check.
+    // along `u` than the gap at either of its heights where the pillars lean, hence the check.
     let mut bays = if estimate.is_finite() && estimate > 0.0 { (estimate as usize).min(budget) } else { 0 };
     while bays > 0 {
         let struts = section_struts(a, b, (z0, z1), bays, parity, pattern)?;
@@ -186,14 +186,14 @@ fn fit_section(
 }
 
 /// The struts between routes `a` and `b` under `params`, sized by preset `p`, before any is
-/// left out for a model. The span is cut into sections at the bodies' corners, so both bodies
+/// left out for a model. The span is cut into sections at the pillars' corners, so both pillars
 /// are straight within each; a section's struts are measured in its own plane
 /// ([`SectionPlane`]), and a section too short for one bay joins the one above it (the last,
-/// the one below). None when either route has no body to the plate, the span is too short, or
-/// the bodies come within a body's width of each other.
+/// the one below). None when either route has no pillar to the plate, the span is too short, or
+/// the pillars come within a pillar's width of each other.
 pub fn brace_struts(a: &Route, b: &Route, params: &BraceParams, p: &SupportPreset) -> Vec<(Vec3, Vec3)> {
-    let (Some(ha), Some(hb)) = (a.body.first(), b.body.first()) else { return Vec::new() };
-    if !(a.foot && b.foot && a.body.len() >= 2 && b.body.len() >= 2) || params.validate().is_err() {
+    let (Some(ha), Some(hb)) = (a.pillar.first(), b.pillar.first()) else { return Vec::new() };
+    if !(a.foot && b.foot && a.pillar.len() >= 2 && b.pillar.len() >= 2) || params.validate().is_err() {
         return Vec::new();
     }
     let lo = p.base_top() + params.foot_gap;
@@ -201,19 +201,19 @@ pub fn brace_struts(a: &Route, b: &Route, params: &BraceParams, p: &SupportPrese
     if !(hi - lo > 0.0) {
         return Vec::new();
     }
-    let mut cuts: Vec<f64> = a.body.iter().chain(&b.body).map(|c| c.z).filter(|z| *z > lo && *z < hi).chain([lo, hi]).collect();
+    let mut cuts: Vec<f64> = a.pillar.iter().chain(&b.pillar).map(|c| c.z).filter(|z| *z > lo && *z < hi).chain([lo, hi]).collect();
     cuts.sort_by(f64::total_cmp);
     cuts.dedup_by(|x, y| (*x - *y).abs() < 1e-9);
-    // Between corners both bodies are straight, so they come nearest at a corner or an end.
-    let near = cuts.iter().any(|z| match (at_height(&a.body, *z), at_height(&b.body, *z)) {
-        (Some(pa), Some(pb)) => flat_dist(pa, pb) < p.body.diameter,
+    // Between corners both pillars are straight, so they come nearest at a corner or an end.
+    let near = cuts.iter().any(|z| match (at_height(&a.pillar, *z), at_height(&b.pillar, *z)) {
+        (Some(pa), Some(pb)) => flat_dist(pa, pb) < p.pillar.diameter,
         _ => true,
     });
     if near {
         return Vec::new();
     }
     let slope = params.angle.to_radians().tan();
-    let (a, b, pattern) = (&a.body, &b.body, params.pattern);
+    let (a, b, pattern) = (&a.pillar, &b.pillar, params.pattern);
     // Each made section: its heights, the bays below it (the zig-zag's parity) and its struts.
     let mut sections: Vec<((f64, f64), usize, Vec<(Vec3, Vec3)>)> = Vec::new();
     let mut bays = 0;
@@ -240,7 +240,7 @@ pub fn brace_struts(a: &Route, b: &Route, params: &BraceParams, p: &SupportPrese
 /// that took.
 pub fn clear_struts(scene: &Scene, struts: Vec<(Vec3, Vec3)>, params: &BraceParams, p: &SupportPreset) -> (Vec<(Vec3, Vec3)>, u32) {
     let mut obs = Obstacles::of(scene.models());
-    let r = p.body.diameter * params.diameter_ratio / 2.0 + p.body.clearance;
+    let r = p.pillar.diameter * params.diameter_ratio / 2.0 + p.pillar.clearance;
     let kept = struts.into_iter().filter(|(s, e)| obs.clear(*s, *e, r)).collect();
     (kept, obs.tests)
 }
@@ -250,7 +250,7 @@ pub fn brace_solids(scene: &Scene, ra: &Route, rb: &Route, params: &BraceParams,
     clear_struts(scene, brace_struts(ra, rb, params, p), params, p)
 }
 
-/// The pairs to brace among `points` (a support id and where its body stands on the plate), at
+/// The pairs to brace among `points` (a support id and where its pillar stands on the plate), at
 /// most `max_distance` apart, each pair `(lower id, higher id)`, in a stable order.
 pub fn brace_pairs(points: &[(u64, Vec3)], pairing: BracePairing, max_distance: f64) -> Vec<(u64, u64)> {
     let mut pts: Vec<(u64, Vec3)> = points.to_vec();
@@ -349,7 +349,7 @@ mod tests {
 
     fn column(x: f64, y: f64, head: f64) -> Route {
         let h = Vec3::new(x, y, head);
-        Route { contact: h + Vec3::Z, axis: -Vec3::Z, head: h, body: vec![h, Vec3::new(x, y, 0.0)], foot: true, tests: 0, fault: false }
+        Route { contact: h + Vec3::Z, axis: -Vec3::Z, head: h, pillar: vec![h, Vec3::new(x, y, 0.0)], foot: true, tests: 0, fault: false }
     }
 
     fn slope(s: &(Vec3, Vec3)) -> f64 {
@@ -377,46 +377,47 @@ mod tests {
 
         // A steeper angle, fewer bays.
         assert_eq!(brace_struts(&a, &b, &BraceParams { angle: 70.0, ..params }, &p).len(), 1);
-        // Too short for one bay; too far apart; touching; a branch with no body.
+        // Too short for one bay; too far apart; touching; a branch with no pillar.
         assert!(brace_struts(&column(0.0, 0.0, lo + 4.0), &column(5.0, 0.0, lo + 4.0), &params, &p).is_empty());
         assert!(brace_struts(&a, &column(50.0, 0.0, 30.0), &params, &p).is_empty());
-        assert!(brace_struts(&a, &column(p.body.diameter / 2.0, 0.0, 30.0), &params, &p).is_empty());
+        assert!(brace_struts(&a, &column(p.pillar.diameter / 2.0, 0.0, 30.0), &params, &p).is_empty());
         let mut branch = b.clone();
-        (branch.body, branch.foot) = (vec![b.head], false);
+        (branch.pillar, branch.foot) = (vec![b.head], false);
         assert!(brace_struts(&a, &branch, &params, &p).is_empty());
         // Hostile settings make no struts rather than thousands.
         assert!(brace_struts(&a, &b, &BraceParams { angle: f64::NAN, ..params }, &p).is_empty());
-        assert!(brace_struts(&a, &column(0.0, p.body.diameter, 1e5), &BraceParams { angle: 80.0, ..params }, &p).len() <= MAX_BAYS);
+        assert!(brace_struts(&a, &column(0.0, p.pillar.diameter, 1e5), &BraceParams { angle: 80.0, ..params }, &p).len() <= MAX_BAYS);
     }
 
     #[test]
-    fn struts_follow_a_bent_body() {
+    fn struts_follow_a_bent_pillar() {
         let p = PresetId::Medium.defaults();
         let params = BraceParams::default();
         // `b` leans away from `a` above a knee at 10 mm.
         let a = column(0.0, 0.0, 30.0);
         let knee = Vec3::new(6.0, 0.0, 10.0);
-        let b = Route { body: vec![Vec3::new(12.0, 0.0, 30.0), knee, Vec3::new(6.0, 0.0, 0.0)], ..column(6.0, 0.0, 30.0) };
+        let b = Route { pillar: vec![Vec3::new(12.0, 0.0, 30.0), knee, Vec3::new(6.0, 0.0, 0.0)], ..column(6.0, 0.0, 30.0) };
         let s = brace_struts(&a, &b, &params, &p);
         assert!(!s.is_empty());
         for st in &s {
             assert!(slope(st) >= 45.0 - 1e-9, "{st:?}");
             for end in [st.0, st.1] {
                 let on_a = end.x.abs() < 1e-9;
-                let on_b = at_height(&b.body, end.z).is_some_and(|q| q.dist(end) < 1e-9);
-                assert!(on_a || on_b, "{end:?} on a body");
+                let on_b = at_height(&b.pillar, end.z).is_some_and(|q| q.dist(end) < 1e-9);
+                assert!(on_a || on_b, "{end:?} on a pillar");
             }
         }
         assert!(s.iter().any(|st| (st.0.z - 10.0).abs() < 1e-9 || (st.1.z - 10.0).abs() < 1e-9), "a strut ends at the knee: {s:?}");
     }
 
-    /// Bodies leaning side by side, across the gap: above their knees the struts are measured in
+    /// Pillars leaning side by side, across the gap: above their knees the struts are measured in
     /// the tilted plane of the two leaning segments, below them in the vertical one.
     #[test]
     fn each_section_is_measured_in_its_own_plane() {
         let p = PresetId::Medium.defaults();
         let params = BraceParams::default();
-        let leaning = |x: f64| Route { body: vec![Vec3::new(x, 6.0, 30.0), Vec3::new(x, 0.0, 12.0), Vec3::new(x, 0.0, 0.0)], ..column(x, 0.0, 30.0) };
+        let leaning =
+            |x: f64| Route { pillar: vec![Vec3::new(x, 6.0, 30.0), Vec3::new(x, 0.0, 12.0), Vec3::new(x, 0.0, 0.0)], ..column(x, 0.0, 30.0) };
         let s = brace_struts(&leaning(0.0), &leaning(8.0), &params, &p);
         // Below the knees 10.2 mm for an 8 mm gap: one bay. Above, 16.9 mm up the tilted plane: two.
         assert_eq!(s.len(), 3, "{s:?}");

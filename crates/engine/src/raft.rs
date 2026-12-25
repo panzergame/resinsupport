@@ -14,7 +14,7 @@ const CELL: f64 = 0.25;
 
 /// The feet the raft joins: each route's that ends on the plate on a base.
 pub fn raft_feet<'a>(routes: impl IntoIterator<Item = &'a Route>) -> Vec<Vec3> {
-    routes.into_iter().filter(|r| r.foot).filter_map(|r| r.body.last().copied()).filter(|f| f.is_finite()).collect()
+    routes.into_iter().filter(|r| r.foot).filter_map(|r| r.pillar.last().copied()).filter(|f| f.is_finite()).collect()
 }
 
 /// The raft's heights and edge in `p`.
@@ -25,7 +25,7 @@ fn profile(p: &SupportPreset) -> RaftProfile {
 
 /// The radius of the raft's disc round each foot in `p`.
 fn disc_radius(p: &SupportPreset) -> f64 {
-    p.base.diameter / 2.0 + p.raft.margin
+    p.pillar_base.diameter / 2.0 + p.raft.margin
 }
 
 /// Where each of `labels` (a label and its model's feet, see [`crate::label_sites`]) goes on the
@@ -35,7 +35,7 @@ pub(crate) fn label_layouts(labels: &[(Label, Vec<[f64; 2]>)], p: &SupportPreset
         return Vec::new();
     }
     let profile = profile(p);
-    labels.iter().filter_map(|(label, feet)| LabelLayout::new(label, feet, p.base.diameter / 2.0, &profile)).collect()
+    labels.iter().filter_map(|(label, feet)| LabelLayout::new(label, feet, p.pillar_base.diameter / 2.0, &profile)).collect()
 }
 
 /// The raft under `feet` sized by `p`, widened out to the plates of `labels` (see

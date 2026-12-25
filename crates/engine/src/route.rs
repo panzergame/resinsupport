@@ -1,8 +1,8 @@
 //! A support's path from its tip to the build plate. The support touches a model only at its
-//! tip: the body and the base keep `body.clearance` from every model, and no part of the body
-//! leans more than `body.max_angle` from vertical. Supports may cross each other. The body's
+//! tip: the pillar and the base keep `pillar.clearance` from every model, and no part of the pillar
+//! leans more than `pillar.max_angle` from vertical. Supports may cross each other. The pillar's
 //! first stretch below the head, as long as its clearance radius, keeps `tip.clearance`
-//! instead, so a head beside a lip can still start a body that keeps the full clearance below.
+//! instead, so a head beside a lip can still start a pillar that keeps the full clearance below.
 //!
 //! The idea is the support cone of Vanek, Galicia and Benes, "Clever Support" (SGP 2014): the
 //! places a straight strut from a point may go lie in a cone opening downwards from it, with the
@@ -18,7 +18,7 @@
 //! built from it, and it counts as one that cannot reach the plate until it is moved back.
 //!
 //! A branch ([`Support::parent`]) is a tip alone: straight from its contact to its parent's head,
-//! sharing the parent's body, with no body or joint of its own. A head is known without a route
+//! sharing the parent's pillar, with no pillar or joint of its own. A head is known without a route
 //! ([`support_head`]), so a branch never waits on its parent's.
 
 use resin_geom::{Aabb3, Affine3, Vec3};
@@ -50,25 +50,25 @@ pub struct Route {
     pub contact: Vec3,
     /// The tip's unit axis, from the contact away from the model.
     pub axis: Vec3,
-    /// The tip's upper end, where the body starts.
+    /// The tip's upper end, where the pillar starts.
     pub head: Vec3,
-    /// The body's corners: `head`, the knee where it bends if it does, and its foot on the plate
+    /// The pillar's corners: `head`, the knee where it bends if it does, and its foot on the plate
     /// (Z = 0). Empty when no path reaches the plate, or the tip is detached. A branch's is its
-    /// head alone: it has no body of its own.
-    pub body: Vec<Vec3>,
-    /// The body ends on the plate, on a base: not a branch's.
+    /// head alone: it has no pillar of its own.
+    pub pillar: Vec<Vec3>,
+    /// The pillar ends on the plate, on a base: not a branch's.
     pub foot: bool,
     /// How many clearance tests the search ran: what it cost.
     pub tests: u32,
     /// The user placed the corners, and they break a rule: a tip past its tilt limits, a lean
-    /// past `body.max_angle`, a body that goes up or comes within `body.clearance` of a model, a
+    /// past `pillar.max_angle`, a pillar that goes up or comes within `pillar.clearance` of a model, a
     /// knee in the base. A branch breaking its tip's limits or going through a model.
     pub fault: bool,
 }
 
 impl Route {
     pub fn reachable(&self) -> bool {
-        !self.body.is_empty()
+        !self.pillar.is_empty()
     }
 }
 
@@ -91,33 +91,33 @@ impl<'a> Obstacles<'a> {
     }
 }
 
-/// The clearance a body keeps: `tip.clearance` for its first `length` below the head, which is
-/// as far as the head's own body clearance reaches, and `body.clearance` past it.
+/// The clearance a pillar keeps: `tip.clearance` for its first `length` below the head, which is
+/// as far as the head's own pillar clearance reaches, and `pillar.clearance` past it.
 struct Neck {
     length: f64,
     neck_r: f64,
-    body_r: f64,
+    pillar_r: f64,
 }
 
 impl Neck {
     fn of(p: &SupportPreset) -> Neck {
-        let body_r = p.body.diameter / 2.0 + p.body.clearance;
-        Neck { length: body_r, neck_r: p.body.diameter / 2.0 + p.tip.clearance, body_r }
+        let pillar_r = p.pillar.diameter / 2.0 + p.pillar.clearance;
+        Neck { length: pillar_r, neck_r: p.pillar.diameter / 2.0 + p.tip.clearance, pillar_r }
     }
 
-    /// Whether body segment `a b`, starting `along` down the body from the head, keeps its clearance.
+    /// Whether pillar segment `a b`, starting `along` down the pillar from the head, keeps its clearance.
     fn clear(&self, obs: &mut Obstacles, a: Vec3, b: Vec3, along: f64) -> bool {
         let len = a.dist(b);
         let cut = (self.length - along).min(len);
         // The same radius on both sides of the cut is one capsule: one test, as before the neck.
-        if cut <= 0.0 || self.neck_r == self.body_r {
-            return obs.clear(a, b, self.body_r);
+        if cut <= 0.0 || self.neck_r == self.pillar_r {
+            return obs.clear(a, b, self.pillar_r);
         }
         if cut >= len {
             return obs.clear(a, b, self.neck_r);
         }
         let m = a + (b - a) * (cut / len);
-        obs.clear(a, m, self.neck_r) && obs.clear(m, b, self.body_r)
+        obs.clear(a, m, self.neck_r) && obs.clear(m, b, self.pillar_r)
     }
 }
 
@@ -153,7 +153,7 @@ pub(crate) fn tip_fits(contact: Vec3, normal: Vec3, head: Vec3, tip: &Tip) -> bo
         && axis.dot(-Vec3::Z) >= tip.max_angle.to_radians().cos() - TILT_SLACK
 }
 
-/// Where support `s`'s tip meets its body under preset `p`, as [`route`] puts it: a branch's is
+/// Where support `s`'s tip meets its pillar under preset `p`, as [`route`] puts it: a branch's is
 /// the head of the support at the root of its parents. `None` for a branch whose parent is gone.
 pub fn support_head(scene: &Scene, s: &Support, p: &SupportPreset) -> Option<Vec3> {
     let mut s = s;
@@ -175,7 +175,15 @@ pub fn route(scene: &Scene, s: &Support, p: &SupportPreset) -> Route {
     let models = scene.models();
     if s.detached {
         let axis = tip_axis(s.normal, &p.tip).unwrap_or(s.normal);
-        return Route { contact: s.tip, axis, head: s.tip + axis * p.tip.length, body: Vec::new(), tests: 0, fault: false, foot: s.parent.is_none() };
+        return Route {
+            contact: s.tip,
+            axis,
+            head: s.tip + axis * p.tip.length,
+            pillar: Vec::new(),
+            tests: 0,
+            fault: false,
+            foot: s.parent.is_none(),
+        };
     }
     if s.parent.is_some() {
         return branch(scene, s, p);
@@ -183,7 +191,7 @@ pub fn route(scene: &Scene, s: &Support, p: &SupportPreset) -> Route {
     if let Some(corners) = &s.corners {
         return placed(models, s, corners, p);
     }
-    let mut out = Route { contact: s.tip, axis: s.normal, head: s.tip, body: Vec::new(), tests: 0, fault: false, foot: true };
+    let mut out = Route { contact: s.tip, axis: s.normal, head: s.tip, pillar: Vec::new(), tests: 0, fault: false, foot: true };
     let Some(axis) = tip_axis(s.normal, &p.tip) else { return out };
     let head = s.tip + axis * p.tip.length;
     out.axis = axis;
@@ -194,9 +202,9 @@ pub fn route(scene: &Scene, s: &Support, p: &SupportPreset) -> Route {
     }
     let mut obs = Obstacles { models: models.iter().filter_map(|m| Some((m, m.transform.inverse()?))).collect(), tests: 0 };
     let neck = Neck::of(p);
-    let base_r = p.base.diameter / 2.0 + p.body.clearance;
+    let base_r = p.pillar_base.diameter / 2.0 + p.pillar.clearance;
     let tip_clear = obs.clear(s.tip + axis * (p.tip.length * TIP_FREE), head, TOUCH);
-    // Straight down from `k`, `along` down the body, to the plate, with the base around the foot.
+    // Straight down from `k`, `along` down the pillar, to the plate, with the base around the foot.
     // The base is a short, wide cone; a capsule of its radius ending at its top holds it.
     let drop = |obs: &mut Obstacles, k: Vec3, along: f64| {
         let foot = Vec3::new(k.x, k.y, 0.0);
@@ -208,14 +216,14 @@ pub fn route(scene: &Scene, s: &Support, p: &SupportPreset) -> Route {
         return out;
     }
     if let Some(foot) = drop(&mut obs, head, 0.0) {
-        out.body = vec![head, foot];
+        out.pillar = vec![head, foot];
         out.tests = obs.tests;
         return out;
     }
 
-    let max = p.body.max_angle.to_radians();
-    let polar_steps = (p.body.max_angle / POLAR_STEP).ceil().max(0.0) as u32;
-    let step = p.body.diameter.max(MIN_STEP);
+    let max = p.pillar.max_angle.to_radians();
+    let polar_steps = (p.pillar.max_angle / POLAR_STEP).ceil().max(0.0) as u32;
+    let step = p.pillar.diameter.max(MIN_STEP);
     // (cost, knee, foot)
     let mut best: Option<(f64, Vec3, Vec3)> = None;
     for i in 1..=polar_steps {
@@ -251,20 +259,20 @@ pub fn route(scene: &Scene, s: &Support, p: &SupportPreset) -> Route {
         }
     }
     if let Some((_, knee, foot)) = best {
-        out.body = vec![head, knee, foot];
+        out.pillar = vec![head, knee, foot];
     }
     out.tests = obs.tests;
     out
 }
 
-/// The corners support `s`'s body has, to keep as placed corners: those placed, or its route's
+/// The corners support `s`'s pillar has, to keep as placed corners: those placed, or its route's
 /// but the foot; its head alone when no path reaches the plate.
 pub(crate) fn placed_corners(scene: &Scene, s: &Support, p: &SupportPreset) -> Vec<Vec3> {
     if let Some(c) = &s.corners {
         return c.clone();
     }
     let r = route(scene, s, p);
-    match r.body.split_last() {
+    match r.pillar.split_last() {
         Some((_, c)) if !c.is_empty() => c.to_vec(),
         _ => vec![r.head],
     }
@@ -274,31 +282,31 @@ pub(crate) fn placed_corners(scene: &Scene, s: &Support, p: &SupportPreset) -> V
 /// tip's tilt limits ([`tip_fits`]) or goes through a model. Placed corners are ignored: it has
 /// no joint to place.
 fn branch(scene: &Scene, s: &Support, p: &SupportPreset) -> Route {
-    let mut out = Route { contact: s.tip, axis: s.normal, head: s.tip, body: Vec::new(), tests: 0, fault: false, foot: false };
+    let mut out = Route { contact: s.tip, axis: s.normal, head: s.tip, pillar: Vec::new(), tests: 0, fault: false, foot: false };
     let Some(head) = support_head(scene, s, p) else { return out };
     let Some(axis) = (head - s.tip).normalized() else { return out };
     let mut obs = Obstacles { models: scene.models().iter().filter_map(|m| Some((m, m.transform.inverse()?))).collect(), tests: 0 };
     out.fault = !(tip_fits(s.tip, s.normal, head, &p.tip) && obs.clear(s.tip + axis * (s.tip.dist(head) * TIP_FREE), head, TOUCH));
     out.axis = axis;
     out.head = head;
-    out.body = vec![head];
+    out.pillar = vec![head];
     out.tests = obs.tests;
     out
 }
 
 /// The route through the corners the user placed, checked against the rules the search keeps.
 fn placed(models: &[Model], s: &Support, corners: &[Vec3], p: &SupportPreset) -> Route {
-    let mut out = Route { contact: s.tip, axis: s.normal, head: s.tip, body: Vec::new(), tests: 0, fault: true, foot: true };
+    let mut out = Route { contact: s.tip, axis: s.normal, head: s.tip, pillar: Vec::new(), tests: 0, fault: true, foot: true };
     let (Some(&head), Some(&last)) = (corners.first(), corners.last()) else { return out };
     out.axis = (head - s.tip).normalized().unwrap_or(s.normal);
     out.head = head;
-    out.body = corners.iter().copied().chain(std::iter::once(Vec3::new(last.x, last.y, 0.0))).collect();
+    out.pillar = corners.iter().copied().chain(std::iter::once(Vec3::new(last.x, last.y, 0.0))).collect();
     let mut obs = Obstacles { models: models.iter().filter_map(|m| Some((m, m.transform.inverse()?))).collect(), tests: 0 };
     let neck = Neck::of(p);
-    let base_r = p.base.diameter / 2.0 + p.body.clearance;
+    let base_r = p.pillar_base.diameter / 2.0 + p.pillar.clearance;
     let base_top = p.base_top();
-    let steep = p.body.max_angle.to_radians().cos() - 1e-9;
-    let leans_ok = out.body.windows(2).all(|w| match w {
+    let steep = p.pillar.max_angle.to_radians().cos() - 1e-9;
+    let leans_ok = out.pillar.windows(2).all(|w| match w {
         [a, b] => a.dist(*b) <= TOUCH || (a.z - b.z) >= steep * a.dist(*b),
         _ => true,
     });
@@ -306,7 +314,7 @@ fn placed(models: &[Model], s: &Support, corners: &[Vec3], p: &SupportPreset) ->
     let clear = obs.clear(s.tip + out.axis * (s.tip.dist(head) * TIP_FREE), head, TOUCH)
         && {
             let mut along = 0.0;
-            out.body.windows(2).all(|w| match w {
+            out.pillar.windows(2).all(|w| match w {
                 [a, b] => {
                     let ok = neck.clear(&mut obs, *a, *b, along);
                     along += a.dist(*b);

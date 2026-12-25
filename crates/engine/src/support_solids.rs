@@ -3,7 +3,7 @@
 
 use resin_geom::{ShadedVertex, Vec3, frustum, unit_sphere};
 
-use crate::{BodyShape, ContactShape, Route, SupportPart, SupportPreset};
+use crate::{ContactShape, PillarShape, Route, SupportPart, SupportPreset};
 
 /// One solid of a support.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,14 +31,14 @@ pub enum Primitive {
 pub enum Owner {
     /// The tip and its round contact: what selecting the support lights up.
     Tip,
-    Base,
-    /// A body column or the joint at a bend.
+    PillarBase,
+    /// A pillar column or the joint at a bend.
     Part(SupportPart),
 }
 
 /// Each solid of route `r` sized by `p`, with what it belongs to.
 pub fn support_primitives(r: &Route, p: &SupportPreset, mut f: impl FnMut(Owner, Primitive)) {
-    let sides = p.body.segments;
+    let sides = p.pillar.segments;
     let tip_start = r.contact - r.axis * p.tip.penetration;
     f(
         Owner::Tip,
@@ -55,32 +55,35 @@ pub fn support_primitives(r: &Route, p: &SupportPreset, mut f: impl FnMut(Owner,
     if p.tip.contact_shape == ContactShape::Sphere {
         f(Owner::Tip, Primitive::Sphere { center: r.contact, radius: p.tip.contact_diameter / 2.0 });
     }
-    let radius = p.body.diameter / 2.0;
-    let smooth = p.body.shape == BodyShape::Cylinder;
-    for (w, i) in r.body.windows(2).zip(0u32..) {
+    let radius = p.pillar.diameter / 2.0;
+    let smooth = p.pillar.shape == PillarShape::Cylinder;
+    for (w, i) in r.pillar.windows(2).zip(0u32..) {
         if let [a, b] = w {
             f(Owner::Part(SupportPart::Segment(i)), Primitive::Frustum { a: *a, b: *b, ra: radius, rb: radius, sides, smooth, caps: (false, false) });
         }
     }
     // Every corner but the foot.
-    let corners = r.body.split_last().map(|(_, c)| c).unwrap_or_default();
+    let corners = r.pillar.split_last().map(|(_, c)| c).unwrap_or_default();
     for (c, i) in corners.iter().zip(0u32..) {
         f(Owner::Part(SupportPart::Joint(i)), Primitive::Sphere { center: *c, radius });
     }
-    // On the raft: the body goes on down into it, and the slicer prints their union.
-    if let Some(foot) = r.body.last().filter(|_| r.foot) {
+    // On the raft: the pillar goes on down into it, and the slicer prints their union.
+    if let Some(foot) = r.pillar.last().filter(|_| r.foot) {
         let (bottom, top) = (*foot + Vec3::Z * p.foot_z(), *foot + Vec3::Z * p.base_top());
-        f(Owner::Base, Primitive::Frustum { a: bottom, b: top, ra: p.base.diameter / 2.0, rb: radius, sides, smooth, caps: (true, false) });
+        f(
+            Owner::PillarBase,
+            Primitive::Frustum { a: bottom, b: top, ra: p.pillar_base.diameter / 2.0, rb: radius, sides, smooth, caps: (true, false) },
+        );
     }
 }
 
-/// A brace's struts, `ratio` of the body's diameter, as `p` shapes the body. Their ends lie on
-/// the bodies' axes, inside the columns, so they are left open on screen.
+/// A brace's struts, `ratio` of the pillar's diameter, as `p` shapes the pillar. Their ends lie on
+/// the pillars' axes, inside the columns, so they are left open on screen.
 pub fn strut_primitives(struts: &[(Vec3, Vec3)], ratio: f64, p: &SupportPreset, mut f: impl FnMut(Primitive)) {
-    let r = p.body.diameter * ratio / 2.0;
-    let smooth = p.body.shape == BodyShape::Cylinder;
+    let r = p.pillar.diameter * ratio / 2.0;
+    let smooth = p.pillar.shape == PillarShape::Cylinder;
     for &(a, b) in struts {
-        f(Primitive::Frustum { a, b, ra: r, rb: r, sides: p.body.segments, smooth, caps: (false, false) });
+        f(Primitive::Frustum { a, b, ra: r, rb: r, sides: p.pillar.segments, smooth, caps: (false, false) });
     }
 }
 
@@ -144,7 +147,7 @@ mod tests {
             contact: Vec3::new(0.0, 0.0, 10.0),
             axis: -Vec3::Z,
             head: Vec3::new(0.0, 0.0, 8.0),
-            body: vec![Vec3::new(0.0, 0.0, 8.0), Vec3::new(2.0, 0.0, 5.0), Vec3::new(2.0, 0.0, 0.0)],
+            pillar: vec![Vec3::new(0.0, 0.0, 8.0), Vec3::new(2.0, 0.0, 5.0), Vec3::new(2.0, 0.0, 0.0)],
             tests: 0,
             fault: false,
             foot: true,
@@ -154,23 +157,23 @@ mod tests {
         support_primitives(&r, &p, |part, _| parts.push(part));
         assert!(parts.contains(&Owner::Part(SupportPart::Segment(1))) && parts.contains(&Owner::Part(SupportPart::Joint(1))));
         assert!(!parts.contains(&Owner::Part(SupportPart::Joint(2))), "the foot has no joint");
-        assert!(parts.contains(&Owner::Tip) && parts.contains(&Owner::Base));
+        assert!(parts.contains(&Owner::Tip) && parts.contains(&Owner::PillarBase));
         let mut t = Vec::new();
         SupportTessellator::default().triangles(&r, &p, &mut t);
         let mesh = Mesh::new(t);
         assert!(mesh.signed_volume() > 0.0, "wound outwards");
-        assert!(mesh.bounds().min.z.abs() < 1e-6, "the body reaches the plate");
+        assert!(mesh.bounds().min.z.abs() < 1e-6, "the pillar reaches the plate");
         let mut base = None;
         support_primitives(&r, &p, |part, prim| {
-            if let (Owner::Base, Primitive::Frustum { a, b, .. }) = (part, prim) {
+            if let (Owner::PillarBase, Primitive::Frustum { a, b, .. }) = (part, prim) {
                 base = Some((a.z, b.z));
             }
         });
-        assert_eq!(base, Some((p.raft.thickness, p.raft.thickness + p.base.height)), "the base stands on the raft");
+        assert_eq!(base, Some((p.raft.thickness, p.raft.thickness + p.pillar_base.height)), "the base stands on the raft");
         let mut bare = p;
         bare.raft.enabled = false;
         support_primitives(&r, &bare, |part, prim| {
-            if let (Owner::Base, Primitive::Frustum { a, .. }) = (part, prim) {
+            if let (Owner::PillarBase, Primitive::Frustum { a, .. }) = (part, prim) {
                 assert_eq!(a.z, 0.0, "and on the plate without one");
             }
         });

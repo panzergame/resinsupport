@@ -20,8 +20,8 @@ use resin_engine::{
     raft_feet, raft_triangles, route, strut_primitives, support_primitives,
 };
 
-/// How far round a joint a press picks it, as a multiple of the body's radius: the joint is drawn
-/// no wider than the body, and a press must not need to land on its sliver beside the columns.
+/// How far round a joint a press picks it, as a multiple of the pillar's radius: the joint is drawn
+/// no wider than the pillar, and a press must not need to land on its sliver beside the columns.
 const JOINT_PICK_SCALE: f64 = 1.5;
 
 /// The raft's faces shade smooth within this angle of each other: its edges are at least 30°
@@ -85,7 +85,7 @@ impl Look {
     }
 }
 
-/// A joint's handle: a sphere the body's width, drawn over everything in Support edition while
+/// A joint's handle: a sphere the pillar's width, drawn over everything in Support edition while
 /// it is selected.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Handle {
@@ -120,7 +120,7 @@ pub struct SupportMesh {
     pub vertices: Vec<ShadedVertex>,
     /// Per [`Look`], the range of `vertices` drawn in it.
     pub ranges: [Range<u32>; 3],
-    /// Per [`Look`], the start of its range holding the tips: the rest, bodies, bases and braces,
+    /// Per [`Look`], the start of its range holding the tips: the rest, pillars, bases and braces,
     /// fades when the view looks up at them.
     pub tips: [Range<u32>; 3],
     /// `vertices` cut by look, tips or not, and model: in order, together `ranges`.
@@ -151,9 +151,9 @@ type MeshKey = (u64, u64, SupportSettings, Lit, Option<u64>);
 struct Lit {
     /// Models whose raft is lit.
     models: BTreeSet<u64>,
-    /// Supports whose tip alone is lit: a body may be shared with other tips.
+    /// Supports whose tip alone is lit: a pillar may be shared with other tips.
     tips: BTreeSet<u64>,
-    /// Supports lit whole: tip, body and base.
+    /// Supports lit whole: tip, pillar and base.
     wholes: BTreeSet<u64>,
     parts: BTreeSet<(u64, SupportPart)>,
     braces: BTreeSet<u64>,
@@ -307,7 +307,7 @@ impl RouteCache {
                 let preset = settings.raft_preset(routes.iter().map(|(_, p)| *p));
                 let sites = label_sites(scene, routes.iter().map(|(r, _)| (m, *r)));
                 let bits = feet.iter().map(|f| [f.x.to_bits(), f.y.to_bits()]).collect();
-                Some((m, ((preset.raft, preset.base.diameter.to_bits(), bits, sites), preset, feet)))
+                Some((m, ((preset.raft, preset.pillar_base.diameter.to_bits(), bits, sites), preset, feet)))
             })
             .collect()
     }
@@ -366,7 +366,7 @@ impl RouteCache {
                     (m, BuiltRaft { vertices, mesh, index })
                 })
                 .collect();
-            // The receiver is gone when newer rafts replaced these: nobody wants them.
+            // The receiver is gone when newer rafts replaced these: nopillar wants them.
             let _ = tx.send(built);
         };
         #[cfg(not(target_arch = "wasm32"))]
@@ -494,7 +494,7 @@ impl RouteCache {
             let look = |part: SupportPart| if lit.parts.contains(&(s.id, part)) { Look::Selected } else { whole };
             let preset = settings.of(s);
             solids(r, &preset, tip, whole, look, groups.entry([s.model; 2]).or_default());
-            let radius = (preset.body.diameter / 2.0) as f32;
+            let radius = (preset.pillar.diameter / 2.0) as f32;
             for (i, c) in joints(r) {
                 handles.push(Handle { center: c, radius, selected: look(SupportPart::Joint(i)) == Look::Selected, model: s.model });
             }
@@ -510,14 +510,14 @@ impl RouteCache {
             let Some(g) = groups.entry([ma.min(mb), ma.max(mb)]).or_default().get_mut(look.index()) else { continue };
             strut_primitives(struts, b.params.diameter_ratio, &preset, |prim| {
                 if let Primitive::Frustum { a, b, ra, rb, sides, smooth, caps } = prim {
-                    frustum(a, b, ra, rb, sides, smooth, caps, &mut g.body);
+                    frustum(a, b, ra, rb, sides, smooth, caps, &mut g.pillar);
                 }
             });
         }
         for (m, (_, raft)) in &self.raft {
             let look = if lit.models.contains(m) { Look::Selected } else { Look::Plain };
             if let Some(g) = groups.entry([*m; 2]).or_default().get_mut(look.index()) {
-                g.body.extend(raft.vertices.iter());
+                g.pillar.extend(raft.vertices.iter());
             }
         }
         let mut out = SupportMesh { handles, ..Default::default() };
@@ -528,7 +528,7 @@ impl RouteCache {
                 for (models, owned) in &mut groups {
                     let Some(g) = owned.get_mut(look.index()) else { continue };
                     let from = out.vertices.len() as u32;
-                    out.vertices.append(if tip { &mut g.tip } else { &mut g.body });
+                    out.vertices.append(if tip { &mut g.tip } else { &mut g.pillar });
                     let to = out.vertices.len() as u32;
                     if to > from {
                         out.runs.push(Run { look, tip, models: *models, range: from..to });
@@ -559,7 +559,7 @@ impl RouteCache {
     pub fn joint_hit(&self, scene: &Scene, settings: &SupportSettings, origin: Vec3, dir: Vec3) -> Option<(u64, u32, f64)> {
         self.routed(scene)
             .flat_map(|(s, r)| {
-                let (id, radius) = (s.id, settings.of(s).body.diameter / 2.0 * JOINT_PICK_SCALE);
+                let (id, radius) = (s.id, settings.of(s).pillar.diameter / 2.0 * JOINT_PICK_SCALE);
                 joints(r)
                     .filter(move |(i, _)| scene.selected_parts.contains(&(id, SupportPart::Joint(*i))))
                     .filter_map(move |(i, c)| ray_sphere(origin, dir, c, radius).map(|t| (id, i, t)))
@@ -568,27 +568,27 @@ impl RouteCache {
     }
 
     /// The nearest support solid along the ray: its support, the piece and the distance. The
-    /// tip stands for the whole support, the base for the segment above it. Without `bodies`,
+    /// tip stands for the whole support, the base for the segment above it. Without `pillars`,
     /// the tips alone.
-    pub fn piece_hit(&self, scene: &Scene, settings: &SupportSettings, origin: Vec3, dir: Vec3, bodies: bool) -> Option<(u64, Piece, f64)> {
+    pub fn piece_hit(&self, scene: &Scene, settings: &SupportSettings, origin: Vec3, dir: Vec3, pillars: bool) -> Option<(u64, Piece, f64)> {
         self.routed(scene)
             .flat_map(|(s, r)| {
                 let (id, preset) = (s.id, settings.of(s));
-                let body = preset.body.diameter / 2.0;
+                let pillar = preset.pillar.diameter / 2.0;
                 let tip = preset.tip.upper_diameter.max(preset.tip.contact_diameter) / 2.0;
-                let base = preset.base.diameter / 2.0;
-                let foot = r.body.last().filter(|_| r.foot && bodies).map(|&f| (f + Vec3::Z * preset.foot_z(), f + Vec3::Z * preset.base_top()));
+                let base = preset.pillar_base.diameter / 2.0;
+                let foot = r.pillar.last().filter(|_| r.foot && pillars).map(|&f| (f + Vec3::Z * preset.foot_z(), f + Vec3::Z * preset.base_top()));
                 let bottom = bottom_segment(r).map_or(Piece::Whole, Piece::Segment);
                 let whole = std::iter::once((r.contact, r.head, tip, Piece::Whole)).chain(foot.map(|(a, b)| (a, b, base, bottom)));
                 let whole = whole.filter_map(move |(a, b, rad, piece)| ray_capsule(origin, dir, a, b, rad).map(|t| (id, piece, t)));
-                let segments = r.body.windows(2).zip(0u32..).filter(move |_| bodies).filter_map(move |(w, i)| match w {
-                    [a, b] => ray_capsule(origin, dir, *a, *b, body).map(|t| (id, Piece::Segment(i), t)),
+                let segments = r.pillar.windows(2).zip(0u32..).filter(move |_| pillars).filter_map(move |(w, i)| match w {
+                    [a, b] => ray_capsule(origin, dir, *a, *b, pillar).map(|t| (id, Piece::Segment(i), t)),
                     _ => None,
                 });
                 // First, so a joint wins a tie with the column ending in it.
                 let joints = joints(r)
-                    .filter(move |_| bodies)
-                    .filter_map(move |(i, c)| ray_sphere(origin, dir, c, body * JOINT_PICK_SCALE).map(|t| (id, Piece::Joint(i), t)));
+                    .filter(move |_| pillars)
+                    .filter_map(move |(i, c)| ray_sphere(origin, dir, c, pillar * JOINT_PICK_SCALE).map(|t| (id, Piece::Joint(i), t)));
                 joints.chain(whole).chain(segments)
             })
             .min_by(|a, b| a.2.total_cmp(&b.2))
@@ -604,7 +604,7 @@ impl RouteCache {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
-    /// The nearest brace strut along the ray: its brace and the distance. Picked a body's width
+    /// The nearest brace strut along the ray: its brace and the distance. Picked a pillar's width
     /// at least, so a thin strut is no harder to hit than a column.
     pub fn brace_hit(&self, scene: &Scene, settings: &SupportSettings, origin: Vec3, dir: Vec3) -> Option<(u64, f64)> {
         self.brace_hits(scene, settings, origin, dir).min_by(|a, b| a.1.total_cmp(&b.1))
@@ -614,8 +614,8 @@ impl RouteCache {
     pub fn brace_hits<'a>(&'a self, scene: &'a Scene, settings: &SupportSettings, origin: Vec3, dir: Vec3) -> impl Iterator<Item = (u64, f64)> + 'a {
         let settings = *settings;
         scene.braces().iter().filter(|b| scene.shows_support(b.a) && scene.shows_support(b.b)).filter_map(move |b| {
-            let body = brace_preset(scene, &settings, b.a, b.b)?.body.diameter;
-            let r = (body * b.params.diameter_ratio).max(body) / 2.0;
+            let pillar = brace_preset(scene, &settings, b.a, b.b)?.pillar.diameter;
+            let r = (pillar * b.params.diameter_ratio).max(pillar) / 2.0;
             let struts = &self.braces.get(&b.id)?.0;
             struts.iter().filter_map(|(p, q)| ray_capsule(origin, dir, *p, *q, r)).min_by(f64::total_cmp).map(|t| (b.id, t))
         })
@@ -634,28 +634,28 @@ pub fn brace_preset(scene: &Scene, settings: &SupportSettings, a: u64, b: u64) -
     Some(settings.brace_preset(preset(a)?, preset(b)?))
 }
 
-/// A route's joints, numbered as [`SupportPart::Joint`]: every corner of the body but the foot,
-/// so there is always one where the tip meets the body. None when no path reaches the plate.
+/// A route's joints, numbered as [`SupportPart::Joint`]: every corner of the pillar but the foot,
+/// so there is always one where the tip meets the pillar. None when no path reaches the plate.
 fn joints(r: &Route) -> impl Iterator<Item = (u32, Vec3)> + '_ {
-    r.body.split_last().map(|(_, corners)| corners).unwrap_or_default().iter().zip(0u32..).map(|(&c, i)| (i, c))
+    r.pillar.split_last().map(|(_, corners)| corners).unwrap_or_default().iter().zip(0u32..).map(|(&c, i)| (i, c))
 }
 
 /// The segment ending on the foot, which the base belongs to: picked and selected with it, as
 /// moving that segment carries the base along. None for a route with no segment.
 fn bottom_segment(r: &Route) -> Option<u32> {
-    r.body.len().checked_sub(2).and_then(|i| u32::try_from(i).ok())
+    r.pillar.len().checked_sub(2).and_then(|i| u32::try_from(i).ok())
 }
 
 /// One look's solids while the mesh is built.
 #[derive(Default)]
 struct Group {
     tip: Vec<ShadedVertex>,
-    body: Vec<ShadedVertex>,
+    pillar: Vec<ShadedVertex>,
     joints: Vec<(Vec3, f32, Look, bool)>,
 }
 
 /// One support's solids ([`support_primitives`]), each into the group of its look: the tip and
-/// its round contact in `tip` (none: left out), the body's columns and the joint at each bend
+/// its round contact in `tip` (none: left out), the pillar's columns and the joint at each bend
 /// in `look` of their part, the base in that of the segment above it.
 fn solids(r: &Route, p: &SupportPreset, tip: Option<Look>, whole: Look, look: impl Fn(SupportPart) -> Look, groups: &mut [Group; 3]) {
     support_primitives(r, p, |owner, prim| {
@@ -664,14 +664,14 @@ fn solids(r: &Route, p: &SupportPreset, tip: Option<Look>, whole: Look, look: im
                 Some(l) => l,
                 None => return,
             },
-            Owner::Base => bottom_segment(r).map_or(whole, |i| look(SupportPart::Segment(i))),
+            Owner::PillarBase => bottom_segment(r).map_or(whole, |i| look(SupportPart::Segment(i))),
             Owner::Part(part) => look(part),
         };
         let Some(g) = groups.get_mut(l.index()) else { return };
         let is_tip = owner == Owner::Tip;
         match prim {
             Primitive::Frustum { a, b, ra, rb, sides, smooth, caps } => {
-                frustum(a, b, ra, rb, sides, smooth, caps, if is_tip { &mut g.tip } else { &mut g.body })
+                frustum(a, b, ra, rb, sides, smooth, caps, if is_tip { &mut g.tip } else { &mut g.pillar })
             }
             Primitive::Sphere { center, radius } => g.joints.push((center, radius as f32, l, is_tip)),
         }
@@ -801,8 +801,8 @@ mod tests {
         let runs = |models: [u64; 2]| mesh.runs.iter().filter(move |r| r.models == models);
         assert!(runs([a, a]).count() > 0 && runs([a, a]).all(|r| r.look == Look::Selected));
         assert!(runs([b, b]).count() > 0 && runs([b, b]).all(|r| r.look != Look::Selected));
-        let lit_bodies: usize = mesh.runs.iter().filter(|r| r.models == [a, a] && !r.tip).map(|r| r.range.len()).sum();
-        assert!(lit_bodies > raft_a, "the raft is among the lit bodies, with the support's");
+        let lit_pillars: usize = mesh.runs.iter().filter(|r| r.models == [a, a] && !r.tip).map(|r| r.range.len()).sum();
+        assert!(lit_pillars > raft_a, "the raft is among the lit pillars, with the support's");
         for selection in [Selection::None, Selection::Supports] {
             let mesh = cache.mesh(&s.scene, &preset, selection, None);
             assert!(mesh.runs.iter().all(|r| r.look != Look::Selected), "{selection:?}: nothing lit");
@@ -819,10 +819,10 @@ mod tests {
         let mut cache = RouteCache::default();
         while cache.update(&s.scene, &preset) {}
         cache.wait_raft();
-        let foot = cache.route(s.scene.supports()[0].id).and_then(|r| r.body.last().copied()).unwrap();
+        let foot = cache.route(s.scene.supports()[0].id).and_then(|r| r.pillar.last().copied()).unwrap();
         let down = Vec3::new(0.0, 0.0, -1.0);
         // Beside the base, on the raft's margin: no support there.
-        let o = Vec3::new(foot.x + preset.current().base.diameter / 2.0 + preset.raft.margin / 2.0, foot.y, 50.0);
+        let o = Vec3::new(foot.x + preset.current().pillar_base.diameter / 2.0 + preset.raft.margin / 2.0, foot.y, 50.0);
         assert!(cache.piece_hit(&s.scene, &preset, o, down, true).is_none());
         let (id, t) = cache.raft_hit(&s.scene, o, down).unwrap();
         assert!(id == m && t > 50.0 - preset.raft.thickness - preset.raft.rim_height - 1e-6 && t <= 50.0, "{t}");
@@ -861,7 +861,7 @@ mod tests {
         let mesh = cache.mesh(&s.scene, &preset, Selection::Supports, None);
         assert!(!mesh.vertices.is_empty() && mesh.ranges[1].is_empty() && mesh.ranges[2].is_empty());
         assert!(Arc::ptr_eq(&mesh, &cache.mesh(&s.scene, &preset, Selection::Supports, None)), "nothing changed: the same solids");
-        // Selecting one moves its tip alone into the selected range: its body and base stay plain,
+        // Selecting one moves its tip alone into the selected range: its pillar and base stay plain,
         // and its joints get no handle.
         s.execute("support.select", &json!({ "ids": [1] })).unwrap();
         let mesh = cache.mesh(&s.scene, &preset, Selection::Supports, None);
@@ -873,7 +873,7 @@ mod tests {
         });
         assert_eq!(mesh.ranges[1].len(), tip.len());
         assert_eq!(mesh.tips[1], mesh.ranges[1], "the selected range holds a tip alone");
-        assert!(mesh.tips[0].len() < mesh.ranges[0].len() && mesh.tips[0].start == mesh.ranges[0].start, "tips first, then the bodies");
+        assert!(mesh.tips[0].len() < mesh.ranges[0].len() && mesh.tips[0].start == mesh.ranges[0].start, "tips first, then the pillars");
         assert!(mesh.handles.iter().all(|h| !h.selected));
         assert!(mesh.joints.iter().all(|j| j.2 != Look::Selected), "the head's joint stays plain");
         // A selected segment and joint: the segment's column and the base under it move into the
@@ -882,15 +882,17 @@ mod tests {
         let mesh = cache.mesh(&s.scene, &preset, Selection::Supports, None);
         let mut column = Vec::new();
         support_primitives(cache.route(3).unwrap(), &preset.current(), |owner, prim| {
-            if let (Owner::Part(SupportPart::Segment(0)) | Owner::Base, Primitive::Frustum { a, b, ra, rb, sides, smooth, caps }) = (owner, prim) {
+            if let (Owner::Part(SupportPart::Segment(0)) | Owner::PillarBase, Primitive::Frustum { a, b, ra, rb, sides, smooth, caps }) =
+                (owner, prim)
+            {
                 frustum(a, b, ra, rb, sides, smooth, caps, &mut column);
             }
         });
         assert_eq!(mesh.ranges[1].len(), column.len(), "the bottom segment and its base");
         assert!(mesh.tips[1].is_empty());
-        assert_eq!(mesh.handles.len(), 5, "one joint per straight support, where the tip meets the body");
+        assert_eq!(mesh.handles.len(), 5, "one joint per straight support, where the tip meets the pillar");
         assert_eq!(mesh.handles.iter().filter(|h| h.selected).count(), 1);
-        // A ray down onto support 3's head meets its handle; one from the side meets its body.
+        // A ray down onto support 3's head meets its handle; one from the side meets its pillar.
         let head = mesh.handles[2].center;
         assert_eq!(cache.joint_hit(&s.scene, &preset, head + Vec3::Z * 50.0, -Vec3::Z).map(|h| (h.0, h.1)), Some((3, 0)));
         // A joint not selected has no handle over everything, but shows, and is picked, where
@@ -905,7 +907,7 @@ mod tests {
             cache.piece_hit(&s.scene, &preset, Vec3::new(head.x, -50.0, 0.1), Vec3::Y, true).map(|h| (h.0, h.1)),
             Some((3, Piece::Segment(0)))
         );
-        // Without the bodies, neither the column nor the base is met; the tip still is.
+        // Without the pillars, neither the column nor the base is met; the tip still is.
         assert_eq!(cache.piece_hit(&s.scene, &preset, side, Vec3::Y, false), None);
         assert_eq!(cache.piece_hit(&s.scene, &preset, Vec3::new(head.x, -50.0, 0.1), Vec3::Y, false), None);
         let contact = cache.route(3).unwrap().contact;

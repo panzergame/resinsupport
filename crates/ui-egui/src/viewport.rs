@@ -145,7 +145,7 @@ pub(crate) fn frame(app: &mut ResinApp, ctx: &egui::Context, rect: Rect, tokens:
     let supports_hidden: BTreeSet<u64> = hidden.union(&app.held_supports).copied().collect();
     let colors = [tokens.support, tokens.support_selected, tokens.support_unreachable].map(linear);
     let spheres = support_spheres(app, tokens);
-    let joints = joint_spheres(&support_mesh, &supports_hidden, &colors, supports::body_alpha(app));
+    let joints = joint_spheres(&support_mesh, &supports_hidden, &colors, supports::pillar_alpha(app));
     let handles = joint_handles(app, &support_mesh, &supports_hidden, tokens);
     let mut solid = app.session.scene.bounds().union(&support_mesh.bounds);
     for s in spheres.iter().chain(&joints).chain(&handles) {
@@ -191,7 +191,7 @@ pub(crate) fn frame(app: &mut ResinApp, ctx: &egui::Context, rect: Rect, tokens:
         supports_hidden,
         supports: Some(support_mesh),
         support_colors: colors,
-        body_alpha: supports::body_alpha(app),
+        pillar_alpha: supports::pillar_alpha(app),
         lens: app.supports.lens.and_then(|p| {
             let ppp = ctx.pixels_per_point();
             Some(Lens { center: [p.x * ppp, p.y * ppp], radius: lens_radius(app, rect, p)? * ppp, alpha: LENS_ALPHA })
@@ -266,7 +266,7 @@ pub(crate) fn preview_frame(app: &mut ResinApp, tokens: &Tokens, aspect: f64) ->
         hidden,
         supports: Some(support_mesh),
         support_colors: colors,
-        body_alpha: 1.0,
+        pillar_alpha: 1.0,
         lens: None,
         overhang: linear(tokens.overhang),
         clip: None,
@@ -333,15 +333,15 @@ fn model_draws(app: &ResinApp, tokens: &Tokens, objects: &BTreeSet<u64>) -> Vec<
         .collect()
 }
 
-/// The supports' round joints but the `hidden` models', in their look's colour, the bodies' as
-/// opaque as `body_alpha`.
-fn joint_spheres(mesh: &SupportMesh, hidden: &BTreeSet<u64>, colors: &[[f32; 4]; 3], body_alpha: f32) -> Vec<Sphere> {
+/// The supports' round joints but the `hidden` models', in their look's colour, the pillars' as
+/// opaque as `pillar_alpha`.
+fn joint_spheres(mesh: &SupportMesh, hidden: &BTreeSet<u64>, colors: &[[f32; 4]; 3], pillar_alpha: f32) -> Vec<Sphere> {
     mesh.joints
         .iter()
         .filter(|j| !hidden.contains(&j.4))
         .filter_map(|&(center, radius, look, tip, _)| {
             let [r, g, b, _] = *colors.get(look.index())?;
-            Some(Sphere { center, radius, color: [r, g, b, if tip { 1.0 } else { body_alpha }] })
+            Some(Sphere { center, radius, color: [r, g, b, if tip { 1.0 } else { pillar_alpha }] })
         })
         .collect()
 }

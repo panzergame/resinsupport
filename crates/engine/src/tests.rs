@@ -235,7 +235,7 @@ fn supports_are_added_selected_and_deleted() {
 }
 
 #[test]
-fn a_tip_moves_on_the_surface_and_keeps_its_body_and_branches() {
+fn a_tip_moves_on_the_surface_and_keeps_its_pillar_and_branches() {
     let (mut s, wall, high, a_id, a, b) = branch_scene();
     let p = s.support_settings().current();
     s.execute("support.place_joints", &json!({ "joints": [{ "support": a, "joint": 0, "position": [6, 10, 4] }] })).unwrap();
@@ -274,9 +274,9 @@ fn a_tip_moves_on_the_surface_and_keeps_its_body_and_branches() {
     }
 }
 
-/// A line between two supports with bodies of their own: runs of `per_body` new tips, each run's
+/// A line between two supports with pillars of their own: runs of `per_pillar` new tips, each run's
 /// middle tip a new support and the others its branches, all in one step. Between two tips of
-/// one body: branches of it. To a surface: a new support there first. Points over a gap are
+/// one pillar: branches of it. To a surface: a new support there first. Points over a gap are
 /// skipped, and no run reaches across it. Both ends are on one model, and the points land on it
 /// alone.
 #[test]
@@ -293,7 +293,7 @@ fn a_line_of_tips_between_two_tips() {
     let before = s.scene.clone();
 
     // 18 mm in gaps of at most 2: 8 points between, runs of 3, 3 and 2.
-    let r = s.execute("support.add_line", &json!({ "from": a, "to": b, "spacing": 2, "per_body": 3 })).unwrap();
+    let r = s.execute("support.add_line", &json!({ "from": a, "to": b, "spacing": 2, "per_pillar": 3 })).unwrap();
     assert_eq!((r["ids"].as_array().map(Vec::len), r["skipped"].as_u64()), (Some(8), Some(0)), "{r}");
     assert_eq!(s.undo_depth(), depth + 1, "one line, one step");
     let new = &s.scene.supports()[2..];
@@ -312,10 +312,10 @@ fn a_line_of_tips_between_two_tips() {
     s.execute("edit.undo", &json!({})).unwrap();
     assert_eq!(s.scene.supports(), before.supports());
 
-    // Between two tips of one body: every new tip a branch of it.
+    // Between two tips of one pillar: every new tip a branch of it.
     // Test change: c was 6 mm from a, at y 16 with a spacing of 2. a's head is 2 mm below its
     // contact, so a branch 6 mm off leans atan(6 / 2) = 71.6° from the normal, past the 60° normal
-    // tilt, and the point 4 mm off (63.4°) would go to a body of its own. At 3 mm (56.3°), with a
+    // tilt, and the point 4 mm off (63.4°) would go to a pillar of its own. At 3 mm (56.3°), with a
     // spacing of 1, the line again makes two tips, both within it.
     let c = add(&mut s, plates, 1.0, 13.0, Some(a));
     let r = s.execute("support.add_line", &json!({ "from": c, "to": a, "spacing": 1 })).unwrap();
@@ -323,7 +323,7 @@ fn a_line_of_tips_between_two_tips() {
     assert_eq!(ids.len(), 2);
     assert!(s.scene.supports().iter().filter(|t| ids.contains(&t.id)).all(|t| t.parent == Some(a)));
 
-    // To a surface: the line as between two bodies, then a new support there, the newest of all
+    // To a surface: the line as between two pillars, then a new support there, the newest of all
     // so that the next line can start where this one ended.
     let r = s
         .execute("support.add_line", &json!({ "from": b, "to": { "model": plates, "point": [19, 2, 10], "normal": [0, 0, -1] }, "spacing": 4 }))
@@ -362,7 +362,7 @@ fn a_line_of_tips_between_two_tips() {
         json!({ "from": a, "to": b, "spacing": 0 }),
         json!({ "from": a, "to": b, "spacing": -1 }),
         json!({ "from": a, "to": b, "spacing": 1e-6 }),
-        json!({ "from": a, "to": b, "spacing": 2, "per_body": 0 }),
+        json!({ "from": a, "to": b, "spacing": 2, "per_pillar": 0 }),
         json!({ "from": a, "to": "b", "spacing": 2 }),
         json!({ "from": a, "to": { "model": plates, "point": [90, 2, 10] }, "spacing": 2 }),
         json!({ "from": a, "to": e, "spacing": 2 }),
@@ -511,9 +511,9 @@ fn hostile_params_never_panic() {
         json!({ "models": [{ "id": 1, "position": [1e308, 0, 0], "rotation": "x", "scale": [-1, 0, 1e308] }] }),
         json!({ "models": "all" }),
         json!({ "models": [null, 1, {}] }),
-        json!({ "preset": "x", "active": 1, "tip": 1, "body": [], "base": "x", "raft": null }),
-        json!({ "preset": "light", "tip": { "contact_diameter": 1e308, "contact_shape": 3, "nope": 1 }, "body": { "segments": -1 } }),
-        json!({ "active": "heavy", "body": { "segments": 1e20, "diameter": null, "shape": "cube" }, "raft": { "enabled": "yes", "margin": -1 } }),
+        json!({ "preset": "x", "active": 1, "tip": 1, "pillar": [], "pillar_base": "x", "raft": null }),
+        json!({ "preset": "light", "tip": { "contact_diameter": 1e308, "contact_shape": 3, "nope": 1 }, "pillar": { "segments": -1 } }),
+        json!({ "active": "heavy", "pillar": { "segments": 1e20, "diameter": null, "shape": "cube" }, "raft": { "enabled": "yes", "margin": -1 } }),
         json!({ "parts": "all", "ids": null }),
         json!({ "joints": [{ "support": 1, "joint": 0, "position": [0, 0, -1] }, { "support": 1, "joint": u64::MAX, "position": [0, 0, 1e308] }] }),
         json!({ "joints": [{ "support": "1", "joint": -1, "position": "x" }, null], "ids": [u64::MAX] }),
@@ -523,7 +523,7 @@ fn hostile_params_never_panic() {
         json!({ "lifted": "yes", "height": -1, "models": [{ "id": 1, "lifted": 1 }] }),
         json!({ "lifted": true, "height": 1e308, "ids": [u64::MAX], "path": "/", "fit": false }),
         json!({ "arrange": "yes", "ids": [1, 1, 2] }),
-        json!({ "tip": { "length": [], "penetration": {} }, "base": { "diameter": 0, "height": 1e-300 }, "raft": { "edge_angle": "45", "edge": 3 } }),
+        json!({ "tip": { "length": [], "penetration": {} }, "pillar_base": { "diameter": 0, "height": 1e-300 }, "raft": { "edge_angle": "45", "edge": 3 } }),
         json!({ "printer": { "name": 1, "resolution_x": 1e308, "display_x": -1, "mirror_x": "yes" }, "layers": [], "slicing": "aa" }),
         json!({ "printer": { "resolution_x": u64::MAX, "resolution_y": 0.5, "display_y": 1e-300 }, "exposure": { "power": 256, "normal": null } }),
         json!({ "layers": { "height": 1e-300, "bottom_count": u64::MAX, "transition_count": -1 }, "motion": { "lift_speed_slow": 1e308 } }),
@@ -594,32 +594,32 @@ fn boxes(list: &[([f64; 3], [f64; 3])]) -> resin_geom::Mesh {
     resin_geom::Mesh::new(tris)
 }
 
-/// Every body segment and the base keep the clearance from every triangle, measured without
-/// the index; no segment leans past the limit; the foot is on the plate. The body's first
-/// `body_r` below the head keeps the tip's clearance, the rest the body's.
+/// Every pillar segment and the base keep the clearance from every triangle, measured without
+/// the index; no segment leans past the limit; the foot is on the plate. The pillar's first
+/// `pillar_r` below the head keeps the tip's clearance, the rest the pillar's.
 fn check_route(s: &Session, r: &crate::Route) {
     let p = s.support_settings().current();
     let tris: Vec<[Vec3; 3]> =
         s.scene.models().iter().flat_map(|m| m.mesh.triangles.iter().map(|t| t.map(|c| m.transform.point(Vec3::from(c))))).collect();
     let near = |a: Vec3, b: Vec3| tris.iter().map(|t| resin_geom::segment_triangle_distance(a, b, *t)).fold(f64::INFINITY, f64::min);
-    let body_r = p.body.diameter / 2.0 + p.body.clearance;
-    let neck_r = p.body.diameter / 2.0 + p.tip.clearance;
-    // Test change: the body's whole length kept `body_r` before the tip had a clearance of its
-    // own. With `tip.clearance == body.clearance` (every test but the neck's) that is still so.
+    let pillar_r = p.pillar.diameter / 2.0 + p.pillar.clearance;
+    let neck_r = p.pillar.diameter / 2.0 + p.tip.clearance;
+    // Test change: the pillar's whole length kept `pillar_r` before the tip had a clearance of its
+    // own. With `tip.clearance == pillar.clearance` (every test but the neck's) that is still so.
     let mut along = 0.0;
-    for w in r.body.windows(2) {
+    for w in r.pillar.windows(2) {
         let len = w[0].dist(w[1]);
-        let cut = (body_r - along).clamp(0.0, len);
+        let cut = (pillar_r - along).clamp(0.0, len);
         let m = w[0] + (w[1] - w[0]) * if len > 0.0 { cut / len } else { 0.0 };
-        assert!(near(w[0], m) >= neck_r.min(body_r) - 1e-9, "{:?} comes within {} of a model below the head", w, near(w[0], m));
-        assert!(near(m, w[1]) >= body_r - 1e-9, "{:?} comes within {} of a model", w, near(m, w[1]));
+        assert!(near(w[0], m) >= neck_r.min(pillar_r) - 1e-9, "{:?} comes within {} of a model below the head", w, near(w[0], m));
+        assert!(near(m, w[1]) >= pillar_r - 1e-9, "{:?} comes within {} of a model", w, near(m, w[1]));
         along += len;
         let lean = (w[0] - w[1]).normalized().unwrap().dot(Vec3::Z).acos().to_degrees();
-        assert!(lean <= p.body.max_angle + 1e-6, "{lean}° leans past the limit");
+        assert!(lean <= p.pillar.max_angle + 1e-6, "{lean}° leans past the limit");
     }
-    let foot = *r.body.last().unwrap();
+    let foot = *r.pillar.last().unwrap();
     assert_eq!(foot.z, 0.0);
-    assert!(near(foot, foot) >= p.base.diameter / 2.0 + p.body.clearance - 1e-9);
+    assert!(near(foot, foot) >= p.pillar_base.diameter / 2.0 + p.pillar.clearance - 1e-9);
     assert!((r.head.dist(r.contact) - p.tip.length).abs() < 1e-9);
 }
 
@@ -634,7 +634,7 @@ fn a_support_goes_straight_down_when_it_can() {
     let m = s.scene.add("slab".into(), boxes(&[([0.0, 0.0, 10.0], [20.0, 20.0, 12.0])]));
     s.execute("support.add", &json!({ "model": m, "point": [10, 10, 10], "normal": [0, 0, -1] })).unwrap();
     let r = &routes(&s)[0];
-    assert_eq!(r.body, vec![Vec3::new(10.0, 10.0, 8.0), Vec3::new(10.0, 10.0, 0.0)]);
+    assert_eq!(r.pillar, vec![Vec3::new(10.0, 10.0, 8.0), Vec3::new(10.0, 10.0, 0.0)]);
     check_route(&s, r);
     let listed = s.execute("support.list", &json!({})).unwrap();
     assert_eq!(listed["supports"][0]["reachable"], true);
@@ -657,7 +657,7 @@ fn each_model_stands_on_its_own_raft() {
     let rafts: Vec<resin_geom::Aabb3> =
         supports.iter().map(|x| resin_geom::Mesh::new(x.triangles.clone()).bounds()).filter(|b| (b.max.z - p.raft.thickness).abs() < 1e-6).collect();
     assert_eq!(rafts.len(), 2);
-    let feet = routes(&s).iter().map(|r| r.body.last().unwrap().x).collect::<Vec<_>>();
+    let feet = routes(&s).iter().map(|r| r.pillar.last().unwrap().x).collect::<Vec<_>>();
     for (raft, foot) in rafts.iter().zip(feet) {
         assert!((raft.center().x - foot).abs() < 0.05, "one disc under its own foot: {raft:?} {foot}");
     }
@@ -666,11 +666,11 @@ fn each_model_stands_on_its_own_raft() {
 #[test]
 fn joints_and_segments_are_selected_with_their_supports() {
     let mut s = Session::new();
-    // A slab over a pillar: the support bends once, so it has two joints and two segments.
+    // A slab over a post: the support bends once, so it has two joints and two segments.
     let m = s.scene.add("arch".into(), boxes(&[([-10.0, -10.0, 12.0], [30.0, 30.0, 14.0]), ([8.0, 8.0, 0.0], [12.0, 12.0, 4.0])]));
     let a = s.execute("support.add", &json!({ "model": m, "point": [10, 10, 12], "normal": [0, 0, -1] })).unwrap()["id"].clone();
     let b = s.execute("support.add", &json!({ "model": m, "point": [25, 25, 12], "normal": [0, 0, -1] })).unwrap()["id"].clone();
-    assert_eq!(routes(&s)[0].body.len(), 3);
+    assert_eq!(routes(&s)[0].pillar.len(), 3);
 
     s.execute("support.select", &json!({ "ids": [b] })).unwrap();
     // A plain click on a part replaces the supports selected as well.
@@ -714,11 +714,11 @@ fn joints_and_segments_are_selected_with_their_supports() {
 #[test]
 fn placed_joints_keep_their_path() {
     let mut s = Session::new();
-    // The arch: a slab over a pillar, so the worked-out route has one knee.
+    // The arch: a slab over a post, so the worked-out route has one knee.
     let m = s.scene.add("arch".into(), boxes(&[([-10.0, -10.0, 12.0], [30.0, 30.0, 14.0]), ([8.0, 8.0, 0.0], [12.0, 12.0, 4.0])]));
     let a = s.execute("support.add", &json!({ "model": m, "point": [10, 10, 12], "normal": [0, 0, -1] })).unwrap()["id"].clone();
     let auto = routes(&s)[0].clone();
-    assert_eq!(auto.body.len(), 3);
+    assert_eq!(auto.pillar.len(), 3);
 
     // Moving the knee keeps the head where the search put it, and the foot drops below the knee.
     let knee = Vec3::new(10.0, 15.0, 4.0);
@@ -726,7 +726,7 @@ fn placed_joints_keep_their_path() {
     s.execute("support.place_joints", &json!({ "joints": [{ "support": a, "joint": 1, "position": knee }] })).unwrap();
     assert_eq!(s.undo_depth(), depth + 1);
     let r = routes(&s)[0].clone();
-    assert_eq!(r.body, vec![auto.body[0], knee, Vec3::new(10.0, 15.0, 0.0)]);
+    assert_eq!(r.pillar, vec![auto.pillar[0], knee, Vec3::new(10.0, 15.0, 0.0)]);
     assert!(!r.fault, "{r:?}");
     let listed = s.execute("support.list", &json!({})).unwrap();
     assert_eq!((listed["supports"][0]["edited"].clone(), listed["supports"][0]["fault"].clone()), (json!(true), json!(false)));
@@ -735,32 +735,32 @@ fn placed_joints_keep_their_path() {
     let up = Vec3::new(3.0, -2.0, 1.0);
     s.execute("model.move", &json!({ "ids": [m], "by": up })).unwrap();
     let moved = routes(&s)[0].clone();
-    assert!(moved.body[1].dist(knee + up) < 1e-9 && moved.head.dist(auto.body[0] + up) < 1e-9, "{moved:?}");
+    assert!(moved.pillar[1].dist(knee + up) < 1e-9 && moved.head.dist(auto.pillar[0] + up) < 1e-9, "{moved:?}");
     assert!((moved.contact.z - 13.0).abs() < 1e-9 && !moved.fault);
     s.execute("edit.undo", &json!({})).unwrap();
-    assert_eq!(routes(&s)[0].body, r.body);
+    assert_eq!(routes(&s)[0].pillar, r.pillar);
 
     // Turned or scaled, it leaves them where they were put, and the tip stretches to them.
     s.execute("model.rotate", &json!({ "ids": [m], "degrees": [0, 0, 10] })).unwrap();
-    assert_eq!(routes(&s)[0].body[1], knee);
+    assert_eq!(routes(&s)[0].pillar[1], knee);
     s.execute("edit.undo", &json!({})).unwrap();
     s.execute("model.place", &json!({ "models": [{ "id": m, "position": [10, 10, 8], "scale": [1, 1, 1.2] }] })).unwrap();
     let r2 = routes(&s)[0].clone();
-    assert!(r2.body[1] == knee && r2.head == auto.body[0], "{r2:?}");
+    assert!(r2.pillar[1] == knee && r2.head == auto.pillar[0], "{r2:?}");
     s.execute("edit.undo", &json!({})).unwrap();
 
     // Moved down past the plate, the corners go under it: kept, flagged, for the user to move.
     s.execute("model.move", &json!({ "ids": [m], "by": [0, 0, -6] })).unwrap();
     let low = routes(&s)[0].clone();
-    assert_eq!(low.body[1], Vec3::new(10.0, 15.0, -2.0));
-    assert!((low.head.z - (auto.body[0].z - 6.0)).abs() < 1e-9);
+    assert_eq!(low.pillar[1], Vec3::new(10.0, 15.0, -2.0));
+    assert!((low.head.z - (auto.pillar[0].z - 6.0)).abs() < 1e-9);
     assert!(low.fault, "{low:?}");
     s.execute("edit.undo", &json!({})).unwrap();
 
     // A knee pulled out sideways leans past the limit: kept, flagged.
     s.execute("support.place_joints", &json!({ "joints": [{ "support": a, "joint": 1, "position": [10, 30, 7] }] })).unwrap();
     assert!(routes(&s)[0].fault);
-    // Into the pillar: flagged too.
+    // Into the post: flagged too.
     s.execute("support.place_joints", &json!({ "joints": [{ "support": a, "joint": 1, "position": [10, 10, 6] }] })).unwrap();
     assert!(routes(&s)[0].fault);
 
@@ -784,7 +784,7 @@ fn placed_joints_keep_their_path() {
     assert!(!routes(&s)[1].reachable());
     s.execute("support.place_joints", &json!({ "joints": [{ "support": b, "joint": 0, "position": [52, 5, 1.5] }] })).unwrap();
     let r = &routes(&s)[1];
-    assert!(r.reachable() && r.body.len() == 2);
+    assert!(r.reachable() && r.pillar.len() == 2);
 }
 
 /// A parent whose head stands out from a wall, and a branch whose tip is on a plate above and
@@ -805,8 +805,8 @@ fn a_branch_is_a_straight_tip_to_its_parents_head() {
     let [parent, branch] = &routes(&s)[..] else { panic!() };
     check_route(&s, parent);
     assert_eq!(Some(parent.head), crate::support_head(&s.scene, &s.scene.supports()[0], &p), "a head is known without a route");
-    // The branch is its tip alone, straight from its contact to the parent's head: no body, no joint.
-    assert_eq!((branch.contact, branch.head, branch.body.clone()), (Vec3::new(8.0, 10.0, 12.0), parent.head, vec![parent.head]));
+    // The branch is its tip alone, straight from its contact to the parent's head: no pillar, no joint.
+    assert_eq!((branch.contact, branch.head, branch.pillar.clone()), (Vec3::new(8.0, 10.0, 12.0), parent.head, vec![parent.head]));
     assert!((branch.axis - (parent.head - branch.contact).normalized().unwrap()).len() < 1e-12);
     assert!(branch.reachable() && !branch.fault && !branch.foot, "{branch:?}");
     let mut parts = Vec::new();
@@ -844,9 +844,9 @@ fn a_branch_is_a_straight_tip_to_its_parents_head() {
     assert_eq!(s.scene.supports()[2].parent, Some(a_id));
     assert_eq!(routes(&s)[2].head, to);
 
-    // Deleting the original tip leaves the body to the first branch, the other branching from it:
+    // Deleting the original tip leaves the pillar to the first branch, the other branching from it:
     // one step, undone whole.
-    let body = routes(&s)[0].body.clone();
+    let pillar = routes(&s)[0].pillar.clone();
     let before = content(&s);
     let depth = s.undo_depth();
     let removed = s.execute("support.delete", &json!({ "ids": [a] })).unwrap()["removed"].clone();
@@ -854,7 +854,7 @@ fn a_branch_is_a_straight_tip_to_its_parents_head() {
     let all = s.scene.supports();
     assert_eq!(all.iter().map(|t| (t.id, t.parent)).collect::<Vec<_>>(), vec![(b_id, None), (c_id, Some(b_id))]);
     let [heir, other] = &routes(&s)[..] else { panic!() };
-    assert_eq!((&heir.body, heir.contact, heir.head, other.head), (&body, Vec3::new(8.0, 10.0, 12.0), to, to));
+    assert_eq!((&heir.pillar, heir.contact, heir.head, other.head), (&pillar, Vec3::new(8.0, 10.0, 12.0), to, to));
     assert!(heir.reachable() && heir.foot);
     assert_eq!(s.undo_depth(), depth + 1);
     s.execute("edit.undo", &json!({})).unwrap();
@@ -863,11 +863,11 @@ fn a_branch_is_a_straight_tip_to_its_parents_head() {
     assert_eq!(s.execute("support.delete", &json!({ "ids": [b] })).unwrap()["removed"], json!([b]));
     assert_eq!(s.scene.supports().iter().map(|t| (t.id, t.parent)).collect::<Vec<_>>(), vec![(a_id, None), (c_id, Some(a_id))]);
     s.execute("edit.undo", &json!({})).unwrap();
-    // Every tip of a body: the body goes with them.
+    // Every tip of a pillar: the pillar goes with them.
     s.execute("support.delete", &json!({ "ids": [a, b, c] })).unwrap();
     assert!(s.scene.supports().is_empty());
     s.execute("edit.undo", &json!({})).unwrap();
-    // A selected part of the body takes every tip on it, branches included, in one step.
+    // A selected part of the pillar takes every tip on it, branches included, in one step.
     s.execute("support.select", &json!({ "parts": [{ "support": a, "segment": 0 }] })).unwrap();
     let (depth, before) = (s.undo_depth(), content(&s));
     assert_eq!(s.execute("support.delete", &json!({})).unwrap()["removed"], json!([a, b, c]));
@@ -875,7 +875,7 @@ fn a_branch_is_a_straight_tip_to_its_parents_head() {
     assert_eq!(s.undo_depth(), depth + 1);
     s.execute("edit.undo", &json!({})).unwrap();
     assert_eq!(content(&s), before);
-    // Deleting the model under the original tip leaves the body to the branches on the other.
+    // Deleting the model under the original tip leaves the pillar to the branches on the other.
     s.execute("model.delete", &json!({ "id": wall })).unwrap();
     assert_eq!(s.scene.supports().iter().map(|t| (t.id, t.parent)).collect::<Vec<_>>(), vec![(b_id, None), (c_id, Some(b_id))]);
     assert_eq!(routes(&s)[0].head, to);
@@ -923,17 +923,17 @@ fn a_tip_on_a_side_wall_leans_down_and_clears_it() {
     let r = &routes(&s)[0];
     assert!(r.reachable());
     // Medium: a 2 mm tip leaning its 85° from straight down ends 2 sin 85° = 1.99 mm off the wall,
-    // past the body's 0.5 mm radius and 0.5 mm clearance, so the body goes straight down. That is
+    // past the pillar's 0.5 mm radius and 0.5 mm clearance, so the pillar goes straight down. That is
     // 5° from the wall's normal, within its 60°.
     // Test change: the vertical max tilt was 80° (1.97 mm off); the default is now 85°.
     let off = |deg: f64| Vec3::new(10.0 + 2.0 * deg.to_radians().sin(), 5.0, 15.0 - 2.0 * deg.to_radians().cos());
     assert!(r.head.dist(off(85.0)) < 1e-9, "{:?}", r.head);
-    assert_eq!(r.body.len(), 2);
+    assert_eq!(r.pillar.len(), 2);
     check_route(&s, r);
-    // The tip's tilt is its own: set to the body's 40°, the tip leans as the body may.
+    // The tip's tilt is its own: set to the pillar's 40°, the tip leans as the pillar may.
     s.execute("support.configure", &json!({ "tip": { "max_angle": 40 } })).unwrap();
     let r = &routes(&s)[0];
-    assert!(r.head.dist(off(40.0)) < 1e-9 && r.body.len() == 2, "{r:?}");
+    assert!(r.head.dist(off(40.0)) < 1e-9 && r.pillar.len() == 2, "{r:?}");
     check_route(&s, r);
 }
 
@@ -974,7 +974,7 @@ fn a_line_down_a_wall_never_branches_upwards() {
     };
     let (a, b) = (add(&mut s, 22.0), add(&mut s, 8.0));
     // 14 mm in gaps of 2: tips at z 20 to 10, in runs (20, 18, 16) and (14, 12, 10).
-    let r = s.execute("support.add_line", &json!({ "from": a, "to": b, "spacing": 2, "per_body": 3 })).unwrap();
+    let r = s.execute("support.add_line", &json!({ "from": a, "to": b, "spacing": 2, "per_pillar": 3 })).unwrap();
     assert_eq!(r["ids"].as_array().map(Vec::len), Some(6), "{r}");
     let new = &s.scene.supports()[2..];
     let z_of = |id: u64| new.iter().find(|t| t.id == id).map_or(f64::NAN, |t| t.tip.z);
@@ -985,11 +985,11 @@ fn a_line_down_a_wall_never_branches_upwards() {
     check_branches(&s);
 }
 
-/// Between two tips of one body under a slab: a's head is 2 mm below it. Held to 40° from the
+/// Between two tips of one pillar under a slab: a's head is 2 mm below it. Held to 40° from the
 /// normal, the branch 3 mm off (56.3°) breaks it and is flagged; of the line's tips, the one 1 mm
-/// off (26.6°) joins the body and the one 2 mm off (45°) gets a body of its own.
+/// off (26.6°) joins the pillar and the one 2 mm off (45°) gets a pillar of its own.
 #[test]
-fn a_line_between_tips_of_one_body_keeps_the_normal_tilt() {
+fn a_line_between_tips_of_one_pillar_keeps_the_normal_tilt() {
     let mut s = Session::new();
     let m = s.scene.add("slab".into(), boxes(&[([-10.0, -10.0, 10.0], [20.0, 20.0, 12.0])]));
     let add = |s: &mut Session, x: f64, parent: Option<u64>| {
@@ -1022,45 +1022,45 @@ fn settings_stored_without_a_normal_tilt_take_none() {
 #[test]
 fn a_support_bends_round_what_is_below_it() {
     let mut s = Session::new();
-    // A slab over a pillar standing on the plate, right under the tip.
+    // A slab over a post standing on the plate, right under the tip.
     let m = s.scene.add("arch".into(), boxes(&[([-10.0, -10.0, 12.0], [30.0, 30.0, 14.0]), ([8.0, 8.0, 0.0], [12.0, 12.0, 4.0])]));
     s.execute("support.add", &json!({ "model": m, "point": [10, 10, 12], "normal": [0, 0, -1] })).unwrap();
     let r = &routes(&s)[0];
-    assert_eq!(r.body.len(), 3, "one knee: {:?}", r.body);
+    assert_eq!(r.pillar.len(), 3, "one knee: {:?}", r.pillar);
     check_route(&s, r);
-    // No longer than it must be: the vertical drop beside the pillar is at most a few steps out.
-    let length: f64 = r.body.windows(2).map(|w| w[0].dist(w[1])).sum();
+    // No longer than it must be: the vertical drop beside the post is at most a few steps out.
+    let length: f64 = r.pillar.windows(2).map(|w| w[0].dist(w[1])).sum();
     assert!(length < 14.0, "{length}");
 
     // Straight down only: nowhere to go. A settings change, so no undo step.
     let undo = s.undo_depth();
-    s.execute("support.configure", &json!({ "body": { "max_angle": 0 } })).unwrap();
+    s.execute("support.configure", &json!({ "pillar": { "max_angle": 0 } })).unwrap();
     assert!(!routes(&s)[0].reachable());
     assert_eq!(s.execute("support.list", &json!({})).unwrap()["supports"][0]["reachable"], false);
     assert_eq!(s.undo_depth(), undo);
 
-    // More clearance than the gap allows near the pillar moves the knee further out.
-    s.execute("support.configure", &json!({ "body": { "max_angle": 40, "clearance": 1.5 } })).unwrap();
+    // More clearance than the gap allows near the post moves the knee further out.
+    s.execute("support.configure", &json!({ "pillar": { "max_angle": 40, "clearance": 1.5 } })).unwrap();
     let wide = &routes(&s)[0];
     check_route(&s, wide);
-    let out = |r: &crate::Route| Vec3::new(r.body[2].x - 10.0, r.body[2].y - 10.0, 0.0).len();
+    let out = |r: &crate::Route| Vec3::new(r.pillar[2].x - 10.0, r.pillar[2].y - 10.0, 0.0).len();
     assert!(out(wide) > out(r));
 }
 
 /// A head beside a lip: Medium's 2 mm tip from the slab's underside at z 10 puts its head at
 /// (10, 10, 8), and the lip's lower edge at x 10.8, z 8.5 is sqrt(0.8² + 0.5²) = 0.94 mm from it,
-/// inside the body's 0.5 + 0.5 mm. Every body starts at the head, so none keeps that clearance.
+/// inside the pillar's 0.5 + 0.5 mm. Every pillar starts at the head, so none keeps that clearance.
 /// With a 0.3 mm tip clearance the first 1 mm below the head need only keep 0.8 mm; past it the
 /// drop is sqrt(0.8² + 1.5²) = 1.7 mm from the lip, so it goes straight down.
 #[test]
-fn a_tip_clearance_lets_a_head_beside_a_lip_start_its_body() {
+fn a_tip_clearance_lets_a_head_beside_a_lip_start_its_pillar() {
     let mut s = Session::new();
     let m = s.scene.add("lip".into(), boxes(&[([0.0, 0.0, 10.0], [20.0, 20.0, 12.0]), ([10.8, 0.0, 8.5], [12.0, 20.0, 10.0])]));
     s.execute("support.add", &json!({ "model": m, "point": [10, 10, 10], "normal": [0, 0, -1] })).unwrap();
     assert!(!routes(&s)[0].reachable());
     s.execute("support.configure", &json!({ "tip": { "clearance": 0.3 } })).unwrap();
     let r = &routes(&s)[0];
-    assert_eq!(r.body, vec![Vec3::new(10.0, 10.0, 8.0), Vec3::new(10.0, 10.0, 0.0)]);
+    assert_eq!(r.pillar, vec![Vec3::new(10.0, 10.0, 8.0), Vec3::new(10.0, 10.0, 0.0)]);
     check_route(&s, r);
     // A corner placed by hand is checked the same way.
     let joint = json!({ "joints": [{ "support": s.scene.supports()[0].id, "joint": 0, "position": [10, 10, 8] }] });
@@ -1071,16 +1071,16 @@ fn a_tip_clearance_lets_a_head_beside_a_lip_start_its_body() {
     assert!(routes(&s)[0].fault);
 }
 
-/// Settings stored before the tip had a clearance read with the body's, which was then kept up
+/// Settings stored before the tip had a clearance read with the pillar's, which was then kept up
 /// to the head: their routes stay as they were.
 #[test]
-fn settings_stored_without_a_tip_clearance_take_the_body_s() {
+fn settings_stored_without_a_tip_clearance_take_the_pillar_s() {
     use crate::{PresetId, SupportSettings};
     let (s, problems) =
-        SupportSettings::from_stored(&json!({ "medium": { "body": { "clearance": 1.2 } }, "light": { "tip": { "clearance": 0.1 } } }));
+        SupportSettings::from_stored(&json!({ "medium": { "pillar": { "clearance": 1.2 } }, "light": { "tip": { "clearance": 0.1 } } }));
     assert!(problems.is_empty(), "{problems:?}");
-    assert_eq!((s.medium.tip.clearance, s.medium.body.clearance), (1.2, 1.2));
-    assert_eq!((s.light.tip.clearance, s.light.body.clearance), (0.1, 0.5));
+    assert_eq!((s.medium.tip.clearance, s.medium.pillar.clearance), (1.2, 1.2));
+    assert_eq!((s.light.tip.clearance, s.light.pillar.clearance), (0.1, 0.5));
     assert_eq!(s.heavy, PresetId::Heavy.defaults().sizes());
 }
 
@@ -1103,13 +1103,13 @@ fn a_tip_with_no_way_down_is_kept_but_unreachable() {
 fn moving_a_model_moves_its_supports_routes() {
     let mut s = Session::new();
     let m = s.scene.add("slab".into(), boxes(&[([0.0, 0.0, 10.0], [20.0, 20.0, 12.0])]));
-    let other = s.scene.add("pillar".into(), boxes(&[([30.0, 30.0, 0.0], [34.0, 34.0, 3.0])]));
+    let other = s.scene.add("post".into(), boxes(&[([30.0, 30.0, 0.0], [34.0, 34.0, 3.0])]));
     s.execute("support.add", &json!({ "model": m, "point": [10, 10, 10], "normal": [0, 0, -1] })).unwrap();
-    assert_eq!(routes(&s)[0].body.len(), 2);
-    // The other model's pillar moved under the tip blocks the straight path.
+    assert_eq!(routes(&s)[0].pillar.len(), 2);
+    // The other model's post moved under the tip blocks the straight path.
     s.execute("model.move", &json!({ "ids": [other], "by": [-22, -22, 0] })).unwrap();
     let r = &routes(&s)[0];
-    assert_eq!(r.body.len(), 3);
+    assert_eq!(r.pillar.len(), 3);
     check_route(&s, r);
     // Lifting the slab carries the tip and lengthens the support.
     s.execute("model.move", &json!({ "ids": [m], "by": [0, 0, 5] })).unwrap();
@@ -1490,8 +1490,8 @@ fn a_models_label_is_printed_beside_its_raft_and_goes_with_it() {
         );
     }
     let b0 = resin_geom::Mesh::new(label_triangles(&sites[..1], &preset)).bounds();
-    let foot = route(&s.scene, &s.scene.supports()[0], &preset).body.last().copied().unwrap();
-    let r = preset.base.diameter / 2.0;
+    let foot = route(&s.scene, &s.scene.supports()[0], &preset).pillar.last().copied().unwrap();
+    let r = preset.pillar_base.diameter / 2.0;
     // The letters start their margin (1.8 mm) past the base.
     assert!((b0.min.y - (foot.y + r + 1.8)).abs() < 0.05, "{b0:?} {foot:?}");
     assert!((b0.min.z - preset.raft.thickness / 2.0).abs() < 1e-4 && (b0.max.z - (preset.raft.thickness + 0.5)).abs() < 1e-4, "{b0:?}");
@@ -1821,7 +1821,7 @@ fn the_history_keeps_the_last_max_undo_steps() {
 
 #[test]
 fn support_settings_merge_validate_and_round_trip() {
-    use crate::{BodyShape, PresetId, SupportSettings};
+    use crate::{PillarShape, PresetId, SupportSettings};
     let mut s = Session::new();
     let all = s.execute("support.settings", &json!({})).unwrap();
     assert_eq!(all["active"], "medium");
@@ -1831,9 +1831,9 @@ fn support_settings_merge_validate_and_round_trip() {
     assert_eq!((back, problems), (*s.support_settings(), vec![]));
 
     // A partial merge into the active preset touches only what it names.
-    s.execute("support.configure", &json!({ "tip": { "length": 2.5 }, "body": { "shape": "prism", "segments": 6 } })).unwrap();
+    s.execute("support.configure", &json!({ "tip": { "length": 2.5 }, "pillar": { "shape": "prism", "segments": 6 } })).unwrap();
     let m = s.support_settings().medium;
-    assert_eq!((m.tip.length, m.body.shape, m.body.segments), (2.5, BodyShape::Prism, 6));
+    assert_eq!((m.tip.length, m.pillar.shape, m.pillar.segments), (2.5, PillarShape::Prism, 6));
     assert_eq!(m.tip.contact_diameter, PresetId::Medium.defaults().tip.contact_diameter);
     assert_eq!(s.support_settings().light, PresetId::Light.defaults().sizes());
     // `preset` defaults to the new active one; the raft is every preset's.
@@ -1860,10 +1860,10 @@ fn support_settings_merge_validate_and_round_trip() {
         json!({ "tip": { "contact_diameter": -1 } }),
         json!({ "tip": { "contact_diameter": 1.0 } }),
         json!({ "tip": { "penetration": 0.8, "length": 0.5 } }),
-        json!({ "body": { "diameter": 9.0 } }),
-        json!({ "body": { "segments": 2 } }),
-        json!({ "body": { "segments": 6.5 } }),
-        json!({ "body": { "shape": "cube" } }),
+        json!({ "pillar": { "diameter": 9.0 } }),
+        json!({ "pillar": { "segments": 2 } }),
+        json!({ "pillar": { "segments": 6.5 } }),
+        json!({ "pillar": { "shape": "cube" } }),
         json!({ "tip": { "lenght": 2 } }),
         json!({ "raft": { "enabled": 1 } }),
         json!({ "raft": { "edge": "round" } }),
@@ -1882,7 +1882,7 @@ fn support_settings_merge_validate_and_round_trip() {
     assert!(s.set_support_settings(broken).is_err());
 
     // Restore defaults: one preset only, and not the raft; the raft's alone.
-    s.execute("support.configure", &json!({ "preset": "heavy", "base": { "height": 2 }, "raft": { "thickness": 2 } })).unwrap();
+    s.execute("support.configure", &json!({ "preset": "heavy", "pillar_base": { "height": 2 }, "raft": { "thickness": 2 } })).unwrap();
     s.execute("support.reset_preset", &json!({ "preset": "heavy" })).unwrap();
     assert_eq!(s.support_settings().heavy, PresetId::Heavy.defaults().sizes());
     assert_eq!(s.support_settings().medium.tip.length, 2.5);
@@ -1898,14 +1898,14 @@ fn stored_support_settings_fall_back_field_by_field() {
     use crate::{PresetId, SupportSettings};
     let stored = json!({
         "active": "heavy",
-        "light": { "tip": { "length": 3.0, "contact_diameter": "big", "from_the_future": 1 }, "body": { "segments": 1000 } },
+        "light": { "tip": { "length": 3.0, "contact_diameter": "big", "from_the_future": 1 }, "pillar": { "segments": 1000 } },
         "medium": { "tip": { "contact_diameter": 0.9 } },
         "heavy": 7,
         "extra": true,
     });
     let (s, mut problems) = SupportSettings::from_stored(&stored);
     problems.sort();
-    assert_eq!(problems, ["heavy", "light.body.segments", "light.tip.contact_diameter", "medium"]);
+    assert_eq!(problems, ["heavy", "light.pillar.segments", "light.tip.contact_diameter", "medium"]);
     assert_eq!(s.active, PresetId::Heavy);
     assert_eq!(s.light.tip.length, 3.0);
     assert_eq!(s.light.tip.contact_diameter, PresetId::Light.defaults().tip.contact_diameter);
@@ -1918,7 +1918,7 @@ fn stored_support_settings_fall_back_field_by_field() {
 }
 
 /// Each support follows the preset in use when it was made, a branch its parent's; editing a
-/// preset resizes its supports alone, and assigning one is an undo step for a whole body. A tip
+/// preset resizes its supports alone, and assigning one is an undo step for a whole pillar. A tip
 /// pointing straight down has its head `tip.length` below its contact: Medium's 2 mm, Light's
 /// 1.5 mm.
 #[test]
@@ -1972,7 +1972,7 @@ fn supports_follow_their_own_preset() {
     s.execute("edit.undo", &json!({})).unwrap();
     assert!(near(&listed(&mut s), &[("medium", 2.0), ("light", 1.8), ("medium", 2.0)]));
     s.execute("edit.redo", &json!({})).unwrap();
-    // Nothing to change: no step. A branch named stands for its whole body.
+    // Nothing to change: no step. A branch named stands for its whole pillar.
     assert_eq!(s.execute("support.assign_preset", &json!({ "ids": [b] })).unwrap()["changed"], json!([]));
     assert_eq!(s.undo_depth(), depth + 1);
     assert_eq!(s.execute("support.assign_preset", &json!({ "ids": [c], "preset": "heavy" })).unwrap()["changed"], json!([a, c]));
@@ -1981,13 +1981,13 @@ fn supports_follow_their_own_preset() {
     }
     let presets = |scene: &Scene| scene.supports().iter().map(|t| t.preset).collect::<Vec<_>>();
     assert_eq!(presets(&s.scene), [PresetId::Heavy, PresetId::Light, PresetId::Heavy]);
-    // Shared by several presets: a raft is sized by the widest base, a brace by the thicker body,
+    // Shared by several presets: a raft is sized by the widest base, a brace by the thicker pillar,
     // both on the one raft.
     let set = *s.support_settings();
     let raft = set.raft_preset([PresetId::Light, PresetId::Heavy, PresetId::Medium]);
-    assert_eq!((raft.base, raft.raft), (set.heavy.base, set.raft));
-    assert_eq!(set.brace_preset(PresetId::Light, PresetId::Medium).body, set.medium.body);
-    assert_eq!(set.raft_preset([]).base, set.current().base, "none: the one in use");
+    assert_eq!((raft.pillar_base, raft.raft), (set.heavy.pillar_base, set.raft));
+    assert_eq!(set.brace_preset(PresetId::Light, PresetId::Medium).pillar, set.medium.pillar);
+    assert_eq!(set.raft_preset([]).pillar_base, set.current().pillar_base, "none: the one in use");
 
     // A project keeps them; one from before names none and its supports follow the one given.
     let mut back = Scene::default();
@@ -2048,7 +2048,7 @@ fn support_settings_are_never_an_undo_step() {
     s.execute("edit.undo", &json!({})).unwrap();
     assert_eq!(*s.support_settings(), settings, "undoing support edits leaves the settings alone");
     // A failing command leaves them as they were.
-    assert!(s.execute("support.configure", &json!({ "tip": { "length": 2.4 }, "body": { "segments": 0 } })).is_err());
+    assert!(s.execute("support.configure", &json!({ "tip": { "length": 2.4 }, "pillar": { "segments": 0 } })).is_err());
     assert_eq!(*s.support_settings(), settings);
     std::fs::remove_dir_all(dir).ok();
 }
@@ -2746,7 +2746,7 @@ fn a_stale_job_is_refused() {
     reprinted.execute("print.configure", &json!({ "exposure": { "normal": 4 } })).unwrap();
     assert!(!reprinted.adopt_job(job.clone(), unreachable));
     let mut resupported = s.clone();
-    resupported.execute("support.configure", &json!({ "body": { "diameter": 1.2 } })).unwrap();
+    resupported.execute("support.configure", &json!({ "pillar": { "diameter": 1.2 } })).unwrap();
     assert!(!resupported.adopt_job(job.clone(), unreachable));
     assert!(moved.job().is_none() && !moved.job_is_current());
     assert!(s.adopt_job(job, unreachable));
@@ -2766,7 +2766,7 @@ fn braces_join_selected_supports_until_one_is_edited() {
     let (a, b, c) = (under(&mut s, 4.0), under(&mut s, 12.0), under(&mut s, 20.0));
     let branch = s.execute("support.add", &json!({ "model": slab, "point": [14, 12, 20], "parent": b })).unwrap()["id"].as_u64().unwrap();
     assert!(s.execute("support.add_braces", &json!({ "ids": [a] })).is_err(), "one support has nothing to brace to");
-    assert!(s.execute("support.add_braces", &json!({ "ids": [b, branch] })).is_err(), "a branch shares its support's body");
+    assert!(s.execute("support.add_braces", &json!({ "ids": [b, branch] })).is_err(), "a branch shares its support's pillar");
 
     // A segment of `a`, the branch for `b`, and `c`: a tree joins neighbours 8 mm apart, not the ends 16 mm apart.
     s.execute("support.select", &json!({ "ids": [branch, c], "parts": [{ "support": a, "segment": 0 }] })).unwrap();
@@ -2808,7 +2808,7 @@ fn braces_join_selected_supports_until_one_is_edited() {
     // Printed with the supports.
     let solids = |s: &Session| s.slice_input().0.solids.len();
     let with = solids(&s);
-    // Moving the model carries the braces; moving a branch's tip leaves its support's body, and braces, alone.
+    // Moving the model carries the braces; moving a branch's tip leaves its support's pillar, and braces, alone.
     s.execute("model.move", &json!({ "ids": [slab], "by": [5, 0, 0] })).unwrap();
     s.execute("support.move_tip", &json!({ "support": branch, "model": slab, "point": [20, 14, 20] })).unwrap();
     assert_eq!(s.scene.braces().len(), 2);

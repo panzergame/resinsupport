@@ -188,9 +188,9 @@ pub struct ViewFrame {
     /// The supports' solids, already in the scene, and the colour of each [`Look`].
     pub supports: Option<Arc<SupportMesh>>,
     pub support_colors: [[f32; 4]; 3],
-    /// How opaque the supports' bodies, bases and braces are: below 1, drawn see-through after
+    /// How opaque the supports' pillars, bases and braces are: below 1, drawn see-through after
     /// everything opaque, as in the lens. Their round joints carry it in their colour's alpha.
-    pub body_alpha: f32,
+    pub pillar_alpha: f32,
     pub lens: Option<Lens>,
     /// The tint of the models' faces looking down, for those drawn with [`ModelDraw::overhang`].
     pub overhang: [f32; 4],
@@ -390,7 +390,7 @@ pub struct Renderer {
     sphere_mesh: (wgpu::Buffer, u32),
     sphere_buffer: Option<(wgpu::Buffer, u64)>,
     sphere_count: u32,
-    /// The supports and their joints: what is opaque, then what the lens or a faded body makes
+    /// The supports and their joints: what is opaque, then what the lens or a faded pillar makes
     /// see-through, blended. The blended pass writes depth: where they are almost opaque, a far
     /// support drawn after a near one must not show over it.
     support: wgpu::RenderPipeline,
@@ -919,9 +919,9 @@ impl Renderer {
             self.meshes.entry(m.id).or_insert_with(|| upload_mesh(device, &m.mesh));
         }
         let mut instances: Vec<ModelInstance> = f.models.iter().map(ModelInstance::new).collect();
-        // Per look, its tips then its bodies: the alpha is how opaque they are.
+        // Per look, its tips then its pillars: the alpha is how opaque they are.
         instances.extend(f.support_colors.map(|[r, g, b, _]| ModelInstance::placed(&Affine3::IDENTITY, [r, g, b, 1.0])));
-        instances.extend(f.support_colors.map(|[r, g, b, _]| ModelInstance::placed(&Affine3::IDENTITY, [r, g, b, f.body_alpha])));
+        instances.extend(f.support_colors.map(|[r, g, b, _]| ModelInstance::placed(&Affine3::IDENTITY, [r, g, b, f.pillar_alpha])));
         write_growing(device, queue, &mut self.model_instances, "viewport_model_instances", bytemuck::cast_slice(&instances));
 
         let fresh = match (&f.supports, &self.supports_uploaded) {
@@ -1019,7 +1019,7 @@ impl Renderer {
             pass.draw(0..self.line_count, 0..1);
         }
         // See-through after everything opaque, the grid too, so what they stand in front of shows.
-        if f.lens.is_some() || f.body_alpha < 1.0 {
+        if f.lens.is_some() || f.pillar_alpha < 1.0 {
             self.draw_supports(pass, f, &self.support_faded);
             self.draw_joints(pass, &self.joint_faded);
         }
@@ -1044,7 +1044,7 @@ impl Renderer {
         };
         pass.set_pipeline(pipeline);
         pass.set_vertex_buffer(0, buffer.slice(..));
-        // Per look, its tips then its bodies: neighbouring runs of one colour go in one draw.
+        // Per look, its tips then its pillars: neighbouring runs of one colour go in one draw.
         let mut draws: Vec<(std::ops::Range<u32>, usize)> = Vec::new();
         for run in mesh.runs.iter().filter(|r| r.shown(&f.supports_hidden)) {
             let instance = if run.tip { run.look.index() } else { Look::ALL.len() + run.look.index() };
