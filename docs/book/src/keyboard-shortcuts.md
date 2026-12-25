@@ -8,7 +8,7 @@ On macOS, <kbd>Ctrl</kbd> is <kbd>⌘</kbd> and <kbd>Alt</kbd> is <kbd>⌥</kbd>
 ## Change a key
 
 Open **Preferences** (the gear at the top right), then **Shortcuts**. Actions are grouped by
-edition: **All editions**, **Object**, **Support** and **Slice**. The search box finds an action
+tab: **All tabs**, **Object**, **Support** and **Slice**. The search box finds an action
 by its name or by its key.
 
 ![Preferences › Shortcuts](images/preferences-shortcuts.png)
@@ -18,8 +18,8 @@ by its name or by its key.
 - Right-click a key to add a second one, remove it, or reset the action to its default.
 - If another action that can run at the same time already uses the key, you're told which, and
   it's taken from that action only if you click **Use anyway**. Actions of
-  different editions may share a key: <kbd>L</kbd> labels a model in Object edition and lays a
-  line of tips in Support edition.
+  different tabs may share a key: <kbd>L</kbd> labels a model on the Object tab and lays a line of
+  tips on the Support tab.
 - **Restore Defaults** at the bottom of the window puts every key back.
 
 Menus, ribbon tooltips and the undo buttons show the keys you set. Only the keys you change are
@@ -27,7 +27,7 @@ saved, so new defaults in later versions still reach the others.
 
 ## Default keys
 
-An action under **All editions** works everywhere; the others work only in their edition.
+An action under **All tabs** works everywhere; the others work only on their tab.
 Actions marked "none" have no key until you give them one.
 
 {{#include generated/shortcuts.md}}

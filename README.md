@@ -35,8 +35,9 @@
 Not there yet: automatic supports, hollowing, OBJ and 3MF import, and island checks. See the
 [roadmap](https://panzergame.github.io/resinsupport/roadmap.html).
 
-> **Early days.** Exported files read back correctly in UVtools, but none has been printed by
-> the developers yet. Check the layers before printing, and
+> **Early days.** None of the exported files has been printed by the developers yet. Check
+> the layers before printing ([UVtools](https://github.com/sn4k3/UVtools), a free tool to inspect
+> printer files, opens them), and
 > [tell us how it went](https://github.com/panzergame/resinsupport/issues/new?template=print_report.yml).
 
 <table>
@@ -58,8 +59,8 @@ Not there yet: automatic supports, hollowing, OBJ and 3MF import, and island che
 | Windows x64 | [resinsupport-windows-x64.exe](https://github.com/panzergame/resinsupport/releases/latest/download/resinsupport-windows-x64.exe) |
 | macOS (Apple silicon and Intel) | [resinsupport-macos-universal.dmg](https://github.com/panzergame/resinsupport/releases/latest/download/resinsupport-macos-universal.dmg) |
 
-The packages aren't signed yet. On **macOS**, right-click ResinSupport in Applications and choose
-**Open** the first time. On **Windows**, if SmartScreen warns, click **More info**, then
+The packages aren't signed yet. On **macOS**, try to open it once, then click **Open Anyway** in
+**System Settings › Privacy & Security**. On **Windows**, if SmartScreen warns, click **More info**, then
 **Run anyway**. On **Linux**, `chmod +x` the AppImage, then run it.
 
 Then follow [Getting started](https://panzergame.github.io/resinsupport/getting-started.html):

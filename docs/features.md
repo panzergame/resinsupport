@@ -8,7 +8,7 @@ Each story reads:
 > - what the user sees and can do, including the edge cases
 > - Command: `id` · Keys: …
 
-Each category ends with **Not yet**: stories nobody has built, taken from `ROADMAP.md`.
+Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.md`. The user guide's roadmap page shows these lines as they are: plain words, no command ids.
 
 ## Viewing
 
@@ -31,8 +31,8 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 - The `build_plate` preference (General) off brings back the ground grid whose spacing follows the zoom, with the plate's outline.
 
 **Not yet**
-- **As a** maker, **I want** a navigation cube I can click, **so that** I can change view without the keyboard.
-- **As a** maker with a 3D mouse, **I want** it to drive the camera.
+- A navigation cube to click, to change view without the keyboard.
+- Support for 3D mice.
 
 ## Files
 
@@ -52,7 +52,7 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 
 ### Copy models
 **As a** maker, **I want** to copy a supported model and paste it, **so that** I can print several of the same part without supporting each one.
-- Ctrl+C / Ctrl+V in Object edition; supports, braces, label and slicing settings come along.
+- Ctrl+C / Ctrl+V on the Object tab; supports, braces, label and slicing settings come along.
 - Commands: `edit.copy`, `edit.paste`
 
 ### Start over
@@ -60,9 +60,9 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 - Command: `scene.clear`
 
 **Not yet**
-- **As a** maker, **I want** to import OBJ or 3MF files.
-- **As a** maker, **I want** to import a CTB file, **so that** I can inspect someone else's sliced print.
-- **As a** maker in a browser, **I want** to import from a file picker, **so that** the web build works (`file.import_stl` takes a path today).
+- Import OBJ and 3MF files.
+- Open a sliced CTB file, to inspect its layers.
+- A file picker in the browser version.
 
 ## Printer
 
@@ -79,7 +79,9 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 - Exported yet: CTB, GKtwo's CTB, the Photon's `.photon` and Elegoo's `.goo`; with another file format, Export Print File is dimmed and says why, and `file.export_print` refuses.
 
 **Not yet**
-- **As a** maker, **I want** portrait screens, gamma or exposure remapping, and XY/Z scale correction, **so that** dimensions come out right on my machine.
+- Printers whose screen is in portrait.
+- Exposure correction for grey pixels.
+- Scale correction in XY and Z, so that dimensions come out right on your printer.
 
 ## Placing models
 
@@ -119,65 +121,66 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 ### The Models card
 **As a** maker, **I want** every model listed on a card I can fold or move, **so that** I can find, name and put aside the parts on my plate.
 - A row per model; its eye hides the model, its supports and its raft, which are then neither drawn, picked, selected, sliced nor exported, and kept hidden in the project. Hiding and showing are instant: nothing is rebuilt.
-- H hides the selected models, in any edition; Alt+H shows every hidden model again. Each is one undo step.
+- H hides the selected models, on any tab; Alt+H shows every hidden model again. Each is one undo step.
 - A double click or F2 renames a model in its row: Enter keeps the name, Esc puts it back.
 - A right click opens its menu: Duplicate (Ctrl+D) adds a copy with its supports beside the others, Rename, Hide or Show, Delete; on a selected model it acts on the whole selection.
 - Commands: `model.visibility`, `model.rename`, `model.duplicate`
 
 ### Reload a model whose file changed
 **As a** maker, **I want** to read a model again after editing it in my CAD tool, **so that** I keep its place and its supports instead of starting over.
-- In Object edition, a model whose STL file changed since it was read (its bytes hash differently; a file saved again unchanged does not count) shows a round arrow before its eye on the Models card, and Reload in its menu. The files are checked every few seconds and when the window takes the focus.
+- On the Object tab, a model whose STL file changed since it was read (its bytes hash differently; a file saved again unchanged does not count) shows a round arrow before its eye on the Models card, and Reload in its menu. The files are checked every few seconds and when the window takes the focus.
 - A click reads the file again: the model keeps its place (a lifted one goes back to the lift height, its supports with it), its slicing settings and its label. Each support's tip goes to the nearest point of the new surface that faces the same way (within 45°), at most twice its contact's diameter away.
-- A tip that finds no surface stays where it was, in the air. It is drawn in error with no body, left out of the slice, and the status bar says how many there are. Moving it onto the model brings it back.
-- In Support edition the status bar counts every support in error: detached, unable to reach the plate, or breaking a rule.
+- A tip that finds no surface stays where it was, in the air. It is drawn in error with no pillar, left out of the slice, and the status bar says how many there are. Moving it onto the model brings it back.
+- On the Support tab the status bar counts every support in error: detached, unable to reach the plate, or breaking a rule.
 - One undo step. A project keeps which file each model came from, and which supports are detached.
 - Command: `model.reload`
 
 **Not yet**
-- **As a** maker, **I want** to lay a chosen face flat on the plate, **so that** I can orient a model in one click.
-- **As a** maker, **I want** an Arrange button and mirroring.
-- **As a** maker, **I want** to be warned about open edges, inverted normals and self-intersections, **so that** I don't slice a broken mesh.
+- Lay a chosen face flat on the plate in one click.
+- An Arrange button.
+- Mirror a model.
+- Warnings about broken models: holes, faces that point the wrong way, and surfaces that cross.
 
 ## Hollowing
 
 **Not yet**
-- **As a** maker, **I want** to hollow a model and add drain holes, **so that** I can save resin and avoid suction cups.
+- Hollow a model and add drain holes, to save resin and avoid suction.
 
 ## Supports
 
 ### Place tips by hand
 **As a** maker, **I want** to click the model to place a support tip, with a preview under the pointer, **so that** I can support exactly the points I care about.
-- In Support edition (Tab); a 0.5 mm tip; a click on a tip selects it (Shift toggles); Delete removes it.
+- On the Support tab (Tab); a 0.5 mm tip; a click on a tip selects it (Shift toggles); Delete removes it.
 - Box selection works on supports too.
 - Commands: `support.add`, `support.select`, `support.delete`
 
 ### Choose how strong supports are
-**As a** maker, **I want** Light, Medium and Heavy presets for tip, body and base sizes, **so that** I can match supports to the part's weight.
-- Edited on the support settings card, checked against each other (a tip never wider than its body), kept in the preferences; never an undo step.
+**As a** maker, **I want** Light, Medium and Heavy presets for tip, pillar and pillar base sizes, **so that** I can match supports to the part's weight.
+- Edited on the support settings card, checked against each other (a tip never wider than its pillar), kept in the preferences; never an undo step.
 - Each support follows a preset: the one picked on the card when I place it (a branch its parent's). Editing a preset resizes every support following it, and no other.
-- Assign, under the preset strip, makes the selected supports (and the tips sharing their bodies) follow the picked preset: it says how many will change, is dimmed when none would, and is one undo step. Saved in projects; one saved before follows the preset picked when it opens.
+- Assign, under the preset strip, makes the selected supports (and the tips sharing their pillars) follow the picked preset: it says how many will change, is dimmed when none would, and is one undo step. Saved in projects; one saved before follows the preset picked when it opens.
 - The raft is one for every preset, on the Raft tab; there Restore defaults puts back the raft alone.
 - Commands: `support.configure`, `support.reset_preset`, `support.reset_raft`, `support.assign_preset`
 
 ### Get a support down to the plate
-**As a** maker, **I want** every tip to get a body down to the plate that keeps clear of my models, **so that** I only have to choose where to touch the model.
-- Straight down, or with one knee no steeper than the preset's max tilt, keeping `body.clearance` from every model.
+**As a** maker, **I want** every tip to get a pillar down to the plate that keeps clear of my models, **so that** I only have to choose where to touch the model.
+- Straight down, or with one knee no steeper than the preset's max tilt, keeping `pillar.clearance` from every model.
 - The tip leans at most the preset's vertical max tilt from straight up (85°) and its normal max tilt from the surface's normal (60°); a branch's tip too, so none prints downwards from its joint. A spot where no tip keeps both gets no path.
-- Just below the head the body keeps the tip's own clearance (`tip.clearance`), so a tip beside a lip or a step still gets a body: lower it on the card instead of the body's.
+- Just below the head the pillar keeps the tip's own clearance (`tip.clearance`), so a tip beside a lip or a step still gets a pillar: lower it on the card instead of the pillar's.
 - A tip with no valid path is kept and shown in a warning colour, never refused: I may still move the model.
 
 ### Edit a support's path
 **As a** maker, **I want** to select a support's joints and segments and drag them, **so that** I can route around a feature by hand.
 - Handles at the head and each knee, drawn over everything; move arrows on the selection.
-- Del on a selected joint or segment deletes its whole body: every tip on it, branches included, with its base and braces.
+- Del on a selected joint or segment deletes its whole pillar: every tip on it, branches included, with its base and braces.
 - An edited support keeps its corners (only its tip follows the model); it is checked and flagged but never routed again.
 - Commands: `support.place_joints`, `support.reset_route`
 
 ### Branch from a support
-**As a** maker, **I want** several tips to share one body, **so that** a cluster of points uses less resin and leaves fewer marks.
+**As a** maker, **I want** several tips to share one pillar, **so that** a cluster of points uses less resin and leaves fewer marks.
 - Double-press a tip, then each press on a surface adds a tip to that support's head, until Esc.
 - While branching, only the models' surface is picked: a press over an existing support places the branch on the model behind it.
-- Any tip can be deleted; the body goes with the last one.
+- Any tip can be deleted; the pillar goes with the last one.
 
 ### Move a tip
 **As a** maker, **I want** to move a placed tip to a better spot, **so that** I don't have to delete it and route it again.
@@ -189,24 +192,24 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 - L with two tips selected (or one, or none for the newest, then a press on a surface for the other end); lines chain on.
 - Both ends on the same model; the tips land on that model only.
 - Shift+wheel or the card sets the spacing; tips are cast onto the surface; Enter adds them as one undo step.
-- A tip that can't reach its shared head within the tip tilts (on a wall, below the head) gets a body of its own.
+- A tip that can't reach its shared head within the tip tilts (on a wall, below the head) gets a pillar of its own.
 - Command: `support.add_line`
 
 ### Brace supports together
 **As a** maker, **I want** struts between neighbouring supports, **so that** tall supports don't sway or snap during peeling.
 - Z with supports selected; pairs them by chain, spanning tree, or every pair within a reach.
-- Zig-zag or crossed struts at a set angle, section by section between knees, a share of the body's diameter, clear of heads and bases; struts that would come near a model are left out.
+- Zig-zag or crossed struts at a set angle, section by section between knees, a share of the pillar's diameter, clear of heads and bases; struts that would come near a model are left out.
 - Editing a braced support removes its braces.
 - Command: `support.add_braces`
 
 ### Stand everything on a raft
-**As a** maker, **I want** a raft under each model's bases, **so that** the print sticks to the plate and comes off in one piece.
+**As a** maker, **I want** a raft under each model's pillar bases, **so that** the print sticks to the plate and comes off in one piece.
 - The bases' outline widened by a margin, with gaps up to a merge distance filled; straight, undercut or chamfered edge; optional rim. Drawn and printed.
 - Each model has its own raft, never joined with another model's; where two overlap they print as one. One set of raft settings for every preset; a model whose supports follow several presets gets the raft of its widest base.
 
 ### Label prints on the raft
 **As a** maker, **I want** a model's name or number standing out of its raft, **so that** I can tell calibration prints apart once they're off the plate.
-- L in Object edition; several lines; on the front, back, left or right, read from that side; the raft widens to hold it.
+- L on the Object tab; several lines; on the front, back, left or right, read from that side; the raft widens to hold it.
 - On the card, a Preset section (the preset, size, depth, margin) then an Options section (side, text); Delete removes it; saved in projects and copies.
 - Commands: `model.label`, `model.label.delete`
 
@@ -219,9 +222,10 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 - Commands: `label.preset.save`, `label.preset.list`, `label.preset.rename`, `label.preset.delete`, `model.label` (`preset`)
 
 **Not yet**
-- **As a** maker, **I want** overhangs and islands detected and supported automatically, **so that** I only touch up what the generator missed.
-- **As a** maker, **I want** ribbon buttons for tip lines, braces and resetting a support's path, **so that** I don't need to know the shortcuts.
-- **As a** maker, **I want** supports that stand on the model, or route with more than one knee, **so that** hard-to-reach tips still get support.
+- Find overhangs and islands, and support them automatically.
+- Ribbon buttons for lines of tips, braces and resetting a support's path.
+- Supports that stand on the model instead of the plate.
+- Supports that bend more than once, to reach difficult spots.
 
 ## Slicing
 
@@ -254,7 +258,7 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 
 ### Slice the plate
 **As a** maker, **I want** to slice in the background with progress and Cancel, **so that** the window stays usable on big plates.
-- Slice edition (Tab); anti-aliased rasterizer ported from mslicer; supports, braces, raft and labels printed as drawn.
+- Slice tab (Tab); anti-aliased rasterizer ported from mslicer; supports, braces, raft and labels printed as drawn.
 - Command: `print.slice`
 
 ### Smooth layer lines
@@ -278,24 +282,26 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 - Models can be selected in the 3D view and in the 2D layer view.
 
 **Not yet**
-- **As a** maker, **I want** layers checked for islands, overhangs, resin traps and empty layers, **so that** the app warns me before I print.
-- **As a** maker, **I want** waits before cure, after cure and after lift, **so that** I can follow my resin maker's recommendations.
-- **As a** maker, **I want** elephant-foot compensation and a minimum feature width, **so that** bottom layers and thin details come out the right size.
+- Warnings about islands, overhangs, trapped resin and empty layers before you print.
+- Waiting times before and after curing, and after the lift.
+- Correction for bottom layers that spread too wide (elephant foot).
+- A minimum width for thin details.
 
 ## Export
 
 ### Write a file for the printer
 **As a** maker, **I want** to export the sliced plate as the file my printer reads, with previews, **so that** I can put it on a USB stick and print.
-- Ctrl+E, the File menu, or Slice edition's ribbon (Export Print File); the save dialog names the printer's format and adds its extension; previews drawn by the renderer in the sizes the format holds.
+- Ctrl+E, the File menu, or the Slice tab's ribbon (Export Print File); the save dialog names the printer's format and adds its extension; previews drawn by the renderer in the sizes the format holds.
 - Written yet: CTB (plain v2 to v5, encrypted v5), the UniFormation GKtwo's `.gktwo.ctb` (v4) and the Anycubic Photon's `.photon` (CBDDLP v2, one bit plane per anti-aliasing level), and Elegoo's `.goo`: V3.0, or V5 (the Jupiter 2's V5.1: two panels side by side, 8 grey levels). Every other format is dimmed with its reason.
 - Checked against UVtools 7.1.2: plain v3 to v5, GKtwo, Photon and GOO (V3.0, V5.1) files read back with their settings, motion phases, waits and layers as written. None of them has been printed yet.
 - Checked against UVtools 7.1.2, which reads the files back with the same settings and layers.
 - Commands: `file.export_print` (the printer's format, or one named), `file.export_ctb` (a CTB with its key)
 
 **Not yet**
-- **As a** Saturn 2 owner, **I want** confirmation that the printer lists, shows and prints the exported files.
-- **As a** maker with another printer, **I want** Anycubic's files, or layer images in a zip.
-- **As a** maker, **I want** per-layer settings in the exported file.
+- Confirmation that the Saturn 2 lists, shows and prints the exported files.
+- Anycubic's other file formats.
+- Layer images in a zip file.
+- Different settings for each layer in the exported file.
 
 ## Working
 
@@ -307,7 +313,7 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 
 ### Switch between object, support and slice work
 **As a** maker, **I want** a mode for each stage of preparation, **so that** a click does what the stage needs.
-- Tab or the ribbon's tabs: Object, Support and Slice edition, each with its own buttons; Esc puts the current tool away; Delete removes what is selected in the current mode.
+- Tab or the ribbon's tabs: Object, Support and Slice, each with its own buttons; Esc puts the current tool away; Delete removes what is selected in the current mode.
 
 ### Set my preferences
 **As a** maker, **I want** a Preferences window for the mouse mapping, zoom and orbit behaviour, language and import defaults (lift, arrange), **so that** the app works the way I do.
@@ -315,14 +321,14 @@ Each category ends with **Not yet**: stories nobody has built, taken from `ROADM
 
 ### Change my keyboard shortcuts
 **As a** maker, **I want** to give any action the keys I'm used to, **so that** ResinSupport works like the other tools on my desk.
-- Preferences › Shortcuts lists every action a key can run, folded by edition (All editions, Object, Support, Slice) with how many each holds; a search finds an action by its name or its key, and opens the folds it finds them in.
+- Preferences › Shortcuts lists every action a key can run, folded by tab (All tabs, Object, Support, Slice) with how many each holds; a search finds an action by its name or its key, and opens the folds it finds them in.
 - A click on a key waits for the new one: press it with its modifiers, in any order, and let go; it is kept a second after every key is up. Esc stops waiting and keeps the old key. A right-click adds a second key, removes one or puts the action's own keys back.
-- A key another action of the same edition already uses (or any action, for one working in every edition) is reported, and taken from it only with Use anyway. Keys of different editions may be shared: L is the label card in Object edition and the tip line in Support edition.
+- A key another action of the same tab already uses (or any action, for one working on every tab) is reported, and taken from it only with Use anyway. Keys of different tabs may be shared: L is the label card on the Object tab and the tip line on the Support tab.
 - Esc, Delete, Backspace, Enter, Space, Ctrl+C and Ctrl+V stay the app's own. A tool's own keys (X, Y, Z and the digits while typing a Move, Enter and Esc on a card) still come first while it is open.
 - Held actions say `hold`: Hide supports around the pointer (X) works while its key is down.
 - Menus, the ribbon's tooltips and the undo buttons show the keys in use; only the changed keys are saved, so a new default still reaches actions left alone. Restore defaults on the page puts every key back.
 - Keys: `crates/ui-egui/src/keymap.rs` (`ACTIONS`)
 
 **Not yet**
-- **As a** French-speaking maker, **I want** the app in French.
-- **As a** maker on any computer, **I want** to use ResinSupport in a browser.
+- The app in French.
+- ResinSupport in a web browser.

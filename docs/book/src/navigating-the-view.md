@@ -43,4 +43,4 @@ around.
 Standard views have no key until you give them one in
 [Preferences › Shortcuts](keyboard-shortcuts.md#change-a-key).
 
-The arrow keys don't move the view: in Slice edition they step through the layers.
+The arrow keys don't move the view: on the Slice tab they step through the layers.

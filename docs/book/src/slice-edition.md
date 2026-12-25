@@ -1,13 +1,13 @@
-# Slice edition
+# Slice tab
 
-Slice edition turns the plate into layers and lets you check them before you print. Switch to
-it with the **Slice** tab or <kbd>Tab</kbd>.
+The **Slice** tab turns the plate into layers and lets you check them before you print. Click it, or
+press <kbd>Tab</kbd> to go from one tab to the next.
 
-![Slice edition: the 3D view from above, cut at a layer, with the Print Settings, Layer and Cross-section cards](images/slice-3d.png)
+![The Slice tab: the 3D view from above, cut at a layer, with the Print Settings, Layer and Cross-section cards](images/slice-3d.png)
 
 ## Slicing
 
-ResinSupport slices in the background as soon as you open Slice edition, and again a moment
+ResinSupport slices in the background as soon as you open the Slice tab, and again a moment
 after you change a model or a setting. The window stays usable meanwhile.
 
 - **Slice Now** slices again straight away.
@@ -29,21 +29,42 @@ The **Print Settings** card has five tabs:
 | **Resin** | Bottle cost, bottle volume and resin density, for the cost and weight estimates. |
 
 Each tab starts with its **Preset** row. Printer, slicing and resin presets are kept across
-projects, so you can switch printer or resin in one click. Settings are never undo steps.
+projects, so you can switch printer or resin in one click. **Undo** doesn't affect these settings.
 
 ### Lift and retract
+
+After each layer, the printer lifts the plate to peel the layer off the film at the bottom of the
+tank, then retracts: it lowers the plate again for the next one.
 
 Each lift has a slow phase then a fast one, and each retract a fast phase then a slow one, set
 separately for bottom and regular layers. The card shows the print time each phase takes.
 
-**Dynamic lift**, on the Regular Layers tab, shortens the slow lift after layers that leave
-little on the film. Once sliced, the card shows the range of areas your print's lifts peel, so
-you can set the small and large areas within it. It's off by default.
+**Dynamic lift**, on the Regular Layers tab, saves time on small layers. A large layer sticks
+harder to the film, so it needs a longer, slower lift; a small one comes off with a shorter,
+faster lift. It's off by default. To use it:
+
+1. Turn on **Dynamic lift** and slice.
+2. Read the smallest and largest layer areas of your print, which the card now shows.
+3. Set the small and large **Peeled area** within that range, and the lift for each.
+
+Layers at or below the small area get the small-area lift, layers at or above the large area get
+the regular one, and those in between get a mix. Bottom layers aren't affected. It needs a file
+format that stores a lift for each layer: plain CTB v2 and `.photon` files don't.
 
 ### Smoothing
 
-Edge dithering lights grey pixels on nearly vertical walls so layer lines show less. Set the
-lowest grey your resin cures as the dither floor.
+A layer is an image made of square pixels, so slopes and curves come out as small steps.
+The **Slicing** tab of the card has two ways to soften them, both off by default.
+
+- **Anti-aliasing** gives the pixels on an edge a grey that matches how much of them the model
+  covers. A grey pixel gets less light, so it cures less, which softens the step. **XY** smooths
+  the outline within a layer, **Z** the steps from one layer to the next. More samples follow the
+  model more closely.
+- **Dithering** needs anti-aliasing, and helps on nearly vertical walls. Resin doesn't cure below
+  a certain grey, so the darkest greys would be lost. Dithering lights those pixels a little
+  brighter, but only on some of the layers.
+- **Dither floor** is the darkest grey your resin still cures reliably. It depends on the resin
+  and the exposure, so find it with a test print. Keep the default if you don't know it.
 
 ### Per-model settings
 

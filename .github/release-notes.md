@@ -6,8 +6,8 @@
 | Windows x64 | `resinsupport-{version}-windows-x64.exe`: run it; no installer. |
 | macOS (Apple silicon and Intel) | `resinsupport-{version}-macos-universal.dmg`: drag ResinSupport to Applications. |
 
-The packages are not signed. macOS refuses the first launch: right-click ResinSupport in
-Applications, then Open (or run `xattr -dr com.apple.quarantine /Applications/ResinSupport.app`).
+The packages are not signed. macOS refuses the first launch: try to open it once, then
+System Settings > Privacy & Security > Open Anyway (or run `xattr -dr com.apple.quarantine /Applications/ResinSupport.app`).
 Windows SmartScreen may warn about an unknown publisher: More info, then Run anyway.
 
 Check a download against `SHA256SUMS.txt`: `sha256sum --check --ignore-missing SHA256SUMS.txt`.

@@ -92,7 +92,7 @@ pub fn links(root: &Path) -> Vec<String> {
 const FEATURES: &str = "docs/features.md";
 const ROADMAP: &str = "docs/book/src/generated/roadmap.md";
 
-/// The roadmap page: each category's **Not yet** stories in `docs/features.md`, which says what is
+/// The roadmap page: each category's **Not yet** list in `docs/features.md`, which says what is
 /// missing; `--fix` writes it, otherwise a page out of date is a problem.
 pub fn roadmap(root: &Path, fix: bool) -> Vec<String> {
     let features = match std::fs::read_to_string(root.join(FEATURES)) {
@@ -111,7 +111,7 @@ pub fn roadmap(root: &Path, fix: bool) -> Vec<String> {
 
 fn roadmap_page(features: &str) -> String {
     let mut out = String::from(
-        "<!-- Written by `cargo xtask docs --fix` from the Not yet stories of docs/features.md.\n     Do not edit: change docs/features.md. -->\n",
+        "<!-- Written by `cargo xtask docs --fix` from the Not yet lists of docs/features.md.\n     Do not edit: change docs/features.md. -->\n",
     );
     let mut category = "";
     let mut in_not_yet = false;

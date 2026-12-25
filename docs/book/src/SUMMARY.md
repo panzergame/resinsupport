@@ -7,9 +7,9 @@
 - [Getting started](getting-started.md)
 - [Printer setup](printer-setup.md)
 - [Navigating the view](navigating-the-view.md)
-- [Object edition](object-edition.md)
-- [Support edition](support-edition.md)
-- [Slice edition](slice-edition.md)
+- [Object tab](object-edition.md)
+- [Support tab](support-edition.md)
+- [Slice tab](slice-edition.md)
 - [Exporting a print file](exporting.md)
 - [Working with CAD](working-with-cad.md)
 - [Projects](projects.md)
@@ -19,6 +19,7 @@
 
 # Reference
 
+- [Glossary](glossary.md)
 - [Command line](command-line.md)
 - [Printer list](printer-list.md)
 

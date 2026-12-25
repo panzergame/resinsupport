@@ -15,7 +15,7 @@ body:
       description: What did you do, what did you expect, and what happened instead? Step by step, from opening the app.
       placeholder: |
         1. Imported part.stl
-        2. In Support edition, clicked under the overhang
+        2. On the Support tab, clicked under the overhang
         3. Expected a support; got nothing, and the status bar said …
     validations:
       required: true

@@ -17,8 +17,9 @@ Download the file for your system from the
 
 The packages aren't signed yet, so your system warns you the first time:
 
-- **macOS** refuses the first launch. Right-click ResinSupport in Applications and choose
-  **Open**, or run `xattr -dr com.apple.quarantine /Applications/ResinSupport.app`.
+- **macOS** refuses the first launch. Close the warning, open **System Settings › Privacy &
+  Security**, scroll to **Security** and click **Open Anyway** ([Apple's steps](https://support.apple.com/guide/mac-help/mh40616/mac)). The
+  button stays for about an hour after you try to open the app.
 - **Windows** SmartScreen may say the publisher is unknown. Click **More info**, then
   **Run anyway**.
 
@@ -30,16 +31,16 @@ sha256sum --check --ignore-missing SHA256SUMS.txt
 
 ## The window
 
-![ResinSupport in Object edition, with a tilted model above the build plate](images/object-edition.png)
+![The Object tab, with a tilted model above the build plate](images/object-edition.png)
 
-ResinSupport works in three **editions**, one for each stage of preparing a print. The tabs at
-the top of the ribbon switch between them, and so does <kbd>Tab</kbd>:
+ResinSupport has three **tabs** at the top of the ribbon, one for each stage of preparing a
+print. Click one, or press <kbd>Tab</kbd> for the next:
 
 - **Object**: import, place and arrange models.
 - **Support**: place supports, braces and the raft.
 - **Slice**: set the print settings, slice, check the layers and export.
 
-Each edition has its own ribbon buttons, and a click in the view does what that stage needs.
+Each tab has its own ribbon buttons, and a click in the view does what that stage needs.
 <kbd>Esc</kbd> puts the current tool away. Every change to the scene can be undone with
 <kbd>Ctrl+Z</kbd> and redone with <kbd>Ctrl+Y</kbd>.
 
@@ -60,7 +61,7 @@ see [Printer setup](printer-setup.md).
 
 ## 2. Import a model
 
-Back in **Object** edition, click **Import STL** on the ribbon or press <kbd>Ctrl+I</kbd>. You
+Back on the **Object** tab, click **Import STL** on the ribbon or press <kbd>Ctrl+I</kbd>. You
 can also drop STL files on the window, or name them on the command line:
 
 ```sh
@@ -90,11 +91,11 @@ Every model is listed on the **Models** card, where you can rename it (<kbd>F2</
 
 ![Supports under a tilted model, standing on one raft](images/support-edition.png)
 
-Go to **Support** edition. Pick a strength in **Support Settings**: **Light**, **Medium** or
-**Heavy**. Each preset sets the size of the tip, the body and the base.
+Go to the **Support** tab. Pick a strength in **Support Settings**: **Light**, **Medium** or
+**Heavy**. Each preset sets the size of the tip, the pillar and the pillar base.
 
 Then click the model wherever it needs holding up. Each click places a tip, and ResinSupport
-routes a body from it down to the plate, clear of your models. A support drawn in the warning
+routes a pillar from it down to the plate, clear of your models. A support drawn in the warning
 colour couldn't find a path: move the tip or the model. The status bar counts how many
 supports are in error.
 
@@ -105,11 +106,12 @@ A few things that save time:
 - <kbd>Z</kbd> braces the selected supports together, so tall ones don't sway.
 - Hold <kbd>X</kbd> to hide the supports around the pointer and see what's behind them.
 
-Every model stands on its own raft, which you set on the **Raft** tab of Support Settings.
+By default, each model's supports stand on a raft of their own. Change it, or turn it off with
+**Add a raft**, on the **Raft** tab of Support Settings.
 
 ## 5. Slice and check
 
-Go to **Slice** edition. ResinSupport slices the plate in the background as soon as you get
+Go to the **Slice** tab. ResinSupport slices the plate in the background as soon as you get
 there, and again a moment after you change a model or a setting. Set the layer height and
 exposures on the **Print Settings** card. **Slice Now** slices again straight away; **Cancel**
 stops it.
@@ -129,8 +131,9 @@ summary that follows gives the print time, the layer count and the resin used.
 
 Copy the file to your printer's USB stick and print.
 
-> **Check before you print.** The exported files read back correctly in UVtools, but none has
-> been printed yet. If you print one, please
+> **Check before you print.** None of the exported files has been printed yet. You can inspect
+> yours first with [UVtools](https://github.com/sn4k3/UVtools), a free tool that opens printer
+> files and shows their layers and settings. If you print one, please
 > [tell us how it went](https://github.com/panzergame/resinsupport/issues), good or bad.
 
 ## Save your work
@@ -142,6 +145,7 @@ file is kept next to it as a `.bak`.
 ## Next steps
 
 - [Printer setup](printer-setup.md): your own printer, file formats and mirroring.
-- [Object edition](object-edition.md), [Support edition](support-edition.md) and
-  [Slice edition](slice-edition.md): each stage in detail.
+- [Object tab](object-edition.md), [Support tab](support-edition.md) and
+  [Slice tab](slice-edition.md): each stage in detail.
+- [Glossary](glossary.md): the words of resin printing.
 - [Keyboard shortcuts](keyboard-shortcuts.md): every key, and how to change them.

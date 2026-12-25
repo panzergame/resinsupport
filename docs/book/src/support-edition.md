@@ -1,20 +1,48 @@
-# Support edition
+# Support tab
 
-Support edition is where you hold your models up. Switch to it with the **Support** tab or
-<kbd>Tab</kbd>.
+The **Support** tab is where you hold your models up. Click it, or press <kbd>Tab</kbd> to go from
+one tab to the next.
 
 ResinSupport doesn't place supports automatically yet: you choose each point a support
 touches, and it routes the rest down to the plate.
 
-![Support edition: supports under a tilted model, the Support Settings card on the left](images/support-edition.png)
+![The Support tab: supports under a tilted model, the Support Settings card on the left](images/support-edition.png)
+
+## The parts of a support
+
+```text
+  ═══════ model ═══════
+          \ /             tip: thin, touches the model and breaks off
+           O              joint: a ball where tip and pillar meet
+           ║
+           ║              pillar: one or more straight segments
+           O              joint: also where the pillar bends
+            \\
+             \\
+             /  \         pillar base: a cone that widens the foot
+  ══════════════════      raft: a plate shared by the model's supports
+```
+
+A **support** is everything that holds one or more points of the model: its tips, joints, pillar
+segments and pillar base.
+
+| Part | What it is | PrusaSlicer calls it |
+|---|---|---|
+| **Tip** | The thin cone that touches the model. Its end sinks slightly into the surface (**Penetration**). With **Contact shape** set to **Sphere**, it also has a small ball at the contact. | Pinhead |
+| **Joint** | The ball that links a tip to the pillar, or two pillar segments at a bend. | Junction |
+| **Pillar** | The column that carries the load down, in one or more **segments**. | Pillar |
+| **Pillar base** | The cone at the foot of the pillar. | Pillar base |
+| **Raft** | The plate under all of a model's supports. It isn't part of any one support. | Pad |
+
+Several tips can share one pillar: see [Branches](#branches).
 
 ## Place tips
 
-Click the model where it needs holding. Each click places a tip, and a body is routed from it
+Click the model where it needs holding. Each click places a tip, and a pillar is routed from it
 down to the plate, keeping clear of every model. A preview follows the pointer.
 
 To reach the undersides, orbit the view so you look slightly up at them. Seen from below, the
-bodies fade and clicks go through them to the surface.
+pillars fade and clicks go through them to the surface.
 
 - Click a tip to select it; <kbd>Shift</kbd>+click adds or removes.
 - Drag a box on empty space to select several.
@@ -32,13 +60,13 @@ picked when you placed it.
 
 ![The Support Settings card on its Tip tab](images/support-settings.png)
 
-- The **Tip**, **Body** and **Base** tabs set the sizes, drawn on a figure with numbers that match
+- The **Tip**, **Pillar** and **Pillar base** tabs set the sizes, drawn on a figure with numbers that match
   the fields. **Placement** sets how far a tip may lean.
 - Editing a preset resizes every support following it.
 - **Assign** makes the selected supports follow the picked preset.
 - **Restore Defaults** puts the preset back.
 
-Settings are kept with your preferences, not in the undo history.
+These settings are kept with your preferences: **Undo** doesn't affect them.
 
 ## Lines of tips
 
@@ -49,12 +77,13 @@ them as one step.
 
 ## Branches
 
-To give several tips one body, double-press a tip, then click each spot you want branched from
-it. <kbd>Esc</kbd> stops. Fewer bodies use less resin and leave fewer marks.
+To give several tips one pillar, double-press a tip, then click each spot you want branched from
+it. <kbd>Esc</kbd> stops. Fewer pillars use less resin and leave fewer marks.
 
 ## Move a tip or a path
 
-- To move a tip: select its support, press its contact handle, then press the new spot.
+- To move a tip: select its support, press the handle where the tip
+  touches the model, then press the new spot.
 - To reroute a support by hand: select its joints or segments and drag them with the arrows.
   An edited support keeps its shape; only its tip follows the model.
 - <kbd>Delete</kbd> on a selected joint or segment removes the whole support, branches included.
@@ -68,13 +97,14 @@ supports together:
 
 - **Pattern**: zig-zag or crossed struts.
 - **Pairing**: **Chain**, **Nearest neighbours**, or **Every pair in reach**.
-- **Reach**, **Angle**, **Diameter**, **Head gap** and **Foot gap** shape the struts.
+- **Reach**, **Angle**, **Diameter**, **Head gap** and **Foot gap** shape the struts. The
+  gaps are the space left free below the tips' joints and above the pillar bases.
 
 The card previews the braces; <kbd>Enter</kbd> adds them. Struts that would come near a model
 are left out. Editing a braced support removes its braces.
 
 ## Raft
 
-Every model stands on its own raft, under its supports' bases. Set it on the **Raft** tab of
-Support Settings: thickness, margin, how wide a gap to fill (**Merge gaps**), the edge's shape and
-an optional rim. One raft setting serves every preset.
+By default, each model has a raft of its own under its supports' pillar bases. Turn it off with **Add a
+raft** on the **Raft** tab of Support Settings, or set its thickness, margin, how wide a gap to
+fill (**Merge gaps**), the edge's shape and an optional rim. One raft setting serves every preset.

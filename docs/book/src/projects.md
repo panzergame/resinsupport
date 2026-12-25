@@ -2,7 +2,7 @@
 
 A project (`.rsup`) keeps your plate as you left it: the models, their names and placements,
 supports (with any paths you edited), braces, labels, per-model slicing settings, and which
-models are hidden. Each mesh is stored once, however many copies are on the plate.
+models are hidden.
 
 | Key | Does |
 |---|---|

@@ -1,7 +1,6 @@
 # Customising
 
-The gear at the top right opens **Preferences**. Changes are saved within a second. A setting
-that can't be read falls back to its default on its own, and the status bar says which.
+The gear at the top right opens **Preferences**. Changes are saved within a second.
 
 ## General
 
@@ -9,7 +8,7 @@ that can't be read falls back to its default on its own, and the status bar says
 
 - **Language**: the system's, or one you pick.
 - **Lift imported models** and **Arrange imported models**: what happens to a new model.
-- **Fade supports seen from below**: in Support edition, bodies fade as you look up at them, and
+- **Fade supports seen from below**: on the Support tab, pillars fade as you look up at them, and
   clicks go through them to the surface.
 - **Show the build plate**: off, the view shows a ground grid that follows the zoom instead.
 

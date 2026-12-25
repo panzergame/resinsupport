@@ -22,14 +22,16 @@ Still missing: automatic supports, hollowing, OBJ and 3MF import, and island and
 checks. The [roadmap](https://github.com/panzergame/resinsupport/blob/master/ROADMAP.md)
 tracks them.
 
-> **Early days.** The exported files read back correctly in UVtools, but none of them has
-> been printed yet. Please check the layers before you print, and
+> **Early days.** None of the exported files has been printed yet. Please check the layers
+> before you print. [UVtools](https://github.com/sn4k3/UVtools), a free tool to inspect printer
+> files, opens the exported ones. Then
 > [tell us how it went](https://github.com/panzergame/resinsupport/issues).
 
 ## Where to start
 
 - New here? Read [Getting started](getting-started.md).
 - Setting up a printer? See [Printer setup](printer-setup.md).
+- Not sure what a word means? See the [Glossary](glossary.md).
 - Looking for a key? See [Keyboard shortcuts](keyboard-shortcuts.md).
 - Found a bug or have an idea?
   [Open an issue](https://github.com/panzergame/resinsupport/issues/new).

@@ -28,7 +28,7 @@ Some tests draw with the GPU. On Linux without one, install Mesa's software Vulk
 - [`docs/architecture.md`](https://github.com/panzergame/resinsupport/blob/master/docs/architecture.md):
   the crates, their layers, and how a feature is built.
 - [`docs/features.md`](https://github.com/panzergame/resinsupport/blob/master/docs/features.md):
-  what the app does, as user stories. Its **Not yet** stories make the [roadmap](roadmap.md).
+  what the app does, as user stories. Its **Not yet** lists make the [roadmap](roadmap.md).
 - [`AGENTS.md`](https://github.com/panzergame/resinsupport/blob/master/AGENTS.md): the project's
   rules, each with the check that enforces it, for people and coding agents alike.
 

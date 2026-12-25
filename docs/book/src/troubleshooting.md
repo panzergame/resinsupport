@@ -6,8 +6,10 @@ graphics card you use, and attach the `.rsup` project and the STL if you can sha
 
 ## The app won't open
 
-**macOS says it can't be opened.** The packages aren't signed yet. Right-click ResinSupport in
-Applications and choose **Open**, or run:
+**macOS says it can't be opened.** The packages aren't signed yet. Try to open it once, then go to
+**System Settings › Privacy & Security**, scroll to **Security** and click **Open Anyway**
+([Apple's steps](https://support.apple.com/guide/mac-help/mh40616/mac)). The button stays for about an hour after you try to open the app.
+If it isn't there, run this in Terminal:
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/ResinSupport.app
@@ -42,9 +44,9 @@ It's kept, but left out of the slice. There are three reasons:
   Settings card.
 - **It's detached.** After a [reload](working-with-cad.md), its tip found no surface. Move it
   onto the model or delete it.
-- **Its edited path breaks a rule.** You placed its corners by hand, and now a tip leans past its
-  limits, the body leans too far or climbs, or it comes too close to a model. Drag the corners
-  again, or reset its path.
+- **Its edited path breaks a rule.** You moved its joints by hand, and now a tip leans past its
+  limits, the pillar leans too far or climbs, or it comes too close to a model. Drag the joints
+  again, or delete the support and place it again.
 
 **Every tip I place is in error.** The model may be inside out: its faces point inward, so
 undersides read as facing up. Repair it in your CAD or mesh tool and import it again.

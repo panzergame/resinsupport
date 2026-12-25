@@ -1,9 +1,9 @@
-# Object edition
+# Object tab
 
-Object edition is where you bring models in and put them where they'll print. Switch to it with
-the **Object** tab or <kbd>Tab</kbd>.
+The **Object** tab is where you bring models in and put them where they'll print. Click it, or
+press <kbd>Tab</kbd> to go from one tab to the next.
 
-![Object edition: the Models card, Object Settings and a tilted model above the plate](images/object-edition.png)
+![The Object tab: the Models card, Object Settings and a tilted model above the plate](images/object-edition.png)
 
 ## Import models
 
@@ -44,6 +44,9 @@ whole drag is one undo step. While you move a model, its supports and raft hide,
 again where they ended up once you let go.
 
 ## Lift
+
+Here, *lift* is a model's height above the plate, not the plate's movement between layers (that one
+is on the [Slice tab](slice-edition.md#lift-and-retract)).
 
 Models are held at the **Lift** height on the **Object Settings** card (5 mm by default), through
 rotations and scaling, so there's always room for supports underneath. Moving a model up or down

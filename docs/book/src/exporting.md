@@ -2,8 +2,8 @@
 
 When the layers look right, write the file your printer reads:
 
-1. In **Slice** edition, click **Export Print File** on the ribbon, or press <kbd>Ctrl+E</kbd> in
-   any edition.
+1. On the **Slice** tab, click **Export Print File** on the ribbon, or press <kbd>Ctrl+E</kbd> in
+   any tab.
 2. ResinSupport slices first if needed, then asks where to save. The dialog names your printer's
    format and adds its extension.
 3. A summary follows: layers, height, print time, resin used and cost, and the file's size.
@@ -20,7 +20,7 @@ v5), the GKtwo's CTB, the Anycubic Photon's file and Elegoo's GOO. With any othe
 **Export Print File** is dimmed and its tooltip says why. See
 [Printer setup](printer-setup.md#file-formats).
 
-> **Check before you print.** These files read back correctly in
-> [UVtools](https://github.com/sn4k3/UVtools) 7.1.2, with their settings and layers as written,
-> but none has been printed yet. If you print one,
+> **Check before you print.** None of these files has been printed yet. To inspect yours first, open it
+> in [UVtools](https://github.com/sn4k3/UVtools), a free tool that shows a printer file's layers
+> and settings. If you print one,
 > [tell us how it went](https://github.com/panzergame/resinsupport/issues).
