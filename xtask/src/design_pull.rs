@@ -24,7 +24,7 @@ pub fn design_pull(root: &Path) -> Vec<String> {
     }
 }
 
-fn read_lock(root: &Path) -> BTreeMap<String, String> {
+pub fn read_lock(root: &Path) -> BTreeMap<String, String> {
     std::fs::read_to_string(root.join(ICONS_LOCK))
         .unwrap_or_default()
         .lines()
@@ -33,7 +33,7 @@ fn read_lock(root: &Path) -> BTreeMap<String, String> {
         .collect()
 }
 
-fn write_lock(root: &Path, lock: &BTreeMap<String, String>) -> Result<(), String> {
+pub fn write_lock(root: &Path, lock: &BTreeMap<String, String>) -> Result<(), String> {
     let mut text = String::from(
         "# Each icon component's fingerprint as `cargo xtask design-pull` last wrote it: only a changed icon\n# is written back to crates/ui-egui/icons.\n",
     );

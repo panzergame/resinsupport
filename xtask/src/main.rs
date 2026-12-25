@@ -23,6 +23,16 @@ const UI_ONLY: &[&str] = &["eframe", "egui", "egui-wgpu", "rfd", "wgpu", "winit"
 const CRASH_GUARD: &str =
     "#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]";
 
+fn export_part(flag: &dyn Fn(&str) -> bool) -> design_export::Part {
+    if flag("--icons") {
+        design_export::Part::Icons
+    } else if flag("--screens") {
+        design_export::Part::Screens
+    } else {
+        design_export::Part::All { force: flag("--force") }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let task = args.first().cloned().unwrap_or_default();
@@ -44,12 +54,12 @@ fn main() -> ExitCode {
         "skills" => report("skills", skills::skills(&root)),
         "docs" => report("docs", docs::docs(&root, flag("--fix"))),
         "design-tokens" => report("design-tokens", design_tokens::design_tokens(&root, flag("--check"))),
-        "design-export" => report("design-export", design_export::design_export(&root, flag("--force"))),
+        "design-export" => report("design-export", design_export::design_export(&root, export_part(&flag))),
         "design-pull" => report("design-pull", design_pull::design_pull(&root)),
         "printer-catalog" => report("printer-catalog", printer_catalog::printer_catalog(&root, args.get(1).map(String::as_str))),
         _ => {
             eprintln!(
-                "usage: cargo xtask <{}> (fast [--base REF] [-p PACKAGE]... [--no-tests] [--list], lists --fix, i18n --check | --add-missing, design-tokens --check, design-export --force, docs --fix, printer-catalog <dir>)",
+                "usage: cargo xtask <{}> (fast [--base REF] [-p PACKAGE]... [--no-tests] [--list], lists --fix, i18n --check | --add-missing, design-tokens --check, design-export --icons | --screens | --force, docs --fix, printer-catalog <dir>)",
                 skills::TASKS.join(" | ")
             );
             false

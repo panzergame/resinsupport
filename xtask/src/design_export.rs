@@ -8,6 +8,10 @@
 //!   themes. Each control the kit marked becomes an instance of a component made of what that
 //!   control painted (its own shapes, its children's left out), its texts as text properties;
 //!   colours that are a Colour token in both themes are bound to it.
+//!
+//! `--screens` redraws the screens in the file that exists, adds the icons it lacks, and keeps the
+//! rest of it: the variables, the icons, every other page and the kit components those pages use.
+//! `--icons` gives its icon components the artwork of the code's masters, and touches nothing else.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -15,8 +19,10 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
+use crate::design_pull;
 use crate::design_tokens::{self, CodeToken, LINE_SOURCE, SINGLE_MODE, SOURCE_MODE, Value as Tok};
 use crate::figcraft::{Cli, named, reference, step};
+use crate::svg_norm;
 
 pub const DESIGN_FILE: &str = "design/resinsupport.figcraft";
 pub const ICONS_DIR: &str = "crates/ui-egui/icons";
@@ -119,6 +125,11 @@ fn rgba(v: &Value) -> Option<[u8; 4]> {
     let a = v.as_array()?;
     let at = |i: usize| a.get(i).and_then(Value::as_u64).and_then(|c| u8::try_from(c).ok());
     Some([at(0)?, at(1)?, at(2)?, at(3)?])
+}
+
+/// The theme an icon's own mark names; `icon_button` and `icon_label_button` are controls.
+fn icon_theme(kind: &str) -> Option<&str> {
+    kind.strip_prefix("icon_").filter(|t| matches!(*t, "dark" | "light"))
 }
 
 struct Mark {
@@ -247,7 +258,7 @@ fn tree(layer: &Layer) -> Tree {
                 && r[2] - r[0] <= m.rect[2] - m.rect[0] + 6.0
                 && r[3] - r[1] <= m.rect[3] - m.rect[1] + 6.0;
             // Icons own only their picture.
-            let fits = !m.kind.starts_with("icon_") || s["t"] == "image";
+            let fits = icon_theme(&m.kind).is_none() || s["t"] == "image";
             if inside && fits && best.is_none_or(|(_, a)| area(m.rect) < a) {
                 best = Some((j + 1, area(m.rect)));
             }
@@ -379,6 +390,9 @@ fn draw_shape(
         // A segment's fill and dividers move with the segments.
         if slots && horizontal != "leftRight" {
             horizontal = "scale".into();
+        } else if s["t"] != "text" && x <= pw / 2.0 && pw - (x + w) <= 2.0 {
+            // A section's rule, from its heading to the right edge, is as long as the card is wide.
+            horizontal = "leftRight".into();
         }
         let vertical = constraint(y, y + h, ph, "top", "bottom", "topBottom");
         props.insert("constraints".into(), json!({ "horizontal": horizontal, "vertical": vertical }));
@@ -531,14 +545,18 @@ fn emit(
     if w <= 0.0 || h <= 0.0 {
         return;
     }
-    if let Some(theme) = mark.kind.strip_prefix("icon_") {
+    if let Some(theme) = icon_theme(&mark.kind) {
         let Some(id) = cx.icons.get(&mark.label) else { return };
         let inst = sc.fresh("i");
         sc.steps.push(named(&inst, "instance.create", json!({ "component": id, "x": x, "y": y, "parent": parent })));
         sc.push("transform.scale", json!({ "ids": [reference(&inst)], "factor": w.max(h) / 64.0 }));
         let mode = if theme == "dark" { "Dark" } else { "Light" };
         sc.push("variable.setMode", json!({ "ids": [reference(&inst)], "collection": "Icon", "mode": mode }));
-        let tint = tr.shapes.get(node).and_then(|s| s.first()).and_then(|i| layer.shapes.get(*i)).and_then(|s| rgba(&s["tint"]));
+        let picture = tr.shapes.get(node).and_then(|s| s.first()).and_then(|i| layer.shapes.get(*i));
+        if picture.is_some_and(|s| s["turned"] == true) {
+            sc.push("object.flipV", json!({ "ids": [reference(&inst)] }));
+        }
+        let tint = picture.and_then(|s| rgba(&s["tint"]));
         if let Some(alpha) = tint.map(|t| t[3]).filter(|a| *a < 250) {
             sc.push("node.set", json!({ "ids": [reference(&inst)], "props": { "opacity": f64::from(alpha) / 255.0 } }));
         }
@@ -732,18 +750,393 @@ fn mkdir(p: &Path) -> Result<(), String> {
     std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))
 }
 
-pub fn design_export(root: &Path, force: bool) -> Vec<String> {
-    match export(root, force) {
+/// What `design-export` writes: the whole file, or only one part of the one that exists.
+pub enum Part {
+    All { force: bool },
+    Screens,
+    Icons,
+}
+
+pub fn design_export(root: &Path, part: Part) -> Vec<String> {
+    let result = match part {
+        Part::All { force } => export(root, force),
+        Part::Screens => refresh_screens(root),
+        Part::Icons => sync_icons(root),
+    };
+    match result {
         Ok(()) => Vec::new(),
         Err(e) => vec![e],
     }
+}
+
+/// Import the icon masters `names` on the page selected, after the `placed` icons it has, and read
+/// their colours back. The index of each one's import step; its colours are the next step's.
+fn import_icons(root: &Path, steps: &mut Vec<Value>, names: &[String], placed: usize, icons_in: &Path) -> Result<Vec<usize>, String> {
+    let mut at = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        let src = std::fs::read_to_string(root.join(ICONS_DIR).join(format!("{name}.svg"))).map_err(|e| format!("{name}.svg: {e}"))?;
+        let line = design_tokens::hex_of(LINE_SOURCE);
+        let pre = src.replace("currentColor", &line).replace("fill=\"white\"", &format!("fill=\"{MASK_WHITE}\""));
+        let path = icons_in.join(format!("{name}.svg"));
+        std::fs::write(&path, pre).map_err(|e| format!("{}: {e}", path.display()))?;
+        let slot = (placed + i) as u32;
+        let (x, y) = (f64::from(slot % 10) * 96.0, f64::from(slot / 10) * 112.0);
+        at.push(steps.len());
+        steps.push(named(&format!("icon_{i}"), "file.import", json!({ "path": path, "x": x, "y": y })));
+        steps.push(step("selection.colors", json!({ "ids": [reference(&format!("icon_{i}"))] })));
+    }
+    Ok(at)
+}
+
+/// Bind the colours of the icons imported at the steps `at` (their results: `results`) to the Icon
+/// variables. The imported frames by name.
+fn bind_icons(
+    steps: &mut Vec<Value>,
+    tokens: &[CodeToken],
+    names: &[String],
+    at: &[usize],
+    results: &[Value],
+) -> Result<HashMap<String, u64>, String> {
+    let roles: HashMap<String, String> = tokens
+        .iter()
+        .filter(|t| t.collection == "Icon")
+        .filter_map(|t| {
+            t.values
+                .iter()
+                .find(|(m, _)| m == SOURCE_MODE)
+                .and_then(|(_, v)| if let Tok::Colour(c) = v { Some((design_tokens::hex_of(*c), t.name.clone())) } else { None })
+        })
+        .collect();
+    let mut icons = HashMap::new();
+    for (name, at) in names.iter().zip(at) {
+        let id = results.get(*at).and_then(|r| r["id"].as_u64()).ok_or_else(|| format!("icon {name}: not imported"))?;
+        let colours = results.get(at + 1).and_then(|r| r["colors"].as_array()).cloned().unwrap_or_default();
+        for c in colours {
+            let col = &c["paint"]["color"];
+            let ch = |k: &str| col[k].as_f64().map(|v| (v * 255.0).round() as u8);
+            let (Some(r), Some(g), Some(bl)) = (ch("r"), ch("g"), ch("b")) else { continue };
+            let hex = design_tokens::hex_of([r, g, bl, 255]);
+            if hex == MASK_WHITE || hex == "#000000" {
+                continue;
+            }
+            let role = roles.get(&hex).ok_or_else(|| format!("icon {name}: {hex} is not an icon role's colour"))?;
+            steps.push(step("selection.bindColorVariable", json!({ "targets": c["targets"], "variable": role })));
+        }
+        icons.insert(name.clone(), id);
+    }
+    Ok(icons)
+}
+
+/// Make the icons imported at the steps `at` components, as `bind_icons`. The components by name.
+fn make_icons(
+    steps: &mut Vec<Value>,
+    tokens: &[CodeToken],
+    names: &[String],
+    at: &[usize],
+    results: &[Value],
+) -> Result<HashMap<String, u64>, String> {
+    let icons = bind_icons(steps, tokens, names, at, results)?;
+    for (name, id) in names.iter().filter_map(|n| Some((n, icons.get(n)?))) {
+        steps.push(icon_name(name, *id));
+        steps.push(step("component.create", json!({ "ids": [id] })));
+    }
+    Ok(icons)
+}
+
+fn icon_name(name: &str, id: u64) -> Value {
+    step("node.set", json!({ "ids": [id], "props": { "name": format!("icon/{name}") } }))
+}
+
+/// The icon components of a `component.list`, by name.
+fn icon_components(list: Option<&Value>) -> HashMap<String, u64> {
+    let components = list.and_then(Value::as_array).into_iter().flatten();
+    components.filter_map(|c| Some((c["name"].as_str()?.strip_prefix("icon/")?.to_string(), c["id"].as_u64()?))).collect()
+}
+
+/// The icon masters' names, sorted.
+fn master_names(root: &Path) -> Result<Vec<String>, String> {
+    let mut names: Vec<String> = std::fs::read_dir(root.join(ICONS_DIR))
+        .map_err(|e| format!("{ICONS_DIR}: {e}"))?
+        .filter_map(|e| e.ok()?.path().file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+/// Draw every captured screen on its theme's page, and the kit components they show that `comps`
+/// does not have yet on the Components page. `pages`: components, light screens, dark screens.
+/// The screens drawn, by their names in the script.
+fn draw_screens(
+    root: &Path,
+    sc: &mut Script,
+    comps: &mut Components,
+    tokens: &[CodeToken],
+    icons: &HashMap<String, u64>,
+    capture: &Path,
+    (page_components, page_light, page_dark): (u64, u64, u64),
+) -> Result<Vec<String>, String> {
+    let palette = Palette {
+        colours: tokens
+            .iter()
+            .filter(|t| t.collection == "Colour")
+            .filter_map(|t| {
+                let get =
+                    |m: &str| t.values.iter().find(|(mode, _)| mode == m).and_then(|(_, v)| if let Tok::Colour(c) = v { Some(*c) } else { None });
+                Some((t.name.clone(), get("Light")?, get("Dark")?))
+            })
+            .collect(),
+    };
+    let messages = message_ids(root);
+    let cx = Ctx { palette: &palette, messages: &messages, viewport: viewport_colours(root), icons };
+    let mut shots: Vec<Shot> = std::fs::read_dir(capture)
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .map(|p| read_shot(&p))
+        .collect::<Result<_, _>>()?;
+    shots.sort_by(|x, y| (x.dark, &x.name).cmp(&(y.dark, &y.name)));
+    let mut placed = [0usize; 2];
+    let mut screens = Vec::new();
+    for shot in &shots {
+        let partner = shots.iter().find(|o| o.name == shot.name && o.dark != shot.dark);
+        let slot = usize::from(shot.dark);
+        let i = placed.get(slot).copied().unwrap_or(0);
+        if let Some(p) = placed.get_mut(slot) {
+            *p += 1;
+        }
+        let page = if shot.dark { page_dark } else { page_light };
+        sc.push("page.select", json!({ "id": page }));
+        let screen = sc.create(json!({ "type": "frame", "name": shot.name, "x": f64::from(i as u32 % 3) * (shot.size.0 + 160.0),
+            "y": f64::from(i as u32 / 3) * (shot.size.1 + 200.0), "width": shot.size.0, "height": shot.size.1,
+            "props": { "fill": "none", "clip": true }, "select": false }));
+        screens.push(screen.clone());
+        let mode = if shot.dark { "Dark" } else { "Light" };
+        sc.push("variable.setMode", json!({ "ids": [reference(&screen)], "collection": "Colour", "mode": mode }));
+        sc.push("variable.setMode", json!({ "ids": [reference(&screen)], "collection": "Icon", "mode": mode }));
+        for (li, layer) in shot.layers.iter().enumerate() {
+            let partner_layer = partner.and_then(|p| p.layers.get(li));
+            let tr = tree(layer);
+            let group = sc
+                .create(json!({ "type": "frame", "name": layer_name(layer, &tr), "x": 0, "y": 0, "width": shot.size.0, "height": shot.size.1,
+                "parent": reference(&screen), "props": { "fill": "none", "clip": false }, "select": false }));
+            // Shapes no control claimed, then the controls, in paint order of their first shape.
+            for si in tr.shapes.first().cloned().unwrap_or_default() {
+                if let Some(s) = layer.shapes.get(si) {
+                    draw_shape(sc, &cx, s, partner_layer.and_then(|p| p.shapes.get(si)), shot.dark, &reference(&group), (0.0, 0.0), None, false);
+                }
+            }
+            for k in tr.children.first().cloned().unwrap_or_default() {
+                emit(sc, &cx, comps, page_components, layer, partner_layer, &tr, k, shot.dark, &reference(&group), (0.0, 0.0));
+            }
+        }
+    }
+    Ok(screens)
+}
+
+/// Redraw the screens of the design file from the app as it is, keeping everything else in it. A
+/// kit component is kept while a layer outside the screens is an instance of it.
+fn refresh_screens(root: &Path) -> Result<(), String> {
+    let file = root.join(DESIGN_FILE);
+    if !file.is_file() {
+        return Err(format!("{DESIGN_FILE}: no design file (cargo xtask design-export makes it)"));
+    }
+    let cli = Cli::find()?;
+    let work = work_dir(root);
+    let (capture, icons_in, scripts) = (work.join("capture"), work.join("icons-in"), work.join("scripts"));
+    for d in [&capture, &icons_in, &scripts] {
+        let _ = std::fs::remove_dir_all(d);
+        mkdir(d)?;
+    }
+    let tokens = design_tokens::code_tokens(root).map_err(|p| p.join("\n  "))?;
+    run_capture(root, &capture)?;
+    let design = root.join("design");
+    let read = [design.as_path(), work.as_path()];
+
+    let ask = [step("page.list", json!({})), step("component.list", json!({}))];
+    let listed = cli.run(&scripts, "screens-a", &ask, Some(&file), None, &read, &[])?;
+    // An icon new to the code since the file was made has no component yet.
+    let mut icons = icon_components(listed.get(1));
+    let new_icons: Vec<String> = master_names(root)?.into_iter().filter(|n| !icons.contains_key(n)).collect();
+    let page = |name: &str| {
+        let pages = listed.first().and_then(Value::as_array).into_iter().flatten();
+        pages.filter(|p| p["name"] == name).find_map(|p| p["id"].as_u64()).ok_or_else(|| format!("{DESIGN_FILE}: no page `{name}`"))
+    };
+    let pages = (page("Components")?, page("Screens · Light")?, page("Screens · Dark")?);
+    let children = |id: u64| step("node.get", json!({ "id": id, "depth": 1, "fields": ["name", "y", "height"] }));
+    let old = cli.run(&scripts, "screens-b", &[children(pages.1), children(pages.2)], Some(&file), None, &read, &[])?;
+    let ids: Vec<u64> = old.iter().flat_map(|p| p["children"].as_array().into_iter().flatten()).filter_map(|n| n["id"].as_u64()).collect();
+
+    // Without the old screens, the components left with no instance were theirs alone.
+    let stage = work.join("stage.figcraft");
+    let mut clear = vec![step("page.select", json!({ "id": page("Icons")? }))];
+    let new_at = import_icons(root, &mut clear, &new_icons, icons.len(), &icons_in)?;
+    if !ids.is_empty() {
+        clear.push(step("edit.delete", json!({ "ids": ids })));
+    }
+    clear.extend([step("component.list", json!({})), children(pages.0)]);
+    let cleared = cli.run(&scripts, "screens-c", &clear, Some(&file), Some(&stage), &read, &[&work])?;
+    let mut results = cleared.iter().rev();
+    let (kit, listed) = (results.next(), results.next());
+    let components: Vec<&Value> = listed.and_then(Value::as_array).into_iter().flatten().collect();
+    let unused: Vec<u64> = components.iter().filter(|c| c["page"] == pages.0 && c["instances"] == 0).filter_map(|c| c["id"].as_u64()).collect();
+
+    // New components are numbered after those kept, and placed under them.
+    let mut comps = Components { by_sig: HashMap::new(), count: BTreeMap::new(), rows: BTreeMap::new(), next_row: 0.0 };
+    for c in kit.and_then(|k| k["children"].as_array()).into_iter().flatten() {
+        if c["id"].as_u64().is_some_and(|id| unused.contains(&id)) {
+            continue;
+        }
+        if let Some((kind, n)) = c["name"].as_str().and_then(|n| n.rsplit_once('/')).and_then(|(k, n)| Some((k, n.parse::<usize>().ok()?))) {
+            let count = comps.count.entry(kind.to_string()).or_insert(0);
+            *count = n.max(*count);
+        }
+        let bottom = c["y"].as_f64().unwrap_or(0.0) + c["height"].as_f64().unwrap_or(0.0);
+        comps.next_row = comps.next_row.max(bottom + 48.0);
+    }
+    let mut steps = Vec::new();
+    icons.extend(make_icons(&mut steps, &tokens, &new_icons, &new_at, &cleared)?);
+    let mut sc = Script { steps, next: 0 };
+    if !unused.is_empty() {
+        sc.push("edit.delete", json!({ "ids": unused }));
+    }
+    let screens = draw_screens(root, &mut sc, &mut comps, &tokens, &icons, &capture, pages)?;
+    // They show the code as it is, so a later edit of one is a change to port (`dev.compare`).
+    let drawn: Vec<Value> = screens.iter().map(|s| reference(s)).collect();
+    sc.push("node.set", json!({ "ids": drawn, "props": { "devStatus": "readyForDev" } }));
+    eprintln!(
+        "  redrawing {} screens of {DESIGN_FILE}: {} steps, {} components made, {} removed",
+        screens.len(),
+        sc.steps.len(),
+        comps.by_sig.len(),
+        unused.len()
+    );
+    cli.run(&scripts, "screens-d", &sc.steps, Some(&stage), Some(&file), &read, &[&work, &design])?;
+    // Only the new icons' fingerprints: any other the lock lacks or differs from stays to pull.
+    let mut lock = design_pull::read_lock(root);
+    design_pull::pull(root, &cli, false)?;
+    let read = design_pull::read_lock(root);
+    lock.extend(read.into_iter().filter(|(name, _)| new_icons.contains(name)));
+    design_pull::write_lock(root, &lock)?;
+    let problems = design_tokens::design_tokens(root, false);
+    if problems.is_empty() { Ok(()) } else { Err(problems.join("\n  ")) }
+}
+
+/// Give the design file's icon components the code's artwork where the two draw differently, and
+/// record every icon as pulled. A component keeps its id, so its instances follow it.
+fn sync_icons(root: &Path) -> Result<(), String> {
+    let file = root.join(DESIGN_FILE);
+    if !file.is_file() {
+        return Err(format!("{DESIGN_FILE}: no design file (cargo xtask design-export makes it)"));
+    }
+    let cli = Cli::find()?;
+    let work = work_dir(root);
+    let (icons_in, icons_out, scripts) = (work.join("icons-in"), work.join("icons-out"), work.join("scripts"));
+    for d in [&icons_in, &icons_out, &scripts] {
+        let _ = std::fs::remove_dir_all(d);
+        mkdir(d)?;
+    }
+    let tokens = design_tokens::code_tokens(root).map_err(|p| p.join("\n  "))?;
+    let names = master_names(root)?;
+    let design = root.join("design");
+    let read = [design.as_path(), work.as_path()];
+    let listed = cli.run(&scripts, "icons-a", &[step("page.list", json!({})), step("component.list", json!({}))], Some(&file), None, &read, &[])?;
+    let pages = listed.first().and_then(Value::as_array).into_iter().flatten();
+    let page = pages.filter(|p| p["name"] == "Icons").find_map(|p| p["id"].as_u64()).ok_or_else(|| format!("{DESIGN_FILE}: no page `Icons`"))?;
+    let components = icon_components(listed.get(1));
+
+    // Both go through FigCraft's export, so only what is drawn differently differs.
+    let stage = work.join("stage.figcraft");
+    let mut import = vec![step("page.select", json!({ "id": page }))];
+    let at = import_icons(root, &mut import, &names, components.len(), &icons_in)?;
+    let imported = cli.run(&scripts, "icons-b", &import, Some(&file), Some(&stage), &read, &[&work])?;
+    let mut steps = Vec::new();
+    let fresh = bind_icons(&mut steps, &tokens, &names, &at, &imported)?;
+    let mut compare = steps.clone();
+    let mut looks: Vec<(&String, u64, Option<u64>)> = Vec::new();
+    for name in &names {
+        let Some(new) = fresh.get(name).copied() else { continue };
+        let old = components.get(name).copied();
+        looks.push((name, new, old));
+        for (id, side) in [(Some(new), "code"), (old, "design")] {
+            let Some(id) = id else { continue };
+            compare.push(step("variable.setMode", json!({ "ids": [id], "collection": "Icon", "mode": SOURCE_MODE })));
+            let path = icons_out.join(format!("{name}.{side}.svg"));
+            compare.push(step("file.exportSvg", json!({ "ids": [id], "path": path, "svgOutlineText": true })));
+        }
+        if let Some(old) = old {
+            compare.push(named(&format!("old_{name}"), "node.get", json!({ "id": old, "depth": 1, "fields": ["x", "y"] })));
+        }
+        compare.push(named(&format!("new_{name}"), "node.get", json!({ "id": new, "depth": 1, "fields": ["name"] })));
+    }
+    let compared = cli.run(&scripts, "icons-c", &compare, Some(&stage), None, &read, &[&work])?;
+    let node = |label: String| compare.iter().position(|s| s["as"] == label).and_then(|i| compared.get(i));
+    let children = |label: String| -> Vec<u64> {
+        node(label).and_then(|r| r["children"].as_array()).into_iter().flatten().filter_map(|c| c["id"].as_u64()).collect()
+    };
+    let drawn = |name: &str, side: &str| -> Result<String, String> {
+        let path = icons_out.join(format!("{name}.{side}.svg"));
+        let svg = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        svg_norm::normalise(&svg, name, &|c| Ok(c.to_string())).map_err(|e| format!("icon {name}: {e}"))
+    };
+    let mut changed = 0;
+    let (mut check, mut redrawn) = (Vec::new(), Vec::new());
+    for (name, new, old) in looks {
+        let Some(old) = old else {
+            steps.extend([icon_name(name, new), step("component.create", json!({ "ids": [new] }))]);
+            eprintln!("  icon/{name}: added");
+            changed += 1;
+            continue;
+        };
+        // A design component the export cannot be read from is replaced like any other difference.
+        if drawn(name, "design").ok() != Some(drawn(name, "code")?) {
+            let gone = children(format!("old_{name}"));
+            if !gone.is_empty() {
+                steps.push(step("edit.delete", json!({ "ids": gone })));
+            }
+            // A layer moved into another frame stays where it is on the page.
+            let at = node(format!("old_{name}")).ok_or_else(|| format!("icon {name}: not read"))?;
+            steps.push(step("node.set", json!({ "ids": [new], "props": { "x": at["x"], "y": at["y"] } })));
+            steps.push(step("node.reparent", json!({ "ids": children(format!("new_{name}")), "parent": old })));
+            steps.push(step("node.set", json!({ "ids": [old], "props": { "fill": "none", "stroke": "none" } })));
+            check.push(step("variable.setMode", json!({ "ids": [old], "collection": "Icon", "mode": SOURCE_MODE })));
+            let path = icons_out.join(format!("{name}.synced.svg"));
+            check.push(step("file.exportSvg", json!({ "ids": [old], "path": path, "svgOutlineText": true })));
+            redrawn.push(name);
+            eprintln!("  icon/{name}: redrawn from the code");
+            changed += 1;
+        }
+        steps.push(step("edit.delete", json!({ "ids": [new] })));
+    }
+    for name in components.keys().filter(|n| !names.contains(n)) {
+        eprintln!("  note: the code has no {ICONS_DIR}/{name}.svg; icon/{name} is left as it is");
+    }
+    eprintln!("  {} icons, {changed} changed in {DESIGN_FILE}", names.len());
+    if changed > 0 {
+        let synced = work.join("synced.figcraft");
+        cli.run(&scripts, "icons-d", &steps, Some(&stage), Some(&synced), &read, &[&work])?;
+        cli.run(&scripts, "icons-e", &check, Some(&synced), None, &read, &[&work])?;
+        for name in redrawn {
+            if drawn(name, "synced")? != drawn(name, "code")? {
+                return Err(format!("icon {name}: the design file would not draw it as the code does; {DESIGN_FILE} is left as it was"));
+            }
+        }
+        std::fs::copy(&synced, &file).map_err(|e| format!("{DESIGN_FILE}: {e}"))?;
+    }
+    // The two agree: every fingerprint is the pulled one, so the next pull rewrites none of them.
+    // An icon only the design file has stays to pull.
+    let before = design_pull::read_lock(root);
+    design_pull::pull(root, &cli, false)?;
+    let mut lock = design_pull::read_lock(root);
+    lock.retain(|name, _| names.contains(name));
+    lock.extend(before.into_iter().filter(|(name, _)| components.contains_key(name) && !names.contains(name)));
+    design_pull::write_lock(root, &lock)
 }
 
 fn export(root: &Path, force: bool) -> Result<(), String> {
     let file = root.join(DESIGN_FILE);
     if file.exists() && !force {
         return Err(format!(
-            "{DESIGN_FILE} exists and owns the tokens: edit it, then `cargo xtask design-pull` (--force rebuilds it from the code, losing its edits)"
+            "{DESIGN_FILE} exists and owns the tokens: edit it, then `cargo xtask design-pull` (--screens redraws its screens and --icons its icons, keeping the rest; --force rebuilds it from the code, losing its edits)"
         ));
     }
     let cli = Cli::find()?;
@@ -766,23 +1159,8 @@ fn export(root: &Path, force: bool) -> Result<(), String> {
         a.push(named(name, "page.add", json!({ "name": page })));
     }
     a.push(step("page.select", json!({ "id": reference("page_icons") })));
-    let mut icon_names: Vec<String> = std::fs::read_dir(root.join(ICONS_DIR))
-        .map_err(|e| format!("{ICONS_DIR}: {e}"))?
-        .filter_map(|e| e.ok()?.path().file_stem().map(|s| s.to_string_lossy().into_owned()))
-        .collect();
-    icon_names.sort();
-    let mut icon_steps = Vec::new();
-    for (i, name) in icon_names.iter().enumerate() {
-        let src = std::fs::read_to_string(root.join(ICONS_DIR).join(format!("{name}.svg"))).map_err(|e| format!("{name}.svg: {e}"))?;
-        let line = design_tokens::hex_of(LINE_SOURCE);
-        let pre = src.replace("currentColor", &line).replace("fill=\"white\"", &format!("fill=\"{MASK_WHITE}\""));
-        let path = icons_in.join(format!("{name}.svg"));
-        std::fs::write(&path, pre).map_err(|e| format!("{}: {e}", path.display()))?;
-        let at = (f64::from(i as u32 % 10) * 96.0, f64::from(i as u32 / 10) * 112.0);
-        icon_steps.push(a.len());
-        a.push(named(&format!("icon_{i}"), "file.import", json!({ "path": path, "x": at.0, "y": at.1 })));
-        a.push(step("selection.colors", json!({ "ids": [reference(&format!("icon_{i}"))] })));
-    }
+    let icon_names = master_names(root)?;
+    let icon_steps = import_icons(root, &mut a, &icon_names, 0, &icons_in)?;
     let stage = work.join("stage.figcraft");
     let results = cli.run(&scripts, "export-a", &a, None, Some(&stage), &[root], &[&work])?;
     let page_id = |name: &str| a.iter().position(|s| s["as"] == name).and_then(|i| results.get(i)).and_then(|r| r["id"].as_u64());
@@ -790,102 +1168,21 @@ fn export(root: &Path, force: bool) -> Result<(), String> {
         ["page_icons", "page_components", "page_screens", "page_dark"].iter().filter_map(|n| Some((n.to_string(), page_id(n)?))).collect();
 
     // Phase B: icon components, kit components, screens.
-    let roles: HashMap<String, String> = tokens
-        .iter()
-        .filter(|t| t.collection == "Icon")
-        .filter_map(|t| {
-            t.values
-                .iter()
-                .find(|(m, _)| m == SOURCE_MODE)
-                .and_then(|(_, v)| if let Tok::Colour(c) = v { Some((design_tokens::hex_of(*c), t.name.clone())) } else { None })
-        })
-        .collect();
     // Phase B runs in a fresh session: the pages are known by id.
     let page = |name: &str| pages.iter().find(|(n, _)| n == name).map(|(_, id)| *id).ok_or_else(|| format!("page {name} was not made"));
     let (page_components, page_light, page_dark) = (page("page_components")?, page("page_screens")?, page("page_dark")?);
     let mut b: Vec<Value> = Vec::new();
-    let mut icons: HashMap<String, u64> = HashMap::new();
-    for (name, at) in icon_names.iter().zip(&icon_steps) {
-        let id = results.get(*at).and_then(|r| r["id"].as_u64()).ok_or_else(|| format!("icon {name}: not imported"))?;
-        let colours = results.get(at + 1).and_then(|r| r["colors"].as_array()).cloned().unwrap_or_default();
-        for c in colours {
-            let col = &c["paint"]["color"];
-            let ch = |k: &str| col[k].as_f64().map(|v| (v * 255.0).round() as u8);
-            let (Some(r), Some(g), Some(bl)) = (ch("r"), ch("g"), ch("b")) else { continue };
-            let hex = design_tokens::hex_of([r, g, bl, 255]);
-            if hex == MASK_WHITE || hex == "#000000" {
-                continue;
-            }
-            let role = roles.get(&hex).ok_or_else(|| format!("icon {name}: {hex} is not an icon role's colour"))?;
-            b.push(step("selection.bindColorVariable", json!({ "targets": c["targets"], "variable": role })));
-        }
-        b.push(step("node.set", json!({ "ids": [id], "props": { "name": format!("icon/{name}") } })));
-        b.push(step("component.create", json!({ "ids": [id] })));
-        icons.insert(name.clone(), id);
-    }
-
-    let palette = Palette {
-        colours: tokens
-            .iter()
-            .filter(|t| t.collection == "Colour")
-            .filter_map(|t| {
-                let get =
-                    |m: &str| t.values.iter().find(|(mode, _)| mode == m).and_then(|(_, v)| if let Tok::Colour(c) = v { Some(*c) } else { None });
-                Some((t.name.clone(), get("Light")?, get("Dark")?))
-            })
-            .collect(),
-    };
-    let messages = message_ids(root);
-    let cx = Ctx { palette: &palette, messages: &messages, viewport: viewport_colours(root), icons: &icons };
+    let icons = make_icons(&mut b, &tokens, &icon_names, &icon_steps, &results)?;
     let mut sc = Script { steps: b, next: 0 };
-    let mut shots: Vec<Shot> = std::fs::read_dir(&capture)
-        .map_err(|e| e.to_string())?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "json"))
-        .map(|p| read_shot(&p))
-        .collect::<Result<_, _>>()?;
-    shots.sort_by(|x, y| (x.dark, &x.name).cmp(&(y.dark, &y.name)));
     let mut comps = Components { by_sig: HashMap::new(), count: BTreeMap::new(), rows: BTreeMap::new(), next_row: 0.0 };
-    let mut placed = [0usize; 2];
-    for shot in &shots {
-        let partner = shots.iter().find(|o| o.name == shot.name && o.dark != shot.dark);
-        let slot = usize::from(shot.dark);
-        let i = placed.get(slot).copied().unwrap_or(0);
-        if let Some(p) = placed.get_mut(slot) {
-            *p += 1;
-        }
-        let page = if shot.dark { page_dark } else { page_light };
-        sc.push("page.select", json!({ "id": page }));
-        let screen = sc.create(json!({ "type": "frame", "name": shot.name, "x": f64::from(i as u32 % 3) * (shot.size.0 + 160.0),
-            "y": f64::from(i as u32 / 3) * (shot.size.1 + 200.0), "width": shot.size.0, "height": shot.size.1,
-            "props": { "fill": "none", "clip": true }, "select": false }));
-        let mode = if shot.dark { "Dark" } else { "Light" };
-        sc.push("variable.setMode", json!({ "ids": [reference(&screen)], "collection": "Colour", "mode": mode }));
-        sc.push("variable.setMode", json!({ "ids": [reference(&screen)], "collection": "Icon", "mode": mode }));
-        for (li, layer) in shot.layers.iter().enumerate() {
-            let partner_layer = partner.and_then(|p| p.layers.get(li));
-            let tr = tree(layer);
-            let group = sc
-                .create(json!({ "type": "frame", "name": layer_name(layer, &tr), "x": 0, "y": 0, "width": shot.size.0, "height": shot.size.1,
-                "parent": reference(&screen), "props": { "fill": "none", "clip": false }, "select": false }));
-            // Shapes no control claimed, then the controls, in paint order of their first shape.
-            for si in tr.shapes.first().cloned().unwrap_or_default() {
-                if let Some(s) = layer.shapes.get(si) {
-                    draw_shape(&mut sc, &cx, s, partner_layer.and_then(|p| p.shapes.get(si)), shot.dark, &reference(&group), (0.0, 0.0), None, false);
-                }
-            }
-            for k in tr.children.first().cloned().unwrap_or_default() {
-                emit(&mut sc, &cx, &mut comps, page_components, layer, partner_layer, &tr, k, shot.dark, &reference(&group), (0.0, 0.0));
-            }
-        }
-    }
+    draw_screens(root, &mut sc, &mut comps, &tokens, &icons, &capture, (page_components, page_light, page_dark))?;
     sc.push("page.select", json!({ "id": 1 }));
     tokens_page(&mut sc, &tokens);
     eprintln!("  building {DESIGN_FILE}: {} steps, {} components", sc.steps.len(), comps.by_sig.len());
     cli.run(&scripts, "export-b", &sc.steps, Some(&stage), Some(&file), &[root], &[&work, &root.join("design")])?;
 
     // The design file now owns the tokens: export them, and the icons' fingerprints.
-    crate::design_pull::pull(root, &cli, false)?;
+    design_pull::pull(root, &cli, false)?;
     let problems = design_tokens::design_tokens(root, false);
     if problems.is_empty() { Ok(()) } else { Err(problems.join("\n  ")) }
 }

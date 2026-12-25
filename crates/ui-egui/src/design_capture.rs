@@ -64,6 +64,25 @@ fn shown_text(galley: &egui::Galley) -> String {
     rows.join("\n")
 }
 
+/// The part of the line `a` to `b` inside `clip`.
+fn clip_line(a: Pos2, b: Pos2, clip: Rect) -> Option<[Pos2; 2]> {
+    let d = b - a;
+    let (mut from, mut to) = (0.0_f32, 1.0_f32);
+    for (start, along, lo, hi) in [(a.x, d.x, clip.min.x, clip.max.x), (a.y, d.y, clip.min.y, clip.max.y)] {
+        if along.abs() < 1e-6 {
+            if start < lo || start > hi {
+                return None;
+            }
+        } else {
+            let (t0, t1) = ((lo - start) / along, (hi - start) / along);
+            from = from.max(t0.min(t1));
+            to = to.min(t0.max(t1));
+        }
+    }
+    (from < to).then(|| [a + d * from, a + d * to])
+}
+
+/// `shape` as the design file draws it, a line or a box cut where `clip` cuts it on screen.
 fn shape_json(shape: &Shape, clip: Rect, out: &mut Vec<Value>) {
     let bounds = shape.visual_bounding_rect();
     if bounds.is_positive() && !clip.intersects(bounds) {
@@ -74,7 +93,8 @@ fn shape_json(shape: &Shape, clip: Rect, out: &mut Vec<Value>) {
         Shape::Vec(shapes) => shapes.iter().for_each(|s| shape_json(s, clip, out)),
         Shape::Rect(r) => out.push(json!({
             "t": "rect",
-            "rect": rect_json(r.rect),
+            // A shadow (blurred) is drawn whole: its edge is soft.
+            "rect": rect_json(if r.blur_width > 0.0 { r.rect } else { r.rect.intersect(clip) }),
             "fill": fill(r.fill),
             "stroke": stroke(r.stroke.width, r.stroke.color),
             "stroke_kind": format!("{:?}", r.stroke_kind),
@@ -93,13 +113,17 @@ fn shape_json(shape: &Shape, clip: Rect, out: &mut Vec<Value>) {
             "fill": fill(e.fill),
             "stroke": stroke(e.stroke.width, e.stroke.color),
         })),
-        Shape::LineSegment { points, stroke: s } => out.push(json!({
-            "t": "path",
-            "points": points.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>(),
-            "closed": false,
-            "fill": Value::Null,
-            "stroke": stroke(s.width, s.color),
-        })),
+        Shape::LineSegment { points: [a, b], stroke: s } => {
+            if let Some(points) = clip_line(*a, *b, clip) {
+                out.push(json!({
+                    "t": "path",
+                    "points": points.map(|p| [p.x, p.y]),
+                    "closed": false,
+                    "fill": Value::Null,
+                    "stroke": stroke(s.width, s.color),
+                }));
+            }
+        }
         Shape::Path(p) => {
             let colour = match &p.stroke.color {
                 ColorMode::Solid(c) => *c,
@@ -142,10 +166,18 @@ fn shape_json(shape: &Shape, clip: Rect, out: &mut Vec<Value>) {
                 "elided": t.galley.elided,
             }));
         }
+        // The fade over a scrolled list's cut edge: it hides what is under it, and draws nothing.
+        Shape::Mesh(m) if m.vertices.iter().any(|v| v.color.a() == 0) => {}
         Shape::Mesh(m) => {
             let r = m.calc_bounds();
             let tint = m.vertices.first().map_or(Color32::WHITE, |v| v.color);
-            out.push(json!({ "t": "image", "rect": rect_json(r), "texture": format!("{:?}", m.texture_id), "tint": colour(tint) }));
+            // `icons::paint_turned`: the picture's top is at the rect's bottom.
+            let top = |a: &&egui::epaint::Vertex, b: &&egui::epaint::Vertex| a.pos.y.total_cmp(&b.pos.y);
+            let turned = match (m.vertices.iter().min_by(top), m.vertices.iter().max_by(top)) {
+                (Some(first), Some(last)) => first.uv.y > last.uv.y,
+                _ => false,
+            };
+            out.push(json!({ "t": "image", "rect": rect_json(r), "texture": format!("{:?}", m.texture_id), "tint": colour(tint), "turned": turned }));
         }
         Shape::Callback(c) => out.push(json!({ "t": "callback", "rect": rect_json(c.rect) })),
         Shape::Band(b) => out.push(json!({ "t": "band", "rect": rect_json(shape.visual_bounding_rect()), "fill": fill(b.fill), "stroke": stroke(b.stroke.width, b.stroke.color) })),
