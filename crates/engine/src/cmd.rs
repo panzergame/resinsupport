@@ -18,6 +18,8 @@ use serde_json::Value;
 
 use crate::{EngineError, LabelPresetKind, PrinterPresetKind, ResinPresetKind, Result, Session, SlicingPresetKind};
 
+pub use model::MAX_COPIES;
+
 /// One command: what it is called, what it takes, and what it does.
 pub struct CommandSpec {
     pub id: &'static str,
@@ -98,6 +100,9 @@ pub fn commands() -> &'static [CommandSpec] {
         CommandSpec::new("model.delete", "Delete Model", model::delete).params("id: integer"),
         CommandSpec::new("model.duplicate", "Duplicate Models", model::duplicate).params(
             "ids?: [integer] (default the selected models); adds copies of them, with their supports, shown, arranged on the plate as `edit.paste` does, and selects them, leaving what was copied alone; returns their `ids` and those that went `beside` the plate",
+        ),
+        CommandSpec::new("model.duplicate.many", "Duplicate Several Times", model::duplicate_many).params(
+            "count: 1 to 500, the copies of each model (at most 500 copies in all), ids?: [integer] (default the selected models), rearrange?: bool (default false); adds the copies as `model.duplicate` does, in one step, and selects them; with `rearrange` every model of the scene, the copies included, is arranged afresh as `model.arrange` does but at its own height, to make the most of the plate; returns the copies' `ids` and the models that went `beside` the plate (with `rearrange`, any model's)",
         ),
         CommandSpec::new("model.label", "Label Model", model::label).params(
             "id?: integer (default the one selected model), preset?: string (a label preset's name: the label takes its size, depth and margin and follows it) | null (it follows none), text?: string (lines break at \\n; at most 200 characters, 8 lines), side?: \"front\" (-Y) | \"back\" (+Y) | \"left\" (-X) | \"right\" (+X), size?: 1-50 mm (the capital letters' height), depth?: 0.1-10 mm (how far the letters stand out), margin?: 0-20 mm (from the support's base to the letters; the raft's edge and rim keep their own room round the other sides); what is left out is kept, or for a model without a label its number in the model list, front, 2 mm, 0.5 mm and 1 mm. The label is printed past the base of the model's support farthest on that side, inset into the raft, the raft widened out round it, the letters standing on it, read from that side. Size, depth or margin given for a label following a known preset change the preset to the label's settings, and every other model following it (one step). Returns `id`, `label` and the `followers` that changed with it",

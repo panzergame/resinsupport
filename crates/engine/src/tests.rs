@@ -523,6 +523,9 @@ fn hostile_params_never_panic() {
         json!({ "lifted": "yes", "height": -1, "models": [{ "id": 1, "lifted": 1 }] }),
         json!({ "lifted": true, "height": 1e308, "ids": [u64::MAX], "path": "/", "fit": false }),
         json!({ "arrange": "yes", "ids": [1, 1, 2] }),
+        json!({ "ids": [1], "count": u64::MAX }),
+        json!({ "ids": [1, 1], "count": 1.5, "rearrange": "yes" }),
+        json!({ "count": -1, "rearrange": true }),
         json!({ "tip": { "length": [], "penetration": {} }, "pillar_base": { "diameter": 0, "height": 1e-300 }, "raft": { "edge_angle": "45", "edge": 3 } }),
         json!({ "printer": { "name": 1, "resolution_x": 1e308, "display_x": -1, "mirror_x": "yes" }, "layers": [], "slicing": "aa" }),
         json!({ "printer": { "resolution_x": u64::MAX, "resolution_y": 0.5, "display_y": 1e-300 }, "exposure": { "power": 256, "normal": null } }),
@@ -1299,6 +1302,7 @@ fn sample(id: &str, f: &Fixture) -> Option<Option<Value>> {
         "model.arrange" => Some(json!({})),
         "model.delete" => Some(json!({ "id": a })),
         "model.duplicate" => Some(json!({ "ids": [a] })),
+        "model.duplicate.many" => Some(json!({ "ids": [a, b], "count": 3, "rearrange": true })),
         "model.label" => Some(json!({ "id": b, "text": "B\n2", "side": "left", "size": 4, "margin": 2 })),
         "model.label.delete" => Some(json!({ "id": f.labelled })),
         "model.lift" => Some(json!({ "lifted": true })),
@@ -3035,6 +3039,66 @@ fn duplicated_models_come_with_their_supports_and_leave_the_clipboard_alone() {
     assert_eq!(s.scene.supports().iter().filter(|t| t.model == pasted).count(), 0, "still the copied model b, which has none");
     assert!(s.execute("model.duplicate", &json!({ "ids": [] })).is_err());
     assert!(s.execute("model.duplicate", &json!({ "ids": [999] })).is_err());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// Duplicating several times adds every copy with its supports in one step, apart from everything
+/// on the plate. The other models stay put unless asked to rearrange, which keeps their height.
+#[test]
+fn a_model_is_duplicated_several_times_with_or_without_rearranging_the_plate() {
+    let dir = temp_dir("duplicate-many");
+    let f = fixture(&dir);
+    let (mut s, a, b) = (f.session, f.a, f.b);
+    // Out of the middle and off the plate, so that rearranging has something to move.
+    s.execute("model.move", &json!({ "ids": [b], "by": [20, 30, 7] })).unwrap();
+    let bounds = |s: &Session| s.scene.models().iter().map(|m| (m.id, m.bounds)).collect::<Vec<_>>();
+    let apart = |s: &Session| {
+        let all = bounds(s);
+        all.iter().enumerate().all(|(i, (_, p))| {
+            all.iter().skip(i + 1).all(|(_, q)| p.max.x <= q.min.x || q.max.x <= p.min.x || p.max.y <= q.min.y || q.max.y <= p.min.y)
+        })
+    };
+    let (before, depth) = (bounds(&s), s.undo_depth());
+
+    let r = s.execute("model.duplicate.many", &json!({ "ids": [a], "count": 4 })).unwrap();
+    let ids: Vec<u64> = r["ids"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
+    assert_eq!((ids.len(), r["beside"].clone()), (4, json!([])));
+    assert_eq!(s.undo_depth(), depth + 1, "one step");
+    assert!(s.scene.selected_models.iter().eq(&ids), "the copies are selected");
+    assert_eq!(bounds(&s)[..before.len()], before[..], "the others stay put");
+    assert!(apart(&s));
+    for id in &ids {
+        let (copy, original) = (s.scene.model(*id).unwrap(), s.scene.model(a).unwrap());
+        assert!(std::sync::Arc::ptr_eq(&copy.mesh, &original.mesh) && std::sync::Arc::ptr_eq(&copy.index, &original.index));
+        assert_eq!(s.scene.supports().iter().filter(|t| t.model == *id).count(), 1, "with its support");
+    }
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(bounds(&s), before);
+
+    let r = s.execute("model.duplicate.many", &json!({ "ids": [a, b], "count": 2, "rearrange": true })).unwrap();
+    assert_eq!((r["ids"].as_array().map(Vec::len), r["beside"].clone()), (Some(4), json!([])));
+    let after = bounds(&s);
+    let moved = after[1].1;
+    assert!((moved.min.x, moved.min.y) != (before[1].1.min.x, before[1].1.min.y), "the others are arranged too");
+    assert!(after.iter().zip(&before).all(|(x, y)| (x.1.min.z - y.1.min.z).abs() < 1e-9), "each at its own height");
+    assert!(apart(&s));
+
+    let content = bounds(&s);
+    let max = crate::MAX_COPIES;
+    for bad in [
+        json!({}),
+        json!({ "count": 0 }),
+        json!({ "count": 2.5 }),
+        json!({ "count": max + 1 }),
+        json!({ "ids": [a, b], "count": max / 2 + 1 }),
+        json!({ "ids": [], "count": 1 }),
+        json!({ "ids": [999], "count": 1 }),
+        json!({ "ids": [a], "count": 1, "rearrange": "yes" }),
+        json!({ "ids": [a], "count": 1, "times": 2 }),
+    ] {
+        assert!(matches!(s.execute("model.duplicate.many", &bad), Err(EngineError::BadParams(_))), "{bad}");
+    }
+    assert_eq!(bounds(&s), content, "a refused one changes nothing");
     std::fs::remove_dir_all(dir).ok();
 }
 

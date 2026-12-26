@@ -67,6 +67,18 @@ it; click the arrow to fold it.
 **Duplicate** (<kbd>Ctrl+D</kbd>) adds a copy with its supports, label and settings. So do
 <kbd>Ctrl+C</kbd> and <kbd>Ctrl+V</kbd>.
 
+## Several copies at once
+
+**Duplicate** on the ribbon, or <kbd>Ctrl+Shift+D</kbd>, opens a card to add many copies of the
+selected models in one step:
+
+- **Copies** is how many to add of each selected model.
+- **Rearrange the plate** moves the other models too, to make the most of the plate. Off, they
+  stay where they are and the copies go around them.
+
+<kbd>Enter</kbd> adds the copies, with their supports, label and settings. Copies with no room
+left go beside the plate, and the status bar says how many.
+
 ## Label prints
 
 **Label** on the ribbon, or <kbd>L</kbd>, puts the model's name, or any text, on its raft, so you can tell prints apart once

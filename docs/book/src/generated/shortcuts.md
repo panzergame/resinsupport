@@ -33,6 +33,7 @@
 | Action | Default keys |
 |---|---|
 | Duplicate the selected models | <kbd>Ctrl+D</kbd> |
+| Duplicate several times | <kbd>Ctrl+Shift+D</kbd> |
 | Label on the raft | <kbd>L</kbd> |
 | Move | <kbd>T</kbd> |
 | Rename the selected model | <kbd>F2</kbd> |

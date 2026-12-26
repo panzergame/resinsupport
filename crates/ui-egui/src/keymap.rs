@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::theme::Tokens;
 use crate::ui_kit::{self, CapLook, MenuItem, StatusTone, Tip as _};
-use crate::{EditMode, ResinApp, i18n, layer_preview, models_card, object_label, support_brace, support_line, transform};
+use crate::{EditMode, ResinApp, i18n, layer_preview, models_card, object_duplicate, object_label, support_brace, support_line, transform};
 
 /// Where an action's keys work: in every edition, or in one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +94,7 @@ pub const ACTIONS: &[Action] = &[
     action("model.hide", Scope::All, &["H"]),
     action("model.show_all", Scope::All, &["Alt+H"]),
     action("object.duplicate", Scope::Object, &["Ctrl+D"]),
+    action("object.duplicate_many", Scope::Object, &["Ctrl+Shift+D"]),
     action("object.label", Scope::Object, &["L"]),
     action("object.move", Scope::Object, &["T"]),
     action("object.rename", Scope::Object, &["F2"]),
@@ -390,6 +391,7 @@ pub fn run(app: &mut ResinApp, ctx: &egui::Context, id: &str) {
         "model.hide" => models_card::hide_selected(app),
         "model.show_all" => models_card::show_all(app),
         "object.duplicate" if object => models_card::duplicate_selected(app),
+        "object.duplicate_many" => object_duplicate::open(app),
         "object.label" => object_label::open(app),
         "object.move" => transform::open(app, transform::Op::Move),
         "object.rename" if object => models_card::rename_selected(app),

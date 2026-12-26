@@ -414,6 +414,7 @@ fn screens() -> Vec<(String, Setup)> {
             d.settle(3);
             d.app.tool.is_some()
         }),
+        ("object-duplicate".into(), |d| d.click("ribbon_button", Some("Duplicate"))),
         ("menu-file".into(), |d| d.click("app_bar_menu", None)),
         ("browser".into(), browser_scene),
         ("browser-menu".into(), |d| browser_scene(d) && d.right_click("browser_row", Some("bracket"))),

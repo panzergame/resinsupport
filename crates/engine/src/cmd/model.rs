@@ -119,7 +119,30 @@ pub(crate) fn duplicate(s: &mut Session, p: &Value) -> Result<Value> {
     refuse_unknown(p, &["ids"])?;
     let ids = targets(s, p)?;
     let clip = super::edit::copied(s, &ids);
-    super::edit::add_copies(s, clip)
+    super::edit::add_copies(s, clip, 1, false)
+}
+
+/// The most copies `model.duplicate.many` makes at once, over all the models it copies.
+pub const MAX_COPIES: usize = 500;
+
+/// `ids?` (default the selected models), `count`, `rearrange?`: add `count` copies of each, as
+/// `model.duplicate` does; with `rearrange` the whole plate is arranged afresh.
+pub(crate) fn duplicate_many(s: &mut Session, p: &Value) -> Result<Value> {
+    refuse_unknown(p, &["ids", "count", "rearrange"])?;
+    let count = p
+        .get("count")
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+        .filter(|n| (1..=MAX_COPIES).contains(n))
+        .ok_or_else(|| EngineError::BadParams(format!("`count` must be an integer from 1 to {MAX_COPIES}")))?;
+    let rearrange = bool_param(p, "rearrange")?.unwrap_or(false);
+    let ids = targets(s, p)?;
+    let clip = super::edit::copied(s, &ids);
+    let copies = clip.project.models.len().saturating_mul(count);
+    if copies > MAX_COPIES {
+        return Err(EngineError::BadParams(format!("{copies} copies asked for, at most {MAX_COPIES} at once")));
+    }
+    super::edit::add_copies(s, clip, count, rearrange)
 }
 
 /// `id`, `name`: rename the model.

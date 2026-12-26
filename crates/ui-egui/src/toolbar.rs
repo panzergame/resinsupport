@@ -14,7 +14,7 @@ use crate::theme::Tokens;
 use crate::theme::metrics::*;
 use crate::ui_kit::Tip as _;
 use crate::ui_kit::{self, MenuItem};
-use crate::{EditMode, ResinApp, i18n, icons, layer_preview, object_label, support_brace, support_line, transform};
+use crate::{EditMode, ResinApp, i18n, icons, layer_preview, object_duplicate, object_label, support_brace, support_line, transform};
 
 pub const APP_BAR_HEIGHT: f32 = 34.0;
 const TAB_ROW_HEIGHT: f32 = 30.0;
@@ -41,6 +41,7 @@ enum Cmd {
     Move,
     Rotate,
     Scale,
+    Duplicate,
     Label,
     DeleteModels,
     Clear,
@@ -75,6 +76,7 @@ impl Cmd {
             Cmd::Move => "ribbon.move",
             Cmd::Rotate => "ribbon.rotate",
             Cmd::Scale => "ribbon.scale",
+            Cmd::Duplicate => "ribbon.duplicate",
             Cmd::Label => "ribbon.label",
             Cmd::DeleteModels => "ribbon.delete_models",
             Cmd::DeleteTips => "ribbon.delete_tips",
@@ -98,6 +100,7 @@ impl Cmd {
             Cmd::Move => "move",
             Cmd::Rotate => "revolve",
             Cmd::Scale => "scale",
+            Cmd::Duplicate => "copy",
             Cmd::Label => "text",
             Cmd::DeleteModels | Cmd::DeleteTips | Cmd::Clear => "delete",
             Cmd::TipLine => "line",
@@ -127,6 +130,11 @@ impl Cmd {
             Cmd::Move => state(Some("object.move"), need_pick, tool(transform::Op::Move)),
             Cmd::Rotate => state(Some("object.rotate"), need_pick, tool(transform::Op::Rotate)),
             Cmd::Scale => state(Some("object.scale"), need_pick, tool(transform::Op::Scale)),
+            // The models to copy may be selected with the card open.
+            Cmd::Duplicate => {
+                let open = object_duplicate::is_open(app);
+                state(Some("object.duplicate_many"), need_pick.filter(|_| !open), open)
+            }
             Cmd::Label => {
                 let need_one = (scene.selected_models.len() != 1).then_some("reason.select_one_model");
                 state(Some("object.label"), need_one, object_label::tool(app).is_some())
@@ -172,6 +180,7 @@ impl Cmd {
             Cmd::Move => transform::open(app, transform::Op::Move),
             Cmd::Rotate => transform::open(app, transform::Op::Rotate),
             Cmd::Scale => transform::open(app, transform::Op::Scale),
+            Cmd::Duplicate => object_duplicate::open(app),
             Cmd::Label => object_label::open(app),
             Cmd::DeleteModels | Cmd::DeleteTips => app.delete_selection(),
             Cmd::Clear => {
@@ -204,7 +213,7 @@ fn groups(mode: EditMode) -> &'static [Group] {
         EditMode::Object => &[
             Group { name: "group.import", cmds: &[Cmd::Import], views: false },
             Group { name: "group.arrange", cmds: &[Cmd::Move, Cmd::Rotate, Cmd::Scale], views: false },
-            Group { name: "group.edit", cmds: &[Cmd::Label, Cmd::DeleteModels, Cmd::Clear], views: false },
+            Group { name: "group.edit", cmds: &[Cmd::Duplicate, Cmd::Label, Cmd::DeleteModels, Cmd::Clear], views: false },
             VIEW,
         ],
         EditMode::Support => &[Group { name: "group.supports", cmds: &[Cmd::TipLine, Cmd::Brace, Cmd::DeleteTips], views: false }, VIEW],
@@ -646,13 +655,13 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
 
         app.run("model.select", json!({ "ids": [] }));
-        assert!(Cmd::Label.state(&app).disabled.is_some(), "nothing selected");
+        assert!(Cmd::Label.state(&app).disabled.is_some() && Cmd::Duplicate.state(&app).disabled.is_some(), "nothing selected");
         app.run("model.select", json!({ "ids": [m] }));
         let pressed = |app: &ResinApp, cmds: &[Cmd]| cmds.iter().copied().filter(|c| c.state(app).pressed).collect::<Vec<_>>();
-        for cmd in [Cmd::Label, Cmd::Move] {
+        for cmd in [Cmd::Label, Cmd::Duplicate, Cmd::Move] {
             assert_eq!(cmd.state(&app).disabled, None, "{cmd:?}");
             cmd.run(&mut app);
-            assert_eq!(pressed(&app, &[Cmd::Move, Cmd::Label]), [cmd]);
+            assert_eq!(pressed(&app, &[Cmd::Move, Cmd::Label, Cmd::Duplicate]), [cmd]);
         }
 
         app.set_mode(EditMode::Support);

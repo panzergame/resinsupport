@@ -17,6 +17,7 @@ pub mod layer_preview;
 pub mod layer_view;
 pub mod models_card;
 pub mod navigation;
+pub mod object_duplicate;
 pub mod object_label;
 pub mod object_settings;
 pub mod object_slicing;
@@ -102,6 +103,8 @@ impl EditMode {
 pub(crate) enum ActiveTool {
     /// Move, Rotate or Scale, in Object edition.
     Transform(transform::Tool),
+    /// The card that duplicates the selected models several times, in Object edition.
+    Duplicate,
     /// The label card of this model, in Object edition.
     Label(u64),
     /// The tip line, in Support edition.
@@ -133,6 +136,7 @@ pub struct ResinApp {
     pub(crate) supports: supports::SupportTool,
     pub(crate) line: support_line::LineState,
     pub(crate) brace: support_brace::BraceState,
+    pub(crate) duplicate: object_duplicate::DuplicateSettings,
     /// The selection box while it is dragged.
     pub(crate) boxsel: Option<box_select::BoxDrag>,
     /// Every support's route to the plate, and the solids it is drawn with.
@@ -219,7 +223,9 @@ impl ResinApp {
         }
         let mut brace = support_brace::BraceState::default();
         let mut line = support_line::LineState::default();
+        let mut duplicate = object_duplicate::DuplicateSettings::default();
         let mut problems = problems.to_vec();
+        problems.extend(duplicate.restore(&prefs.duplicate_tool).into_iter().map(|f| format!("duplicate_tool.{f}")));
         problems.extend(brace.restore(&prefs.brace_tool).into_iter().map(|f| format!("brace_tool.{f}")));
         problems.extend(line.restore(&prefs.line_tool).into_iter().map(|f| format!("line_tool.{f}")));
         let status = (!problems.is_empty()).then(|| (i18n::format("status.prefs_reset", &[("fields", &problems.join(", "))]), true));
@@ -237,6 +243,7 @@ impl ResinApp {
             supports: Default::default(),
             line,
             brace,
+            duplicate,
             boxsel: None,
             routes: Default::default(),
             held_supports: Default::default(),
@@ -311,6 +318,9 @@ impl ResinApp {
         let line = self.line.settings();
         if self.prefs.line_tool != line {
             self.prefs.line_tool = line;
+        }
+        if self.prefs.duplicate_tool != self.duplicate {
+            self.prefs.duplicate_tool = self.duplicate.clone();
         }
     }
 
@@ -1032,6 +1042,7 @@ impl ResinApp {
         models_card::card(self, &ctx);
         transform::panel(self, &ctx);
         object_label::panel(self, &ctx);
+        object_duplicate::card(self, &ctx);
         support_line::card(self, &ctx);
         support_brace::card(self, &ctx);
         // The tools' cards and Shift+wheel change their settings without a command.
@@ -1210,6 +1221,7 @@ mod tests {
         let open = |app: &ResinApp| match app.tool {
             None => "none",
             Some(ActiveTool::Transform(_)) => "transform",
+            Some(ActiveTool::Duplicate) => "duplicate",
             Some(ActiveTool::Label(_)) => "label",
             Some(ActiveTool::Line(_)) => "line",
             Some(ActiveTool::Brace(_)) => "brace",
@@ -1222,6 +1234,8 @@ mod tests {
         assert_eq!(open(&app), "transform");
         object_label::open(&mut app);
         assert_eq!(open(&app), "label");
+        object_duplicate::open(&mut app);
+        assert_eq!(open(&app), "duplicate");
         transform::open(&mut app, transform::Op::Rotate);
         assert_eq!(open(&app), "transform");
         app.set_mode(EditMode::Support);

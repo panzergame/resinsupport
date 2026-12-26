@@ -121,6 +121,14 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 - Each goes to the free spot nearest the plate's centre, moved and turned by quarter turns about Z, never scaled.
 - Command: `model.arrange`
 
+### Duplicate a model several times
+**As a** maker, **I want** to add many copies of a part at once, **so that** I can fill the plate without repeating Duplicate.
+- The ribbon's Duplicate or Ctrl+Shift+D, with models selected, opens a card: how many copies of each to add, and whether to rearrange the plate. Enter adds them as one undo step and selects them; Esc adds none.
+- The copies come with their supports, label and slicing settings, and go around the other models, which stay put. With Rearrange the plate, the other models move too, to make the most of the plate; every model keeps its height.
+- Copies with no room go beside the plate, and the status bar says how many. At most 500 copies at once.
+- The card keeps its settings for the next time.
+- Command: `model.duplicate.many`
+
 ### Delete a model
 **As a** maker, **I want** Delete to remove the selected models with their supports.
 - Del, the ribbon's Delete, or Delete in a model's menu on the Models card.

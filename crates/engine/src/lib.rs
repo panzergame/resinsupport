@@ -24,7 +24,7 @@ pub use brace::{
     ANGLE_RANGE, Brace, BracePairing, BraceParams, BracePattern, DEFAULT_MAX_DISTANCE, DIAMETER_RATIO_RANGE, GAP_RANGE, MAX_BAYS, MAX_BRACES,
     MAX_DISTANCE_RANGE, brace_pairs, brace_solids, brace_struts, clear_struts,
 };
-pub use cmd::{CommandSpec, commands};
+pub use cmd::{CommandSpec, MAX_COPIES, commands};
 pub use label::{label_sites, label_triangles};
 pub use label_presets::{LabelPreset, LabelPresetKind, LabelPresets, LabelSettings};
 pub use presets::{Follow, MAX_PRESETS, Preset, PresetKind, PresetLibraries, Presets};

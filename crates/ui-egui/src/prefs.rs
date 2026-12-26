@@ -116,6 +116,8 @@ preference_settings! {
     brace_tool: crate::support_brace::BraceSettings = crate::support_brace::BraceSettings::default();
     /// The tip line's spacing and tips per pillar (L): tool data, as `brace_tool`.
     line_tool: crate::support_line::LineSettings = crate::support_line::LineSettings::default();
+    /// The duplicate card's count and whether it rearranges the plate: tool data, as `brace_tool`.
+    duplicate_tool: crate::object_duplicate::DuplicateSettings = crate::object_duplicate::DuplicateSettings::default();
     /// The keys the user changed from their defaults ([`crate::keymap::ACTIONS`]).
     shortcuts: crate::keymap::Custom = crate::keymap::Custom::default(), SHORTCUTS => own_page();
 }
@@ -547,7 +549,7 @@ mod tests {
     #[test]
     fn every_setting_has_a_page_and_restore_defaults_restores_it() {
         // Tool data has no page, so no page's Restore defaults wipes it.
-        const TOOL_DATA: &[&str] = &["support_settings", "print_config", "presets", "lift_height", "brace_tool", "line_tool"];
+        const TOOL_DATA: &[&str] = &["support_settings", "print_config", "presets", "lift_height", "brace_tool", "line_tool", "duplicate_tool"];
         for (field, page) in FIELD_PAGES {
             assert!(page.is_some_and(|p| p < PAGES.len()) || (page.is_none() && TOOL_DATA.contains(field)), "{field}");
         }
@@ -588,11 +590,13 @@ mod tests {
         app.brace.max_distance = 25.0;
         app.line.spacing = 3.5;
         app.line.per_pillar = 5;
+        app.duplicate = crate::object_duplicate::DuplicateSettings { count: 12, rearrange: true };
         app.keep_settings();
         let saved: serde_json::Value = serde_json::from_str(&to_json(&app.prefs).unwrap()).unwrap();
         let (stored, problems) = lenient(&saved);
         assert!(problems.is_empty(), "{problems:?}");
         let again = crate::ResinApp::build(stored, &[]);
+        assert_eq!(again.duplicate, app.duplicate);
         assert_eq!((again.brace.settings(), again.line.settings()), (app.brace.settings(), app.line.settings()));
         assert!(again.status.is_none());
 
@@ -600,6 +604,7 @@ mod tests {
         bad["brace_tool"]["angle"] = 1000.into();
         bad["brace_tool"]["pairing"] = "spiral".into();
         bad["line_tool"]["per_pillar"] = 0.into();
+        bad["duplicate_tool"]["count"] = 0.into();
         let (stored, problems) = lenient(&bad);
         assert!(problems.is_empty(), "read as written; the tools check their ranges: {problems:?}");
         let again = crate::ResinApp::build(stored, &[]);
@@ -607,6 +612,7 @@ mod tests {
         assert_eq!((again.brace.params.angle, again.brace.pairing), (d.params.angle, d.pairing));
         assert_eq!(again.brace.max_distance, 25.0, "the others kept");
         assert_eq!((again.line.spacing, again.line.per_pillar), (3.5, crate::support_line::LineState::default().per_pillar));
+        assert_eq!((again.duplicate.count, again.duplicate.rearrange), (crate::object_duplicate::DuplicateSettings::default().count, true));
         let status = again.status.as_ref().map(|(m, _)| m.clone()).unwrap_or_default();
         assert!(status.contains("brace_tool.angle") && status.contains("brace_tool.pairing") && status.contains("line_tool.per_pillar"), "{status}");
 
