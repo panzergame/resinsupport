@@ -105,30 +105,31 @@ pub fn open(app: &mut ResinApp) {
         app.status = Some((i18n::format("tool.needs_support_edition", &[("tool", &i18n::tr("tool.line"))]), true));
         return;
     }
+    match start(app) {
+        Ok((from, to)) => {
+            app.status = None;
+            app.tool = Some(ActiveTool::Line(LineTool { from, to, cache: None }));
+        }
+        Err(why) => app.status = Some((i18n::tr(why).into(), true)),
+    }
+}
+
+/// Where a line opened now would start, and end when the selection says so; or why none can open
+/// (a catalog id).
+pub(crate) fn start(app: &ResinApp) -> Result<(u64, Option<End>), &'static str> {
     let scene = &app.session.scene;
-    let (from, to) = match scene.selected.iter().copied().collect::<Vec<_>>().as_slice() {
+    match scene.selected.iter().copied().collect::<Vec<_>>().as_slice() {
         // Ids only grow, so the highest is the newest tip: the one just placed, or where the last
         // line ended, so that lines chain on without a selection.
         [] if scene.selected_parts.is_empty() => match scene.supports().iter().map(|t| t.id).max() {
-            Some(newest) => (newest, None),
-            None => {
-                app.status = Some((i18n::tr("reason.add_tip_first").into(), true));
-                return;
-            }
+            Some(newest) => Ok((newest, None)),
+            None => Err("reason.add_tip_first"),
         },
-        [from] => (*from, None),
-        [from, to] if model_of(app, *from) != model_of(app, *to) => {
-            app.status = Some((i18n::tr("reason.line_same_model").into(), true));
-            return;
-        }
-        [from, to] => (*from, Some(End::Support(*to))),
-        _ => {
-            app.status = Some((i18n::tr("reason.select_line_tips").into(), true));
-            return;
-        }
-    };
-    app.status = None;
-    app.tool = Some(ActiveTool::Line(LineTool { from, to, cache: None }));
+        [from] => Ok((*from, None)),
+        [from, to] if model_of(app, *from) != model_of(app, *to) => Err("reason.line_same_model"),
+        [from, to] => Ok((*from, Some(End::Support(*to)))),
+        _ => Err("reason.select_line_tips"),
+    }
 }
 
 fn model_of(app: &ResinApp, id: u64) -> Option<u64> {
@@ -273,7 +274,7 @@ pub fn card(app: &mut ResinApp, ctx: &egui::Context) {
     let card = Card {
         id: egui::Id::unique("support_line"),
         title: i18n::tr("tool.line"),
-        icon: "cone",
+        icon: "line",
         at: egui::Pos2::ZERO,
         bounds: app.viewport_rect,
         width: FORM_CARD_WIDTH,

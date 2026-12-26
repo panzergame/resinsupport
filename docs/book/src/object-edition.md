@@ -69,7 +69,7 @@ it; click the arrow to fold it.
 
 ## Label prints
 
-<kbd>L</kbd> puts the model's name, or any text, on its raft, so you can tell prints apart once
+**Label** on the ribbon, or <kbd>L</kbd>, puts the model's name, or any text, on its raft, so you can tell prints apart once
 they're off the plate. The label card sets the text (several lines are fine), which side it's
 on, and its size, depth and margin. Save those three as a **preset** to reuse them on other
 models. **Delete** on the card removes the label.

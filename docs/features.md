@@ -197,7 +197,7 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 
 ### Lay a line of tips
 **As a** maker, **I want** to lay evenly spaced tips between two points, **so that** a long edge gets supported without clicking each tip.
-- L with two tips selected (or one, or none for the newest, then a press on a surface for the other end); lines chain on.
+- The ribbon's Tip Line, or L, with two tips selected (or one, or none for the newest, then a press on a surface for the other end); lines chain on.
 - Both ends on the same model; the tips land on that model only.
 - Shift+wheel or the card sets the spacing; tips are cast onto the surface; Enter adds them as one undo step.
 - A tip that can't reach its shared head within the tip tilts (on a wall, below the head) gets a pillar of its own.
@@ -205,7 +205,7 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 
 ### Brace supports together
 **As a** maker, **I want** struts between neighbouring supports, **so that** tall supports don't sway or snap during peeling.
-- Z with supports selected; pairs them by chain, spanning tree, or every pair within a reach.
+- The ribbon's Brace, or Z, with supports selected; pairs them by chain, spanning tree, or every pair within a reach.
 - Zig-zag or crossed struts at a set angle, section by section between knees, a share of the pillar's diameter, clear of heads and bases; struts that would come near a model are left out.
 - Editing a braced support removes its braces.
 - Command: `support.add_braces`

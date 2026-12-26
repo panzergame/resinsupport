@@ -40,6 +40,7 @@ const ROLES: &[(&str, &str, [u8; 3], [u8; 3])] = &[
 /// Every icon by name.
 const MASTERS: &[(&str, &str)] = &[
     ("box", include_str!("../icons/box.svg")),
+    ("brace", include_str!("../icons/brace.svg")),
     ("chevron", include_str!("../icons/chevron.svg")),
     ("close", include_str!("../icons/close.svg")),
     ("cone", include_str!("../icons/cone.svg")),
@@ -51,6 +52,7 @@ const MASTERS: &[(&str, &str)] = &[
     ("home", include_str!("../icons/home.svg")),
     ("import", include_str!("../icons/import.svg")),
     ("keyboard", include_str!("../icons/keyboard.svg")),
+    ("line", include_str!("../icons/line.svg")),
     ("move", include_str!("../icons/move.svg")),
     ("object_override", include_str!("../icons/object_override.svg")),
     ("perspective", include_str!("../icons/perspective.svg")),
@@ -65,6 +67,7 @@ const MASTERS: &[(&str, &str)] = &[
     ("settings", include_str!("../icons/settings.svg")),
     ("stop", include_str!("../icons/stop.svg")),
     ("suppress", include_str!("../icons/suppress.svg")),
+    ("text", include_str!("../icons/text.svg")),
     ("undo", include_str!("../icons/undo.svg")),
     ("ws_design", include_str!("../icons/ws_design.svg")),
 ];

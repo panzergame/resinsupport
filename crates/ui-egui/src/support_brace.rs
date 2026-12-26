@@ -215,7 +215,7 @@ pub fn card(app: &mut ResinApp, ctx: &egui::Context) {
     let card = Card {
         id: egui::Id::unique("support_brace"),
         title: i18n::tr("tool.brace"),
-        icon: "cone",
+        icon: "brace",
         at: egui::Pos2::ZERO,
         bounds: app.viewport_rect,
         width: FORM_CARD_WIDTH,

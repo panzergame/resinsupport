@@ -70,7 +70,7 @@ These settings are kept with your preferences: **Undo** doesn't affect them.
 
 ## Lines of tips
 
-<kbd>L</kbd> lays evenly spaced tips between two points, along an edge. Select two tips first,
+**Tip Line** on the ribbon, or <kbd>L</kbd>, lays evenly spaced tips between two points, along an edge. Select two tips first,
 or one, or none (the newest is used), then click the surface for the other end. Lines chain on
 from each other. <kbd>Shift</kbd> + wheel, or the card, sets the spacing. <kbd>Enter</kbd> adds
 them as one step.
@@ -90,8 +90,8 @@ it. <kbd>Esc</kbd> stops. Fewer pillars use less resin and leave fewer marks.
 
 ## Braces
 
-Tall supports sway while the print peels off the film. <kbd>Z</kbd> braces the selected
-supports together:
+Tall supports sway while the print peels off the film. **Brace** on
+the ribbon, or <kbd>Z</kbd>, joins the selected supports together:
 
 ![The Braces card previewing struts between the tall supports](images/support-braces.png)
 

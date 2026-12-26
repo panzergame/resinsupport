@@ -14,7 +14,7 @@ use crate::theme::Tokens;
 use crate::theme::metrics::*;
 use crate::ui_kit::Tip as _;
 use crate::ui_kit::{self, MenuItem};
-use crate::{EditMode, ResinApp, i18n, icons, layer_preview, transform};
+use crate::{EditMode, ResinApp, i18n, icons, layer_preview, object_label, support_brace, support_line, transform};
 
 pub const APP_BAR_HEIGHT: f32 = 34.0;
 const TAB_ROW_HEIGHT: f32 = 30.0;
@@ -41,9 +41,11 @@ enum Cmd {
     Move,
     Rotate,
     Scale,
+    Label,
     DeleteModels,
     Clear,
-    PlaceTips,
+    TipLine,
+    Brace,
     DeleteTips,
     Fit,
     Home,
@@ -73,10 +75,12 @@ impl Cmd {
             Cmd::Move => "ribbon.move",
             Cmd::Rotate => "ribbon.rotate",
             Cmd::Scale => "ribbon.scale",
+            Cmd::Label => "ribbon.label",
             Cmd::DeleteModels => "ribbon.delete_models",
             Cmd::DeleteTips => "ribbon.delete_tips",
             Cmd::Clear => "ribbon.clear",
-            Cmd::PlaceTips => "ribbon.tips",
+            Cmd::TipLine => "ribbon.tip_line",
+            Cmd::Brace => "ribbon.brace",
             Cmd::Fit => "ribbon.fit",
             Cmd::Home => "ribbon.home",
             Cmd::Perspective => "ribbon.perspective",
@@ -94,8 +98,10 @@ impl Cmd {
             Cmd::Move => "move",
             Cmd::Rotate => "revolve",
             Cmd::Scale => "scale",
+            Cmd::Label => "text",
             Cmd::DeleteModels | Cmd::DeleteTips | Cmd::Clear => "delete",
-            Cmd::PlaceTips => "cone",
+            Cmd::TipLine => "line",
+            Cmd::Brace => "brace",
             Cmd::Fit => "fit",
             Cmd::Home => "home",
             Cmd::Perspective => "perspective",
@@ -121,9 +127,22 @@ impl Cmd {
             Cmd::Move => state(Some("object.move"), need_pick, tool(transform::Op::Move)),
             Cmd::Rotate => state(Some("object.rotate"), need_pick, tool(transform::Op::Rotate)),
             Cmd::Scale => state(Some("object.scale"), need_pick, tool(transform::Op::Scale)),
+            Cmd::Label => {
+                let need_one = (scene.selected_models.len() != 1).then_some("reason.select_one_model");
+                state(Some("object.label"), need_one, object_label::tool(app).is_some())
+            }
             Cmd::DeleteModels => state(Some("key.delete"), need_pick, false),
             Cmd::Clear => state(Some("scene.clear"), need_models.then_some("reason.empty_scene"), false),
-            Cmd::PlaceTips => state(None, need_models.then_some("reason.import_first"), true),
+            // An open line keeps the start it has, whatever is selected meanwhile.
+            Cmd::TipLine => {
+                let open = support_line::tool(app).is_some();
+                state(Some("support.line"), support_line::start(app).err().filter(|_| !open), open)
+            }
+            // The supports to brace may be selected with the card open.
+            Cmd::Brace => {
+                let need_supports = scene.supports().is_empty().then_some("reason.add_tip_first");
+                state(Some("support.brace"), need_supports, support_brace::tool(app).is_some())
+            }
             Cmd::DeleteTips => state(
                 Some("key.delete"),
                 (scene.selected.is_empty() && scene.selected_parts.is_empty() && scene.selected_braces.is_empty()).then_some("reason.select_tips"),
@@ -153,11 +172,13 @@ impl Cmd {
             Cmd::Move => transform::open(app, transform::Op::Move),
             Cmd::Rotate => transform::open(app, transform::Op::Rotate),
             Cmd::Scale => transform::open(app, transform::Op::Scale),
+            Cmd::Label => object_label::open(app),
             Cmd::DeleteModels | Cmd::DeleteTips => app.delete_selection(),
             Cmd::Clear => {
                 app.run("scene.clear", json!({}));
             }
-            Cmd::PlaceTips => {}
+            Cmd::TipLine => support_line::open(app),
+            Cmd::Brace => support_brace::open(app),
             Cmd::Fit => app.animate_command("view.fit", json!({ "aspect": app.aspect() })),
             Cmd::Home => app.animate_home(app.aspect()),
             Cmd::Perspective => app.toggle_projection(),
@@ -183,10 +204,10 @@ fn groups(mode: EditMode) -> &'static [Group] {
         EditMode::Object => &[
             Group { name: "group.import", cmds: &[Cmd::Import], views: false },
             Group { name: "group.arrange", cmds: &[Cmd::Move, Cmd::Rotate, Cmd::Scale], views: false },
-            Group { name: "group.edit", cmds: &[Cmd::DeleteModels, Cmd::Clear], views: false },
+            Group { name: "group.edit", cmds: &[Cmd::Label, Cmd::DeleteModels, Cmd::Clear], views: false },
             VIEW,
         ],
-        EditMode::Support => &[Group { name: "group.supports", cmds: &[Cmd::PlaceTips, Cmd::DeleteTips], views: false }, VIEW],
+        EditMode::Support => &[Group { name: "group.supports", cmds: &[Cmd::TipLine, Cmd::Brace, Cmd::DeleteTips], views: false }, VIEW],
         EditMode::Slice => &[
             Group { name: "group.slice", cmds: &[Cmd::SliceNow, Cmd::CancelSlice, Cmd::ExportPrint], views: false },
             Group { name: "group.preview", cmds: &[Cmd::Preview3d, Cmd::PreviewLayer], views: false },
@@ -609,6 +630,38 @@ mod tests {
         }
         for (id, _) in STANDARD_VIEWS {
             assert!(i18n::has(id), "{id}");
+        }
+    }
+
+    /// Each tool's button opens it and shows pressed while it is open.
+    #[test]
+    fn the_tools_buttons_open_them_and_show_pressed() {
+        let dir = std::env::temp_dir().join(format!("resin-ui-ribbon-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("roof.stl");
+        let text = "solid p\nfacet normal 0 0 0\nouter loop\nvertex 0 0 10\nvertex 0 20 10\nvertex 20 0 10\nendloop\nendfacet\nendsolid p\n";
+        std::fs::write(&path, text).unwrap();
+        let mut app = ResinApp::build(crate::prefs::Prefs::default(), &[]);
+        let m = app.run("file.import_stl", json!({ "path": path, "fit": false })).unwrap()["id"].as_u64().unwrap();
+        std::fs::remove_dir_all(dir).ok();
+
+        app.run("model.select", json!({ "ids": [] }));
+        assert!(Cmd::Label.state(&app).disabled.is_some(), "nothing selected");
+        app.run("model.select", json!({ "ids": [m] }));
+        let pressed = |app: &ResinApp, cmds: &[Cmd]| cmds.iter().copied().filter(|c| c.state(app).pressed).collect::<Vec<_>>();
+        for cmd in [Cmd::Label, Cmd::Move] {
+            assert_eq!(cmd.state(&app).disabled, None, "{cmd:?}");
+            cmd.run(&mut app);
+            assert_eq!(pressed(&app, &[Cmd::Move, Cmd::Label]), [cmd]);
+        }
+
+        app.set_mode(EditMode::Support);
+        assert!(Cmd::TipLine.state(&app).disabled.is_some() && Cmd::Brace.state(&app).disabled.is_some(), "no support yet");
+        app.run("support.add", json!({ "model": m, "point": [3, 3, 10], "normal": [0, 0, -1] })).unwrap();
+        for cmd in [Cmd::TipLine, Cmd::Brace] {
+            assert_eq!(cmd.state(&app).disabled, None, "{cmd:?}");
+            cmd.run(&mut app);
+            assert_eq!(pressed(&app, &[Cmd::TipLine, Cmd::Brace]), [cmd]);
         }
     }
 
