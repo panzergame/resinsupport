@@ -1,7 +1,7 @@
 # Each icon component's fingerprint as `cargo xtask design-pull` last wrote it: only a changed icon
 # is written back to crates/ui-egui/icons.
 box c86e490115bcf4cf
-brace c7285cfec64b994b
+brace 3c6ddf95b25baaf0
 chevron 1f6d9b278c902c35
 close d312ede83f174445
 cone deffbd3002726e5d
