@@ -127,8 +127,8 @@ By default, each model's supports stand on a raft of their own. Change it, or tu
 
 Go to the **Slice** tab. ResinSupport slices the plate in the background as soon as you get
 there, and again a moment after you change a model or a setting. Set the layer height and
-exposures on the **Print Settings** card. **Slice Now** slices again straight away; **Cancel**
-stops it.
+exposures on the **Print Settings** card. **Cancel**, at the right of
+the status bar, stops it.
 
 When it's done, step through the layers with <kbd>Up</kbd> and <kbd>Down</kbd> (add
 <kbd>Shift</kbd> for ten at a time), or <kbd>Home</kbd> and <kbd>End</kbd>. The **Layer** card

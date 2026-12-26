@@ -55,6 +55,7 @@ use serde_json::{Value, json};
 
 use crate::prefs::Prefs;
 use crate::theme::Tokens;
+use crate::ui_kit::Tip as _;
 
 /// The edit mode: what a left click in the viewport works on. Tab switches.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -803,6 +804,12 @@ impl ResinApp {
                     ui.label(msg);
                 }
             }
+            if self.mode == EditMode::Slice && self.slicer.is_running() {
+                let cancel = ui_kit::bar_stop_button(ui, tokens, i18n::tr("ui.cancel"));
+                if cancel.tip(i18n::tr("status.cancel_slice_tip")).clicked() {
+                    self.cancel_slice();
+                }
+            }
         });
     }
 
@@ -931,6 +938,10 @@ impl ResinApp {
                 i18n::format("status.slicing", &[("done", &done), ("total", &total)])
             };
             ui.label(msg);
+            return;
+        }
+        if !self.session.job_is_current() && self.slicer.held == Some(self.session.slice_stamp()) {
+            ui.label(i18n::tr("status.slice_cancelled"));
             return;
         }
         let Some(job) = self.session.job() else { return };
@@ -1318,6 +1329,51 @@ mod tests {
         assert!(app.session.job_is_current());
         assert_eq!(EditMode::Slice.next(), EditMode::Object);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The status bar's right end holds Cancel while a slice runs, and only then; the bar keeps its
+    /// height.
+    #[test]
+    fn cancel_is_in_the_status_bar_while_slicing() {
+        let dir = std::env::temp_dir().join(format!("resin-ui-cancel-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stl = dir.join("tri.stl");
+        std::fs::write(&stl, "solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 10 0 0\nvertex 0 10 2\nendloop\nendfacet\nendsolid t\n")
+            .unwrap();
+        let mut app = ResinApp::build(Prefs::default(), &[]);
+        app.run("file.import_stl", json!({ "path": stl, "fit": false })).unwrap();
+        std::fs::remove_dir_all(dir).ok();
+        let ctx = egui::Context::default();
+        let tokens = Tokens::for_dark(true);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 600.0));
+        let mut time = 0.0;
+        let mut frame = |app: &mut ResinApp, events: Vec<egui::Event>| {
+            time += 0.1;
+            let raw = egui::RawInput { screen_rect: Some(screen), time: Some(time), events, ..Default::default() };
+            let mut height = 0.0;
+            let mut out =
+                ctx.run_ui(raw, |ui| height = egui::Panel::bottom("status").show(ui, |ui| app.status_bar(ui, &tokens)).response.rect.height());
+            out.textures_delta.clear();
+            height
+        };
+        let click = |frame: &mut dyn FnMut(&mut ResinApp, Vec<egui::Event>) -> f32, app: &mut ResinApp, height: f32| {
+            let pos = egui::pos2(screen.right() - 25.0, screen.bottom() - height / 2.0);
+            let button =
+                |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            frame(app, vec![egui::Event::PointerMoved(pos)]);
+            frame(app, vec![button(true)]);
+            frame(app, vec![button(false)]);
+        };
+        frame(&mut app, Vec::new());
+        let idle = frame(&mut app, Vec::new());
+        click(&mut frame, &mut app, idle);
+        assert!(app.slicer.held.is_none(), "nothing to cancel");
+        app.set_mode(EditMode::Slice);
+        assert!(app.slicer.is_running());
+        frame(&mut app, Vec::new());
+        assert_eq!(frame(&mut app, Vec::new()), idle);
+        click(&mut frame, &mut app, idle);
+        assert!(!app.slicer.is_running() && app.slicer.held == Some(app.session.slice_stamp()));
     }
 
     #[test]

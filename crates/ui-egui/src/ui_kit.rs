@@ -405,6 +405,31 @@ fn action_button(ui: &mut Ui, t: &Tokens, rect: Rect, label: &str, primary: bool
     response
 }
 
+/// The button that stops running work, at the right end of a bar's row: a red stop square, then
+/// `label`. It covers whatever text reaches it and is as tall as the row, so that the bar keeps its
+/// height when the button comes and goes.
+pub fn bar_stop_button(ui: &mut Ui, t: &Tokens, label: &str) -> Response {
+    let galley = ui.painter().layout_no_wrap(label.into(), FontId::proportional(FONT_LABEL), t.form_ink);
+    let (right, row) = (ui.max_rect().right(), ui.min_rect());
+    let width = SPACE_10 + SPACE_8 + SPACE_6 + galley.size().x + SPACE_10;
+    let rect = Rect::from_min_max(pos2(right - width, row.top()), pos2(right, row.bottom()));
+    let response = ui.interact(rect, ui.scope_id().with("bar_stop"), Sense::click());
+    mark(ui.layer_id(), "bar_stop_button", rect, label);
+    let painter = ui.painter();
+    painter.rect(rect, CONTROL_RADIUS, t.control_fill, Stroke::new(1.0, t.control_border), egui::StrokeKind::Inside);
+    if response.hovered() || response.has_focus() {
+        painter.rect_filled(rect.shrink(1.0), CONTROL_RADIUS, t.hover);
+    }
+    let square = Rect::from_center_size(pos2(rect.left() + SPACE_10 + SPACE_8 / 2.0, rect.center().y), vec2(SPACE_8, SPACE_8));
+    painter.rect_filled(square, 1.5, t.error);
+    painter.galley(pos2(square.right() + SPACE_6, rect.center().y - galley.size().y / 2.0), galley, t.form_ink);
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    response
+}
+
 /// A text button in the form's style, `CONTROL_HEIGHT` tall.
 pub fn button(ui: &mut Ui, label: &str) -> Response {
     let response = ui.add(egui::Button::new(label).min_size(vec2(0.0, CONTROL_HEIGHT)));

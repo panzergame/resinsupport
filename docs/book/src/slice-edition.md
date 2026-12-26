@@ -10,8 +10,8 @@ press <kbd>Tab</kbd> to go from one tab to the next.
 ResinSupport slices in the background as soon as you open the Slice tab, and again a moment
 after you change a model or a setting. The window stays usable meanwhile.
 
-- **Slice Now** slices again straight away.
-- **Cancel** stops the slice; nothing starts again until something changes.
+While it slices, the status bar shows the progress, with **Cancel** at its right end. After a
+cancel, nothing starts again until you change something or export.
 
 When it's done, the status bar gives the layer count, the height, the resin used and the print
 time. Supports in error are left out of the slice, and the status bar says how many.

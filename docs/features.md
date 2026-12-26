@@ -275,6 +275,7 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 ### Slice the plate
 **As a** maker, **I want** to slice in the background with progress and Cancel, **so that** the window stays usable on big plates.
 - Slice tab (Tab); anti-aliased rasterizer ported from mslicer; supports, braces, raft and labels printed as drawn.
+- A slice starts by itself: on opening the tab, half a second after a change there, and before an export when the last one is out of date. Cancel, at the right of the status bar while it runs, stops it until something changes or I export.
 - Command: `print.slice`
 
 ### Smooth layer lines
