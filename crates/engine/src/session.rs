@@ -709,6 +709,17 @@ impl Scene {
             self.bump();
         }
     }
+    /// Remove every support and brace; how many supports went.
+    pub(crate) fn clear_supports(&mut self) -> usize {
+        let removed = self.supports.len();
+        if removed > 0 {
+            self.supports.clear();
+            self.braces.clear();
+            self.prune_selection();
+            self.bump();
+        }
+        removed
+    }
     /// Make `pairs` the braces among supports `among`: every brace joining two of them goes, and
     /// each pair is braced with its settings; braces to other supports stay. Returns the new
     /// braces' ids in the order given, and how many braces went. Asking for the braces already

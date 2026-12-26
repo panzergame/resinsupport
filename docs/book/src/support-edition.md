@@ -46,7 +46,8 @@ pillars fade and clicks go through them to the surface.
 
 - Click a tip to select it; <kbd>Shift</kbd>+click adds or removes.
 - Drag a box on empty space to select several.
-- <kbd>Delete</kbd> removes the selection.
+- <kbd>Delete</kbd> removes the selection. **Clear Supports** on the ribbon removes every support
+  and brace, and keeps the models. Both can be undone.
 - Hold <kbd>X</kbd> to hide the supports around the pointer and see what's behind them.
 
 A support drawn in the warning colour has no valid path to the plate: it's kept, so you can

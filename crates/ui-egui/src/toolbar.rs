@@ -48,6 +48,7 @@ enum Cmd {
     TipLine,
     Brace,
     DeleteTips,
+    ClearSupports,
     Fit,
     Home,
     Perspective,
@@ -78,6 +79,7 @@ impl Cmd {
             Cmd::Label => "ribbon.label",
             Cmd::DeleteModels => "ribbon.delete_models",
             Cmd::DeleteTips => "ribbon.delete_tips",
+            Cmd::ClearSupports => "ribbon.clear_supports",
             Cmd::Clear => "ribbon.clear",
             Cmd::TipLine => "ribbon.tip_line",
             Cmd::Brace => "ribbon.brace",
@@ -98,7 +100,7 @@ impl Cmd {
             Cmd::Scale => "scale",
             Cmd::Duplicate => "copy",
             Cmd::Label => "text",
-            Cmd::DeleteModels | Cmd::DeleteTips | Cmd::Clear => "delete",
+            Cmd::DeleteModels | Cmd::DeleteTips | Cmd::Clear | Cmd::ClearSupports => "delete",
             Cmd::TipLine => "line",
             Cmd::Brace => "brace",
             Cmd::Fit => "fit",
@@ -150,6 +152,7 @@ impl Cmd {
                 (scene.selected.is_empty() && scene.selected_parts.is_empty() && scene.selected_braces.is_empty()).then_some("reason.select_tips"),
                 false,
             ),
+            Cmd::ClearSupports => state(Some("support.clear"), scene.supports().is_empty().then_some("reason.no_supports"), false),
             Cmd::Fit => state(Some("view.fit"), None, false),
             Cmd::Home => state(Some("view.home"), None, false),
             Cmd::Perspective => state(Some("view.projection"), None, app.session.camera.fov > 0.0),
@@ -178,6 +181,7 @@ impl Cmd {
             Cmd::Clear => {
                 app.run("scene.clear", json!({}));
             }
+            Cmd::ClearSupports => app.clear_supports(),
             Cmd::TipLine => support_line::open(app),
             Cmd::Brace => support_brace::open(app),
             Cmd::Fit => app.animate_command("view.fit", json!({ "aspect": app.aspect() })),
@@ -206,7 +210,9 @@ fn groups(mode: EditMode) -> &'static [Group] {
             Group { name: "group.edit", cmds: &[Cmd::Duplicate, Cmd::Label, Cmd::DeleteModels, Cmd::Clear], views: false },
             VIEW,
         ],
-        EditMode::Support => &[Group { name: "group.supports", cmds: &[Cmd::TipLine, Cmd::Brace, Cmd::DeleteTips], views: false }, VIEW],
+        EditMode::Support => {
+            &[Group { name: "group.supports", cmds: &[Cmd::TipLine, Cmd::Brace, Cmd::DeleteTips, Cmd::ClearSupports], views: false }, VIEW]
+        }
         EditMode::Slice => &[
             Group { name: "group.slice", cmds: &[Cmd::ExportPrint], views: false },
             Group { name: "group.preview", cmds: &[Cmd::Preview3d, Cmd::PreviewLayer], views: false },
@@ -662,6 +668,17 @@ mod tests {
             cmd.run(&mut app);
             assert_eq!(pressed(&app, &[Cmd::TipLine, Cmd::Brace]), [cmd]);
         }
+
+        // Delete takes the selection alone; Clear Supports takes every support, selected or not.
+        app.tool = None;
+        app.run("support.select", json!({ "ids": [] }));
+        assert!(Cmd::DeleteTips.state(&app).disabled.is_some(), "nothing selected");
+        Cmd::DeleteTips.run(&mut app);
+        assert_eq!(app.session.scene.supports().len(), 1, "Delete with nothing selected removes nothing");
+        assert_eq!(Cmd::ClearSupports.state(&app).disabled, None);
+        Cmd::ClearSupports.run(&mut app);
+        assert!(app.session.scene.supports().is_empty() && app.session.scene.models().len() == 1);
+        assert!(Cmd::ClearSupports.state(&app).disabled.is_some());
     }
 
     #[test]

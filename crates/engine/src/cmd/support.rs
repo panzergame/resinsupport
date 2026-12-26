@@ -179,6 +179,11 @@ pub(crate) fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "removed": removed, "removed_braces": removed_braces }))
 }
 
+/// Every support and brace, hidden models' too, as `scene.clear` removes hidden models.
+pub(crate) fn clear(s: &mut Session, _: &Value) -> Result<Value> {
+    Ok(json!({ "removed": s.scene.clear_supports() }))
+}
+
 /// The settings a new brace takes, each defaulting to [`BraceParams::default`].
 fn brace_params(p: &Value) -> Result<BraceParams> {
     let d = BraceParams::default();

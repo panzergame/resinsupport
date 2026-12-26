@@ -1306,7 +1306,7 @@ fn sample(id: &str, f: &Fixture) -> Option<Option<Value>> {
         "model.label" => Some(json!({ "id": b, "text": "B\n2", "side": "left", "size": 4, "margin": 2 })),
         "model.label.delete" => Some(json!({ "id": f.labelled })),
         "model.lift" => Some(json!({ "lifted": true })),
-        "model.list" | "support.list" | "scene.clear" => Some(json!({})),
+        "model.list" | "support.list" | "scene.clear" | "support.clear" => Some(json!({})),
         "scene.lift_height" => Some(json!({ "height": 8 })),
         "model.move" => Some(json!({ "by": [1, 2, 3] })),
         "model.place" => Some(json!({ "models": [{ "id": b, "position": [0, 40, 5], "rotation": [0, 0, 30], "scale": [2, 1, 1] }] })),
@@ -2981,6 +2981,15 @@ fn braces_join_selected_supports_until_one_is_edited() {
     assert!(s.scene.braces().is_empty());
     s.execute("edit.undo", &json!({})).unwrap();
     assert_eq!(s.scene.braces().len(), 1);
+    // Cleared: every support and brace, with nothing selected, in one step; again is no step.
+    let (depth, supports, models) = (s.undo_depth(), s.scene.supports().len(), s.scene.models().len());
+    s.execute("support.select", &json!({ "ids": [] })).unwrap();
+    assert_eq!(s.execute("support.clear", &json!({})).unwrap()["removed"], json!(supports));
+    assert_eq!(s.execute("support.clear", &json!({})).unwrap()["removed"], json!(0));
+    assert!(s.scene.supports().is_empty() && s.scene.braces().is_empty());
+    assert_eq!((s.scene.models().len(), s.undo_depth()), (models, depth + 1));
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!((s.scene.supports().len(), s.scene.braces().len()), (supports, 1));
 
     // A wall between two supports leaves out the struts that would cross it.
     let mut s = Session::new();

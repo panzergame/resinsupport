@@ -169,7 +169,8 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 - On the Support tab (Tab); a 0.5 mm tip; a click on a tip selects it (Shift toggles); Delete removes it.
 - While a tool is open (Tip Line, Brace, a branch, a tip being moved), a click never places a separate tip: it does what that tool needs. Under the Brace card it only selects.
 - Box selection works on supports too.
-- Commands: `support.add`, `support.select`, `support.delete`
+- Delete takes only what is selected; Clear Supports on the ribbon removes every support and brace, and keeps the models. Both can be undone.
+- Commands: `support.add`, `support.select`, `support.delete`, `support.clear`
 
 ### Choose how strong supports are
 **As a** maker, **I want** Light, Medium and Heavy presets for tip, pillar and pillar base sizes, **so that** I can match supports to the part's weight.

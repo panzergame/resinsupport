@@ -46,6 +46,7 @@
 | Action | Default keys |
 |---|---|
 | Brace | <kbd>Z</kbd> |
+| Clear the supports | none |
 | Tip line | <kbd>L</kbd> |
 | Hide supports around the pointer | <kbd>X</kbd> (hold) |
 

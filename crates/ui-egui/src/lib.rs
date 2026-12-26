@@ -929,6 +929,16 @@ impl ResinApp {
         }
     }
 
+    /// Remove every support and brace, selected or not.
+    pub(crate) fn clear_supports(&mut self) {
+        if let Some(v) = self.run("support.clear", json!({})) {
+            let n = v["removed"].as_u64().unwrap_or(0) as usize;
+            if n > 0 {
+                self.status = Some((i18n::count("status.deleted_supports", n, &[]), false));
+            }
+        }
+    }
+
     /// The slice's progress, or the kept job's measures and what it left out.
     fn slice_status(&self, ui: &mut egui::Ui, tokens: &Tokens) {
         if let Some((done, total)) = self.slicer.progress() {
