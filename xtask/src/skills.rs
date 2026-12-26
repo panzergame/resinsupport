@@ -22,8 +22,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// The tasks `main` knows.
-pub const TASKS: &[&str] =
-    &["ci", "crash-guards", "design-export", "design-pull", "design-tokens", "docs", "fast", "i18n", "layers", "lists", "printer-catalog", "skills"];
+pub const TASKS: &[&str] = &[
+    "ci",
+    "crash-guards",
+    "design-export",
+    "design-pull",
+    "design-tokens",
+    "docs",
+    "fast",
+    "i18n",
+    "layers",
+    "lists",
+    "printer-catalog",
+    "skills",
+    "wasm",
+];
 /// The skill folders: the dev skills, then the in-app ones.
 const SKILL_DIRS: &[&str] = &[".agents/skills", "skills"];
 /// The discovery link and its target, relative to the link's folder.

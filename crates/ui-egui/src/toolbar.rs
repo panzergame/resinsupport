@@ -112,6 +112,7 @@ impl Cmd {
         let tool = |op| transform::tool(app).is_some_and(|t| t.op == op);
         let need_pick = scene.selected_models.is_empty().then_some("reason.select_model");
         let need_models = scene.models().is_empty();
+        #[cfg(not(target_arch = "wasm32"))]
         // Hidden models are not printed: with none shown, there is nothing to export.
         let need_shown =
             if need_models { Some("reason.import_first") } else { scene.models().iter().all(|m| m.hidden).then_some("reason.all_hidden") };

@@ -48,6 +48,7 @@ fn main() -> ExitCode {
         "ci" => ci(&root),
         "fast" => fast::fast(&root, &args[1..]),
         "layers" => report("layers", layers(&root)),
+        "wasm" => report("wasm", wasm(&root)),
         "crash-guards" => report("crash-guards", crash_guards(&root)),
         "lists" => report("lists", i18n::lists(&root, flag("--fix"))),
         "i18n" => report("i18n", i18n::i18n(&root, flag("--check"), flag("--add-missing"))),
@@ -93,6 +94,18 @@ fn ci(root: &Path) -> bool {
             }
             ok
         })
+        && report("wasm", wasm(root))
+}
+
+/// Every layered crate builds for the browser, without a warning.
+fn wasm(root: &Path) -> Vec<String> {
+    const TARGET: &str = "wasm32-unknown-unknown";
+    let packages = LAYERS.iter().flat_map(|(name, _)| ["-p", name]);
+    let args = ["clippy"].into_iter().chain(packages).chain(["--target", TARGET, "--", "-D", "warnings"]);
+    if Command::new(env!("CARGO")).args(args).current_dir(root).status().is_ok_and(|s| s.success()) {
+        return Vec::new();
+    }
+    vec![format!("the crates do not build for {TARGET} (`rustup target add {TARGET}` installs it)")]
 }
 
 fn report(name: &str, problems: Vec<String>) -> bool {

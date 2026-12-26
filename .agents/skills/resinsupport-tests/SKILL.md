@@ -25,5 +25,5 @@ description: "Use when writing, placing or running tests in ResinSupport: a regr
 
 ## Running
 - `cargo xtask fast` while you work and before a commit: fmt, the repository checks, clippy `-D warnings` over the workspace, then the tests of only the packages your change touches (against `origin/master`; `--list` shows them, `-p` names them, `-- gizmo` filters). It runs every step and lists all failures.
-- `cargo xtask ci` is the full gate, once before the work is called done: `layers`, `crash-guards`, `lists`, `i18n --check`, `skills`, `design-tokens --check`, fmt, clippy `-D warnings`, then `cargo test --workspace`.
+- `cargo xtask ci` is the full gate, once before the work is called done: `layers`, `crash-guards`, `lists`, `i18n --check`, `skills`, `design-tokens --check`, fmt, clippy `-D warnings`, `cargo test --workspace`, then `wasm`.
 - `cargo test -p resin-ui-egui` alone builds winit without the window-system features the app enables, and fails to compile: test it with the app (`-p resin-ui-egui -p resinsupport`, which `cargo xtask fast` does) or filter the workspace (`cargo test --workspace gizmo`).

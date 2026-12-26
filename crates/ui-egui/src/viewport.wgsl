@@ -15,7 +15,7 @@ struct Frame {
     edge: vec4<f32>,
     // Faces looking down are tinted toward this, on instances whose colour alpha asks for it.
     overhang: vec4<f32>,
-    // xy: the see-through lens's centre, z: its radius (0: none), in framebuffer pixels; w: how
+    // xy: the see-through lens's centre, z: its radius (0: none), in the scene's pixels; w: how
     // opaque the supports are inside it.
     lens: vec4<f32>,
 };
@@ -75,6 +75,8 @@ fn encode(c: vec3<f32>) -> vec3<f32> {
 struct BgOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) t: f32,
+    // From the top-left corner, 0 to 1 over the viewport.
+    @location(1) uv: vec2<f32>,
 };
 
 @vertex
@@ -83,6 +85,7 @@ fn bg_vs(@builtin(vertex_index) i: u32) -> BgOut {
     var out: BgOut;
     out.pos = vec4<f32>(uv * 2.0 - 1.0, 1.0, 1.0);
     out.t = uv.y * 0.5;
+    out.uv = vec2<f32>(uv.x, 1.0 - uv.y);
     return out;
 }
 
@@ -90,6 +93,14 @@ fn bg_vs(@builtin(vertex_index) i: u32) -> BgOut {
 fn bg_fs(in: BgOut) -> @location(0) vec4<f32> {
     let c = mix(frame.bg_bottom.rgb, frame.bg_top.rgb, clamp(in.t * 2.0, 0.0, 1.0));
     return vec4<f32>(encode(c), 1.0);
+}
+
+// ---- the drawn scene, copied into egui's pass over a viewport of its size ----
+
+@fragment
+fn copy_fs(in: BgOut) -> @location(0) vec4<f32> {
+    let size = textureDimensions(layer_tex);
+    return textureLoad(layer_tex, vec2<i32>(in.uv * vec2<f32>(size)), 0);
 }
 
 // ---- model ----

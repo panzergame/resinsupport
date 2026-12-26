@@ -89,7 +89,7 @@ pub fn paint(ui: &egui::Ui, rect: Rect, image: &Arc<LayerImage>, v: &View2d, dim
         dim,
     };
     let painter = ui.painter_at(rect);
-    painter.add(egui_wgpu::Callback::new_paint_callback(rect, LayerViewCallback(frame)));
+    painter.add(egui_wgpu::Callback::new_paint_callback(rect, LayerViewCallback { rect, frame }));
     let outline = Rect::from_two_pos(to_screen(v, rect, [0.0, 0.0]), to_screen(v, rect, [size.0, size.1]));
     painter.rect_stroke(outline, 0.0, Stroke::new(1.0, t.grid_major), egui::StrokeKind::Outside);
 }

@@ -118,9 +118,6 @@ fn main() -> ExitCode {
         // eframe would otherwise key its storage on the app id; the preferences stay where
         // releases before the app id kept them.
         persistence_path: eframe::storage_dir("ResinSupport").map(|d| d.join("app.ron")),
-        // The viewport pipelines are built for this depth buffer and sample count.
-        depth_buffer: resin_ui_egui::DEPTH_BITS,
-        multisampling: resin_ui_egui::MSAA_SAMPLES,
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };

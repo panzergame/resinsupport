@@ -1,11 +1,13 @@
 //! The viewport's wgpu drawing: a background gradient, the models, the supports, the grid and axes,
-//! then the joint handles over everything, drawn through an egui paint callback into egui's own
-//! render pass. In Slice edition the solids are cut at the shown layer and the cut is capped with
+//! then the joint handles over everything. The scene is drawn off screen, multisampled and with its
+//! own depth buffer, while an egui paint callback is prepared, then copied into egui's render pass:
+//! that pass has neither, and in the browser it can't. In Slice edition the solids are cut at the shown layer and the cut is capped with
 //! the layer's image; the 2D layer view draws that image alone, from the same textures.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+use egui::epaint::ViewportInPixels;
 use egui_wgpu::wgpu;
 use resin_engine::geom::{Affine3, Mesh, Vec3, unit_sphere};
 use resin_engine::render::{Line, PlateSurface};
@@ -14,10 +16,9 @@ use wgpu::util::DeviceExt;
 use crate::layer_image::{ImageKey, LayerImage, TileRect};
 use crate::support_routes::{Look, SupportMesh};
 
-/// What the window's render pass carries; the app's native options must ask for the same, and
-/// the viewport pipelines are built to match.
-pub const DEPTH_BITS: u8 = 24;
-pub const MSAA_SAMPLES: u16 = 4;
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
+/// The scene's samples per pixel, where the GPU can draw and resolve them: one elsewhere.
+const MSAA_SAMPLES: u32 = 4;
 
 /// Biggest vertex buffer created for a mesh; larger meshes are split. Kept under wgpu's default
 /// `max_buffer_size` (256 MiB) so a big STL never trips a device limit.
@@ -40,7 +41,7 @@ struct FrameUniform {
     /// Faces looking down are tinted toward this (linear RGB).
     overhang: [f32; 4],
     /// The see-through lens: centre and radius in framebuffer pixels (radius 0: none), and how
-    /// opaque the supports are inside it.
+    /// opaque the supports are inside it. From the scene's top-left corner.
     lens: [f32; 4],
 }
 
@@ -78,7 +79,7 @@ const SPHERE_DETAIL: u32 = 2;
 const HIDDEN_HANDLE_ALPHA: f32 = 0.35;
 
 /// Round the pointer while the user sees through the supports: the supports and their joints are
-/// drawn see-through inside it, after everything opaque. In framebuffer pixels.
+/// drawn see-through inside it, after everything opaque. In the window's pixels.
 #[derive(Clone, Copy, Debug)]
 pub struct Lens {
     pub center: [f32; 2],
@@ -210,51 +211,107 @@ pub struct LayerFrame {
     pub dim: bool,
 }
 
-pub struct ViewportCallback(pub ViewFrame);
+/// Draws `frame` over `rect` (points), the rectangle its paint callback is given.
+pub struct ViewportCallback {
+    pub rect: egui::Rect,
+    pub frame: ViewFrame,
+}
 
 impl egui_wgpu::CallbackTrait for ViewportCallback {
     fn prepare(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        _screen: &egui_wgpu::ScreenDescriptor,
-        _encoder: &mut wgpu::CommandEncoder,
+        screen: &egui_wgpu::ScreenDescriptor,
+        encoder: &mut wgpu::CommandEncoder,
         resources: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         if let Some(r) = resources.get_mut::<Renderer>() {
-            r.prepare(device, queue, &self.0);
+            let at = pixels(self.rect, screen);
+            r.prepare(device, queue, &self.frame, [at.left_px as f32, at.top_px as f32]);
+            r.draw_scene(device, encoder, &at, |r, pass| r.paint(pass, &self.frame));
         }
         Vec::new()
     }
 
     fn paint(&self, _info: egui::PaintCallbackInfo, pass: &mut wgpu::RenderPass<'static>, resources: &egui_wgpu::CallbackResources) {
         if let Some(r) = resources.get::<Renderer>() {
-            r.paint(pass, &self.0);
+            r.copy_scene(pass);
         }
     }
 }
 
-pub struct LayerViewCallback(pub LayerFrame);
+/// Draws `frame` over `rect` (points), the rectangle its paint callback is given.
+pub struct LayerViewCallback {
+    pub rect: egui::Rect,
+    pub frame: LayerFrame,
+}
 
 impl egui_wgpu::CallbackTrait for LayerViewCallback {
     fn prepare(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        _screen: &egui_wgpu::ScreenDescriptor,
-        _encoder: &mut wgpu::CommandEncoder,
+        screen: &egui_wgpu::ScreenDescriptor,
+        encoder: &mut wgpu::CommandEncoder,
         resources: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         if let Some(r) = resources.get_mut::<Renderer>() {
-            r.prepare_layer_view(device, queue, &self.0);
+            r.prepare_layer_view(device, queue, &self.frame);
+            r.draw_scene(device, encoder, &pixels(self.rect, screen), |r, pass| r.paint_layer_view(pass));
         }
         Vec::new()
     }
 
     fn paint(&self, _info: egui::PaintCallbackInfo, pass: &mut wgpu::RenderPass<'static>, resources: &egui_wgpu::CallbackResources) {
         if let Some(r) = resources.get::<Renderer>() {
-            r.paint_layer_view(pass);
+            r.copy_scene(pass);
         }
+    }
+}
+
+/// `rect` in the window's pixels, as egui-wgpu sets the viewport for its paint callback.
+fn pixels(rect: egui::Rect, screen: &egui_wgpu::ScreenDescriptor) -> ViewportInPixels {
+    ViewportInPixels::from_points(&rect, screen.pixels_per_point, screen.size_in_pixels)
+}
+
+/// What the scene is drawn into: multisampled where the GPU can, resolved into `color`.
+struct SceneTarget {
+    size: [u32; 2],
+    color: wgpu::Texture,
+    color_view: wgpu::TextureView,
+    msaa_view: Option<wgpu::TextureView>,
+    depth_view: wgpu::TextureView,
+    /// `color`, for the copy into egui's pass.
+    group: wgpu::BindGroup,
+}
+
+impl SceneTarget {
+    fn begin(&self, encoder: &mut wgpu::CommandEncoder) -> wgpu::RenderPass<'static> {
+        let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
+        let (view, resolve_target, store) = match &self.msaa_view {
+            Some(msaa) => (msaa, Some(&self.color_view), wgpu::StoreOp::Discard),
+            None => (&self.color_view, None, wgpu::StoreOp::Store),
+        };
+        encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("scene"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target,
+                    ops: wgpu::Operations { load: clear, store },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth_view,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            })
+            .forget_lifetime()
     }
 }
 
@@ -271,51 +328,21 @@ pub fn render_offscreen(rs: &egui_wgpu::RenderState, frame: &ViewFrame, width: u
     if width == 0 || height == 0 {
         return None;
     }
-    let (device, queue) = (&rs.device, &rs.queue);
     let mut resources = rs.renderer.write();
     let renderer = resources.callback_resources.get_mut::<Renderer>()?;
-    renderer.prepare(device, queue, frame);
-    let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
-    let texture = |label: &str, format: wgpu::TextureFormat, samples: u32, usage: wgpu::TextureUsages| {
-        device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(label),
-            size,
-            mip_level_count: 1,
-            sample_count: samples,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage,
-            view_formats: &[],
-        })
-    };
-    let samples = u32::from(MSAA_SAMPLES);
-    let depth_format = egui_wgpu::depth_format_from_bits(DEPTH_BITS, 0).unwrap_or(wgpu::TextureFormat::Depth24Plus);
-    let msaa = texture("preview_msaa", format, samples, wgpu::TextureUsages::RENDER_ATTACHMENT);
-    let resolved = texture("preview", format, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC);
-    let depth = texture("preview_depth", depth_format, samples, wgpu::TextureUsages::RENDER_ATTACHMENT);
-    let view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor::default());
-    let (msaa_view, resolved_view, depth_view) = (view(&msaa), view(&resolved), view(&depth));
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("preview") });
-    {
-        let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("preview"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &msaa_view,
-                depth_slice: None,
-                resolve_target: Some(&resolved_view),
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Discard },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &depth_view,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
-                stencil_ops: None,
-            }),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        renderer.paint(&mut pass.forget_lifetime(), frame);
-    }
+    renderer.prepare(&rs.device, &rs.queue, frame, [0.0; 2]);
+    let target = renderer.new_target(&rs.device, [width, height]);
+    let mut encoder = rs.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("preview") });
+    renderer.paint(&mut target.begin(&mut encoder), frame);
+    drop(resources);
+    let rgba = read_back(&rs.device, &rs.queue, encoder, &target.color)?;
+    let rgb = rgba.as_chunks::<4>().0.iter().flat_map(|&[a, b, c, _]| if bgra { [c, b, a] } else { [a, b, c] }).collect();
+    Some(resin_engine::io::ctb::Preview { width, height, rgb })
+}
+
+/// Submit `encoder` and wait for the pixels it left in `texture`, 4 bytes each.
+fn read_back(device: &wgpu::Device, queue: &wgpu::Queue, mut encoder: wgpu::CommandEncoder, texture: &wgpu::Texture) -> Option<Vec<u8>> {
+    let (width, height) = (texture.width(), texture.height());
     // Rows of a texture copy are padded to 256 bytes.
     let row = width * 4;
     let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
@@ -326,14 +353,13 @@ pub fn render_offscreen(rs: &egui_wgpu::RenderState, frame: &ViewFrame, width: u
         mapped_at_creation: false,
     });
     encoder.copy_texture_to_buffer(
-        wgpu::TexelCopyTextureInfo { texture: &resolved, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        wgpu::TexelCopyTextureInfo { texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
         wgpu::TexelCopyBufferInfo {
             buffer: &buffer,
             layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded), rows_per_image: Some(height) },
         },
-        size,
+        wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
     );
-    drop(resources);
     queue.submit([encoder.finish()]);
     let slice = buffer.slice(..);
     let (tx, rx) = std::sync::mpsc::channel();
@@ -343,14 +369,11 @@ pub fn render_offscreen(rs: &egui_wgpu::RenderState, frame: &ViewFrame, width: u
     device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
     rx.recv().ok()?.ok()?;
     let data = slice.get_mapped_range().ok()?;
-    let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
+    let mut pixels = Vec::with_capacity(row as usize * height as usize);
     for y in 0..height as usize {
-        let line = data.get(y * padded as usize..y * padded as usize + row as usize)?;
-        for &[a, b, c, _] in line.as_chunks::<4>().0 {
-            rgb.extend_from_slice(&if bgra { [c, b, a] } else { [a, b, c] });
-        }
+        pixels.extend_from_slice(data.get(y * padded as usize..y * padded as usize + row as usize)?);
     }
-    Some(resin_engine::io::ctb::Preview { width, height, rgb })
+    Some(pixels)
 }
 
 struct GpuMesh {
@@ -372,7 +395,14 @@ struct GpuLayer {
 }
 
 pub struct Renderer {
-    srgb_target: bool,
+    /// The window's format, the scene's too, so its copy is exact.
+    format: wgpu::TextureFormat,
+    samples: u32,
+    /// Where the window's scene is drawn, made anew when the view's size changes. The 3D view and
+    /// the 2D layer view share it: a frame shows one or the other.
+    target: Option<SceneTarget>,
+    /// Copies the target into egui's pass.
+    copy: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     background: wgpu::RenderPipeline,
@@ -431,11 +461,13 @@ pub struct Renderer {
 impl Renderer {
     /// Build the pipelines and store them where the paint callback finds them.
     pub fn install(rs: &egui_wgpu::RenderState) {
-        let r = Renderer::new(&rs.device, rs.target_format);
+        let flags = rs.adapter.get_texture_format_features(rs.target_format).flags;
+        let multisampled = flags.sample_count_supported(MSAA_SAMPLES) && flags.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE);
+        let r = Renderer::new(&rs.device, rs.target_format, if multisampled { MSAA_SAMPLES } else { 1 });
         rs.renderer.write().callback_resources.insert(r);
     }
 
-    fn new(device: &wgpu::Device, target: wgpu::TextureFormat) -> Renderer {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat, samples: u32) -> Renderer {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("viewport"),
             source: wgpu::ShaderSource::Wgsl(include_str!("viewport.wgsl").into()),
@@ -513,8 +545,7 @@ impl Renderer {
         };
         let cap_sampler = sampler("layer_cap", wgpu::FilterMode::Linear);
         let flat_sampler = sampler("layer_flat", wgpu::FilterMode::Nearest);
-        let depth_format = egui_wgpu::depth_format_from_bits(DEPTH_BITS, 0).unwrap_or(wgpu::TextureFormat::Depth24Plus);
-        let multisample = wgpu::MultisampleState { count: u32::from(MSAA_SAMPLES), mask: !0, alpha_to_coverage_enabled: false };
+        let multisample = wgpu::MultisampleState { count: samples, mask: !0, alpha_to_coverage_enabled: false };
 
         let pipeline = |label: &str,
                         layout: &wgpu::PipelineLayout,
@@ -532,7 +563,7 @@ impl Renderer {
                 vertex: wgpu::VertexState { module: &shader, entry_point: Some(vs), compilation_options: Default::default(), buffers },
                 primitive: wgpu::PrimitiveState { topology, cull_mode: None, ..Default::default() },
                 depth_stencil: Some(wgpu::DepthStencilState {
-                    format: depth_format,
+                    format: DEPTH_FORMAT,
                     depth_write_enabled: Some(depth_write),
                     depth_compare: Some(depth_compare),
                     stencil: wgpu::StencilState::default(),
@@ -543,7 +574,7 @@ impl Renderer {
                     module: &shader,
                     entry_point: Some(fs),
                     compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState { format: target, blend, write_mask: wgpu::ColorWrites::ALL })],
+                    targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
                 }),
                 multiview_mask: None,
                 cache: None,
@@ -741,6 +772,23 @@ impl Renderer {
             None,
             wgpu::DepthBiasState::default(),
         );
+        // Into egui's pass: one sample, no depth buffer.
+        let copy = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("scene_copy"),
+            layout: Some(&layer_pipeline_layout),
+            vertex: wgpu::VertexState { module: &shader, entry_point: Some("bg_vs"), compilation_options: Default::default(), buffers: &[] },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("copy_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
         // Smooth shading: on a unit sphere the normal is the position.
         let sphere_verts: Vec<MeshVertex> = unit_sphere(SPHERE_DETAIL).iter().flatten().map(|&p| MeshVertex { pos: p, normal: p }).collect();
         let sphere_mesh = (
@@ -752,7 +800,10 @@ impl Renderer {
             sphere_verts.len() as u32,
         );
         Renderer {
-            srgb_target: target.is_srgb(),
+            format,
+            samples,
+            target: None,
+            copy,
             uniform,
             bind_group,
             background,
@@ -795,6 +846,62 @@ impl Renderer {
         }
     }
 
+    fn new_target(&self, device: &wgpu::Device, size: [u32; 2]) -> SceneTarget {
+        let [width, height] = size;
+        let texture = |label: &str, format: wgpu::TextureFormat, sample_count: u32, usage: wgpu::TextureUsages| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let attachment = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        let view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor::default());
+        let color = texture("scene", self.format, 1, attachment | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC);
+        let color_view = view(&color);
+        let group = self.sampled(device, &color_view, &self.flat_sampler);
+        SceneTarget {
+            size,
+            msaa_view: (self.samples > 1).then(|| view(&texture("scene_msaa", self.format, self.samples, attachment))),
+            depth_view: view(&texture("scene_depth", DEPTH_FORMAT, self.samples, attachment)),
+            color,
+            color_view,
+            group,
+        }
+    }
+
+    /// Draw the window's scene with `paint`, for [`Renderer::copy_scene`] to put `at` its place.
+    fn draw_scene(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        at: &ViewportInPixels,
+        paint: impl FnOnce(&Renderer, &mut wgpu::RenderPass<'static>),
+    ) {
+        let size = [at.width_px, at.height_px].map(|n| u32::try_from(n).unwrap_or(0));
+        // Nothing to see: egui-wgpu doesn't call the paint callback either.
+        if size.contains(&0) {
+            return;
+        }
+        let target = self.target.take().filter(|t| t.size == size).unwrap_or_else(|| self.new_target(device, size));
+        paint(self, &mut target.begin(encoder));
+        self.target = Some(target);
+    }
+
+    /// Copy the scene into egui's pass, pixel for pixel: the viewport there is the target's size.
+    fn copy_scene(&self, pass: &mut wgpu::RenderPass<'static>) {
+        let Some(target) = &self.target else { return };
+        pass.set_pipeline(&self.copy);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_bind_group(1, &target.group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
     /// Upload `image`'s tiles and mipmaps unless they are there; textures of the same sizes are
     /// written again rather than made anew, as the slider steps through a job.
     fn upload_layer(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, image: &LayerImage) {
@@ -835,23 +942,25 @@ impl Renderer {
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let group = |sampler: &wgpu::Sampler| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("layer_tile"),
-                layout: &self.layer_layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
-                ],
-            })
-        };
+        let group = |sampler: &wgpu::Sampler| self.sampled(device, &view, sampler);
         GpuTile { rect, cap_group: group(&self.cap_sampler), flat_group: group(&self.flat_sampler), texture }
+    }
+
+    fn sampled(&self, device: &wgpu::Device, view: &wgpu::TextureView, sampler: &wgpu::Sampler) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sampled"),
+            layout: &self.layer_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
+            ],
+        })
     }
 
     fn prepare_layer_view(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, f: &LayerFrame) {
         let u = FrameUniform {
             view_proj: f.view_proj,
-            light: [0.0, 0.0, 1.0, if self.srgb_target { 1.0 } else { 0.0 }],
+            light: [0.0, 0.0, 1.0, if self.format.is_srgb() { 1.0 } else { 0.0 }],
             back: [0.0, 0.0, 1.0, 0.0],
             grid: [0.0; 4],
             bg_top: f.bg_top,
@@ -883,11 +992,12 @@ impl Renderer {
         }
     }
 
-    fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, f: &ViewFrame) {
+    /// `origin`: the scene's top-left corner in the window, pixels.
+    fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, f: &ViewFrame, origin: [f32; 2]) {
         let v4 = |v: Vec3, w: f32| [v.x as f32, v.y as f32, v.z as f32, w];
         let u = FrameUniform {
             view_proj: f.view_proj,
-            light: v4(f.light, if self.srgb_target { 1.0 } else { 0.0 }),
+            light: v4(f.light, if self.format.is_srgb() { 1.0 } else { 0.0 }),
             back: v4(f.back, 0.0),
             grid: [f.grid_center.x as f32, f.grid_center.y as f32, f.grid_radius as f32, 0.0],
             bg_top: f.bg_top,
@@ -899,7 +1009,7 @@ impl Renderer {
             cap: f.cap.as_ref().map_or([0.0; 4], |c| c.color),
             edge: f.cap.as_ref().map_or([0.0; 4], |c| c.edge),
             overhang: f.overhang,
-            lens: f.lens.map_or([0.0; 4], |l| [l.center[0], l.center[1], l.radius, l.alpha]),
+            lens: f.lens.map_or([0.0; 4], |l| [l.center[0] - origin[0], l.center[1] - origin[1], l.radius, l.alpha]),
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
         self.cap_count = 0;
@@ -1162,4 +1272,123 @@ fn upload_mesh(device: &wgpu::Device, mesh: &Mesh) -> GpuMesh {
         })
         .collect();
     GpuMesh { chunks }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+    /// Native wgpu's futures are done when first polled.
+    fn ready<T>(f: impl Future<Output = T>) -> T {
+        match std::pin::pin!(f).poll(&mut std::task::Context::from_waker(std::task::Waker::noop())) {
+            std::task::Poll::Ready(t) => t,
+            std::task::Poll::Pending => panic!("the GPU request is not ready"),
+        }
+    }
+
+    /// A GPU, or a software one (Mesa's lavapipe, as on CI).
+    fn gpu() -> (wgpu::Device, wgpu::Queue) {
+        let instance = wgpu::Instance::default();
+        let adapter = ready(instance.request_adapter(&Default::default())).expect("a GPU or a software Vulkan driver");
+        ready(adapter.request_device(&Default::default())).unwrap()
+    }
+
+    /// A ball and two joints, seen from the front, 20 mm across the view's height.
+    fn frame(lens: Option<Lens>) -> ViewFrame {
+        let ball = |x: f64, y: f64, color| Sphere { center: Vec3::new(x, y, 0.0), radius: 4.0, color };
+        ViewFrame {
+            view_proj: [[0.1, 0.0, 0.0, 0.0], [0.0, 0.1, 0.0, 0.0], [0.0, 0.0, -0.05, 0.0], [0.0, 0.0, 0.5, 1.0]],
+            light: Vec3::Z,
+            back: Vec3::Z,
+            bg_top: [0.1, 0.2, 0.4, 1.0],
+            bg_bottom: [0.02, 0.03, 0.05, 1.0],
+            grid_center: Vec3::ZERO,
+            grid_radius: 0.0,
+            lines: Vec::new(),
+            plate: None,
+            spheres: vec![ball(-5.0, 5.0, [0.8, 0.1, 0.1, 1.0])],
+            joints: vec![ball(4.0, -4.0, [0.1, 0.8, 0.1, 1.0]), ball(-4.0, -5.0, [0.1, 0.8, 0.1, 1.0])],
+            handles: Vec::new(),
+            models: Vec::new(),
+            hidden: BTreeSet::new(),
+            supports_hidden: BTreeSet::new(),
+            supports: None,
+            support_colors: [[0.0; 4]; 3],
+            pillar_alpha: 1.0,
+            lens,
+            overhang: [0.0; 4],
+            clip: None,
+            cap: None,
+        }
+    }
+
+    /// The window has no depth buffer and one sample per pixel, as eframe's always is in the
+    /// browser. The scene lands there pixel for pixel, where the view is and nowhere else, and the
+    /// lens where the window's pointer is.
+    #[test]
+    fn the_window_shows_the_scene_as_drawn_off_screen() {
+        let (device, queue) = gpu();
+        let (window, size, corner) = ([160u32, 120u32], [96u32, 64u32], [40u32, 30u32]);
+        for samples in [MSAA_SAMPLES, 1] {
+            let offscreen = |lens| {
+                let mut r = Renderer::new(&device, FORMAT, samples);
+                let f = frame(lens);
+                r.prepare(&device, &queue, &f, [0.0; 2]);
+                let target = r.new_target(&device, size);
+                let mut encoder = device.create_command_encoder(&Default::default());
+                r.paint(&mut target.begin(&mut encoder), &f);
+                read_back(&device, &queue, encoder, &target.color).unwrap()
+            };
+            let lens = |at: [f32; 2]| Lens { center: at, radius: 14.0, alpha: 0.0 };
+            // On the right joint, 4 mm right of and below the middle.
+            let (x, y) = (67.0, 45.0);
+            let expected = offscreen(Some(lens([x, y])));
+            assert_ne!(expected, offscreen(None), "the lens shows");
+
+            let mut egui = egui_wgpu::Renderer::new(&device, FORMAT, Default::default());
+            egui.callback_resources.insert(Renderer::new(&device, FORMAT, samples));
+            // Two pixels per point: the view is placed in pixels.
+            let rect = egui::Rect::from_min_size(egui::pos2(20.0, 15.0), egui::vec2(48.0, 32.0));
+            let frame = frame(Some(lens([corner[0] as f32 + x, corner[1] as f32 + y])));
+            let callback = egui_wgpu::Callback::new_paint_callback(rect, ViewportCallback { rect, frame });
+            let jobs = [egui::ClippedPrimitive { clip_rect: rect, primitive: egui::epaint::Primitive::Callback(callback) }];
+            let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: window, pixels_per_point: 2.0 };
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d { width: window[0], height: window[1], depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let mut encoder = device.create_command_encoder(&Default::default());
+            egui.update_buffers(&device, &queue, &mut encoder, &jobs, &screen);
+            let view = texture.create_view(&Default::default());
+            let mut pass = encoder
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::WHITE), store: wgpu::StoreOp::Store },
+                    })],
+                    ..Default::default()
+                })
+                .forget_lifetime();
+            egui.render(&mut pass, &jobs, &screen);
+            drop(pass);
+            let shown = read_back(&device, &queue, encoder, &texture).unwrap();
+            let expected = expected.as_chunks::<4>().0;
+            for (i, pixel) in shown.as_chunks::<4>().0.iter().enumerate() {
+                let (px, py) = (i as u32 % window[0], i as u32 / window[0]);
+                let inside = (corner[0]..corner[0] + size[0]).contains(&px) && (corner[1]..corner[1] + size[1]).contains(&py);
+                let want = if inside { expected[((py - corner[1]) * size[0] + px - corner[0]) as usize] } else { [255; 4] };
+                assert_eq!(*pixel, want, "at {px}, {py} with {samples} samples");
+            }
+        }
+    }
 }

@@ -85,4 +85,4 @@ Left from SolidCraft's navigation for later: navigation cube and clickable gizmo
 - French, then others: one catalog each (`.agents/skills/resinsupport-ui-text/SKILL.md`)
 
 ## Platforms
-- Web build (`apps/resinsupport-web`): import from bytes (`file.import_stl` takes a path today), wasm CI check
+- Web build (`apps/resinsupport-web`): import from bytes (`file.import_stl` takes a path today). The crates build for wasm (`cargo xtask wasm`), and the viewport no longer needs a render pass the browser can't give

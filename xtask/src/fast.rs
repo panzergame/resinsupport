@@ -107,6 +107,7 @@ pub fn fast(root: &Path, args: &[String]) -> bool {
     step("skills", super::report("skills", crate::skills::skills(root)));
     step("design-tokens", super::report("design-tokens", crate::design_tokens::design_tokens(root, true)));
     step("clippy", cargo(root, &["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]));
+    step("wasm", super::report("wasm", super::wasm(root)));
     if !options.no_tests && !selected.is_empty() {
         let mut args: Vec<String> = vec!["test".into()];
         for p in &selected {

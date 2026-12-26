@@ -86,7 +86,7 @@ pub fn show(app: &mut ResinApp, ui: &mut egui::Ui, tokens: &Tokens) {
     let (frame, step) = frame(app, ui.ctx(), rect, tokens);
     let (right, up, back) = app.session.camera.basis();
     let cam = app.session.camera;
-    painter.set(scene_slot, egui_wgpu::Callback::new_paint_callback(rect, ViewportCallback(frame)));
+    painter.set(scene_slot, egui_wgpu::Callback::new_paint_callback(rect, ViewportCallback { rect, frame }));
 
     axis_gizmo(&painter, rect, right, up, back, tokens);
     box_select::paint(app, &painter, tokens);
@@ -221,6 +221,7 @@ fn hold_supports(app: &mut ResinApp, preset: &SupportSettings) -> bool {
 /// The scene for a printer file's preview: seen from the iso view, fitted to the models and
 /// supports, every model in its plain colour, without the grid, the plate's outline, the
 /// selection or any handle.
+#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "exporting does not work in the browser yet"))]
 pub(crate) fn preview_frame(app: &mut ResinApp, tokens: &Tokens, aspect: f64) -> ViewFrame {
     let preset = *app.session.support_settings();
     app.routes.update(&app.session.scene, &preset);

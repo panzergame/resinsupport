@@ -13,5 +13,7 @@ description: "Use when a ResinSupport change is slow, blocks the window, runs lo
 Time a release build (`cargo run --release -p resinsupport -- model.stl`) on the same model before and after, alternating runs, and report medians with the range, the machine and the model's triangle count, with proof nothing changed (same bounds, volumes, counts).
 
 ## The browser build
-- Everything below the apps stays buildable for `wasm32-unknown-unknown`: no `std::fs` outside `io` and the apps, file access behind `cfg(not(target_arch = "wasm32"))`, and no dependency that cannot build there (tiny-skia and sys-locale can).
+- Everything below the apps stays buildable for `wasm32-unknown-unknown`: no `std::fs` outside `io` and the apps, file access behind `cfg(not(target_arch = "wasm32"))`, and no dependency that cannot build there (tiny-skia and sys-locale can). `cargo xtask wasm`, part of `cargo xtask ci`, checks it (`rustup target add wasm32-unknown-unknown` once).
+- eframe's render pass has one sample and no depth buffer in the browser: 3D is drawn off screen and copied into it (`crates/ui-egui/src/gpu.rs`), on the desktop too.
+- `Instant`, `SystemTime`, threads and a blocking wait compile there but panic when they run.
 - Application code is Rust only.

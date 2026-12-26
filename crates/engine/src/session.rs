@@ -256,6 +256,7 @@ impl Scene {
         self.add_shared(name, Arc::new(mesh), None)
     }
     /// [`Scene::add`] for a model read from the file `source` names.
+    #[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "files do not work in the browser yet"))]
     pub(crate) fn add_from(&mut self, name: String, mesh: Mesh, source: Option<ModelSource>) -> u64 {
         self.add_shared(name, Arc::new(mesh), source)
     }
@@ -503,6 +504,7 @@ impl Scene {
     /// farther than `reach(support)` millimetres in the scene. A tip that finds none stays where it
     /// was, [`Support::detached`]. Refused, changing nothing, for an unknown model, an empty mesh
     /// or a placement the scene would refuse.
+    #[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "files do not work in the browser yet"))]
     pub(crate) fn replace_mesh(
         &mut self,
         id: u64,
@@ -859,6 +861,7 @@ impl Scene {
     /// stays. A support the file names no preset for (one saved before supports had their own)
     /// follows `legacy`. Fails, half done, on a placement or support the scene would refuse: the
     /// caller puts the scene back, as [`Session::execute`] does.
+    #[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "files do not work in the browser yet"))]
     pub(crate) fn adopt(&mut self, p: Project, legacy: PresetId) -> Result<()> {
         self.models.clear();
         self.supports.clear();
@@ -1169,6 +1172,7 @@ impl Session {
 
     /// Forget every undo and redo step: what came before is out of reach. The serial keeps
     /// counting, so a [`Session::history_mark`] taken earlier never names a later step.
+    #[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "files do not work in the browser yet"))]
     pub(crate) fn clear_history(&mut self) {
         self.history.undo.clear();
         self.history.redo.clear();
@@ -1265,6 +1269,7 @@ impl Session {
     }
 
     /// The scene is now what the file at `path` holds.
+    #[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "files do not work in the browser yet"))]
     pub(crate) fn mark_saved(&mut self, path: String) {
         self.file = Some((path, self.scene.revision()));
     }

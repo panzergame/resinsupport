@@ -49,8 +49,6 @@ use serde_json::{Value, json};
 use crate::prefs::Prefs;
 use crate::theme::Tokens;
 
-pub use gpu::{DEPTH_BITS, MSAA_SAMPLES};
-
 /// The edit mode: what a left click in the viewport works on. Tab switches.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EditMode {
@@ -465,6 +463,7 @@ impl ResinApp {
     }
 
     /// Why the printer's job cannot be exported, if it cannot: the reason's message id.
+    #[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "exporting does not work in the browser yet"))]
     pub(crate) fn export_refusal(&self) -> Option<&'static str> {
         (!resin_engine::io::printer_file::is_written(self.session.print_config().printer.file_format)).then_some("reason.format_not_written")
     }
@@ -888,6 +887,7 @@ fn is_project(path: &std::path::Path) -> bool {
 }
 
 /// `path`, with the project extension added unless it has it: file dialogs leave it to the name typed.
+#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "project files do not work in the browser yet"))]
 fn with_project_extension(path: std::path::PathBuf) -> std::path::PathBuf {
     if is_project(&path) {
         return path;
@@ -971,11 +971,11 @@ impl eframe::App for ResinApp {
         if !self.frame(ui) {
             return;
         }
-        let ctx = ui.ctx().clone();
         // After the frame's UI, so a setting changed in it is written now. `Instant` is not there
         // in the browser, where eframe's own saves are left to do it.
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let ctx = ui.ctx().clone();
             let now = std::time::Instant::now();
             if self.prefs_writer.due(ctx.input(|i| i.events.iter().any(prefs_writer::changes_settings)), now)
                 && let Some(storage) = frame.storage_mut()
