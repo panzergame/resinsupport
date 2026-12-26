@@ -165,6 +165,9 @@ pub enum Selection<'a> {
     None,
     /// The support selection: Support edition.
     Supports,
+    /// The support selection with these pillars' supports lit whole, every tip on them included:
+    /// the brace card, which joins pillars.
+    Pillars(&'a [u64]),
     /// These models' supports, the braces they hold and their rafts: a model with all that stands
     /// under it is one object in Object and Slice edition.
     Models(&'a BTreeSet<u64>),
@@ -455,6 +458,10 @@ impl RouteCache {
         let settings = settings.built();
         let lit = match selection {
             Selection::None => Lit::default(),
+            Selection::Pillars(roots) => {
+                let wholes = scene.supports().iter().map(|s| s.id).filter(|id| scene.root_of(*id).is_some_and(|r| roots.contains(&r))).collect();
+                Lit { wholes, parts: scene.selected_parts.clone(), braces: scene.selected_braces.clone(), ..Lit::default() }
+            }
             Selection::Supports => {
                 Lit { tips: scene.selected.clone(), parts: scene.selected_parts.clone(), braces: scene.selected_braces.clone(), ..Lit::default() }
             }
@@ -496,7 +503,7 @@ impl RouteCache {
             solids(r, &preset, tip, whole, look, groups.entry([s.model; 2]).or_default());
             let radius = (preset.pillar.diameter / 2.0) as f32;
             for (i, c) in joints(r) {
-                handles.push(Handle { center: c, radius, selected: look(SupportPart::Joint(i)) == Look::Selected, model: s.model });
+                handles.push(Handle { center: c, radius, selected: lit.parts.contains(&(s.id, SupportPart::Joint(i))), model: s.model });
             }
         }
         let model_of = |id: u64| scene.supports().iter().find(|s| s.id == id).map(|s| s.model);

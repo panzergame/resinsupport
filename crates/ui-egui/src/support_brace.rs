@@ -1,7 +1,8 @@
 //! Braces (Z in Support edition): struts between the pillars of the selected supports, a selected
 //! segment standing for its support. The card sets the pattern, how supports are paired, the
 //! angle, the struts' diameter, the gaps at the head and above the base, and how far apart braced
-//! supports may stand; the struts show live, and the selection may change while it is open.
+//! supports may stand; the struts show live, and the selection may change while it is open: a
+//! press on any part of a support selects it whole, every tip on its pillar, and it is lit whole.
 //! Enter (OK) runs `support.add_braces`, one step, in place of the braces already joining the
 //! selected supports, so changing the pairing or a setting and pressing Z again rebuilds them; Esc, Cancel or a mode change puts the tool away,
 //! the scene and the undo history untouched. The settings are kept in the preferences.
@@ -143,6 +144,24 @@ fn selected_roots(app: &ResinApp) -> Vec<u64> {
     ids.sort_unstable();
     ids.dedup();
     ids
+}
+
+/// A press on support `id`, any part of it, while the card is open: every tip on its pillar is
+/// selected in place of the selection; with Shift, added to it or, when selected, taken out.
+pub(crate) fn press(app: &mut ResinApp, id: u64, shift: bool) {
+    let scene = &app.session.scene;
+    let Some(root) = scene.root_of(id) else { return };
+    let on_pillar = |id: u64| scene.root_of(id) == Some(root);
+    let params = if shift && selected_roots(app).contains(&root) {
+        let ids: Vec<u64> = scene.selected.iter().copied().filter(|id| on_pillar(*id)).collect();
+        let parts: Vec<_> =
+            scene.selected_parts.iter().filter(|(id, _)| on_pillar(*id)).map(|(id, part)| crate::supports::part_param(*id, *part)).collect();
+        json!({ "ids": ids, "parts": parts, "mode": "toggle" })
+    } else {
+        let ids: Vec<u64> = scene.supports().iter().map(|s| s.id).filter(|id| on_pillar(*id)).collect();
+        json!({ "ids": ids, "mode": if shift { "add" } else { "replace" } })
+    };
+    app.run("support.select", params);
 }
 
 /// Once a frame: put the card away outside Support edition, and work the preview out afresh when
@@ -344,6 +363,34 @@ mod tests {
         assert_eq!(preview.supports, vec![a, b]);
         assert_eq!(preview.braces.iter().map(|(x, y, _)| (*x, *y)).collect::<Vec<_>>(), vec![(a, b)]);
         assert!(preview_struts(&app).count() > 0);
+
+        // A press on any part takes a support whole, its branch too, and lights it whole; Shift adds
+        // one, or takes a selected one out, its selected segment with it.
+        let branch =
+            app.run("support.add", json!({ "model": m, "point": [11, 11, 20], "normal": [0, 0, -1], "parent": b })).unwrap()["id"].as_u64().unwrap();
+        while app.routes.update(&app.session.scene, &preset) {}
+        let ids = |app: &ResinApp| app.session.scene.selected.iter().copied().collect::<Vec<_>>();
+        press(&mut app, b, true);
+        assert_eq!((ids(&app), app.session.scene.selected_parts.len()), (vec![a], 0));
+        for on_b in [b, branch] {
+            press(&mut app, on_b, false);
+            assert_eq!(ids(&app), vec![b, branch]);
+        }
+        press(&mut app, a, true);
+        frame(&mut app, vec![]);
+        assert_eq!(tool(&app).map(|t| t.supports.clone()), Some(vec![a, b]));
+        let lit = |app: &mut ResinApp, roots: &[u64]| {
+            let mesh = app.routes.mesh(&app.session.scene, &preset, crate::support_routes::Selection::Pillars(roots), None);
+            (mesh.ranges.clone().map(|r| r.len()), mesh.handles.iter().filter(|h| h.selected).count())
+        };
+        let ([plain, whole, _], handles) = lit(&mut app, &[a, b, c]);
+        assert!(whole > 0 && handles == 0, "lit whole, with no joint to drag");
+        let ([rest, one, _], _) = lit(&mut app, &[b]);
+        assert!(0 < one && one < whole && plain < rest && rest + one == plain + whole, "only that pillar's supports are lit");
+        press(&mut app, branch, true);
+        assert_eq!(ids(&app), vec![a]);
+        app.run("support.delete", json!({ "ids": [branch] })).unwrap();
+        while app.routes.update(&app.session.scene, &preset) {}
 
         // Esc: no step, nothing added.
         let depth = app.session.undo_depth();

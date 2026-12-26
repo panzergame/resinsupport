@@ -227,6 +227,10 @@ pub fn handle(app: &mut ResinApp, ui: &egui::Ui, proj: &Proj, resp: &egui::Respo
             }
             app.run("support.add", json!({ "model": model, "point": point, "normal": normal }));
         }
+        // Braces join pillars, so any part of a support stands for it whole.
+        Some(Hover::Support(id) | Hover::Part(id, _)) if crate::support_brace::tool(app).is_some() => {
+            crate::support_brace::press(app, id, mods.shift);
+        }
         Some(Hover::TipHandle(id)) => {
             app.tool = Some(ActiveTool::MoveTip(id));
         }
@@ -323,7 +327,7 @@ pub(crate) fn tip_radius(app: &ResinApp) -> f64 {
     resin_engine::PresetId::ALL.iter().map(|id| settings.sizes(*id).tip).map(|t| t.upper_diameter.max(t.contact_diameter) / 2.0).fold(0.0, f64::max)
 }
 
-fn part_param(id: u64, part: SupportPart) -> Value {
+pub(crate) fn part_param(id: u64, part: SupportPart) -> Value {
     match part {
         SupportPart::Joint(i) => json!({ "support": id, "joint": i }),
         SupportPart::Segment(i) => json!({ "support": id, "segment": i }),

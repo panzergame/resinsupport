@@ -100,8 +100,9 @@ the ribbon, or <kbd>Z</kbd>, joins the selected supports together:
 - **Reach**, **Angle**, **Diameter**, **Head gap** and **Foot gap** shape the struts. The
   gaps are the space left free below the tips' joints and above the pillar bases.
 
-While the card is open, clicks only select supports: a click on the model places no tip. The card
-previews the braces; <kbd>Enter</kbd> adds them. Struts that would come near a model
+While the card is open, clicks only select supports: a click on a tip or a pillar
+selects the whole support, <kbd>Shift</kbd>+click adds or removes one, and a click on the model
+places no tip. The card previews the braces; <kbd>Enter</kbd> adds them. Struts that would come near a model
 are left out. Editing a braced support removes its braces.
 
 ## Raft

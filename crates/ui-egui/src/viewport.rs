@@ -139,8 +139,14 @@ pub(crate) fn frame(app: &mut ResinApp, ctx: &egui::Context, rect: Rect, tokens:
         ctx.request_repaint();
     }
     let objects = selected_objects(app);
-    let selection = if app.mode == EditMode::Support { Selection::Supports } else { Selection::Models(&objects) };
-    let support_mesh = app.routes.mesh(&app.session.scene, &preset, selection, crate::supports::moving(app));
+    let moving = supports::moving(app);
+    let braced = support_brace::tool(app).map(|t| t.supports.clone());
+    let selection = match &braced {
+        Some(roots) => Selection::Pillars(roots),
+        None if app.mode == EditMode::Support => Selection::Supports,
+        None => Selection::Models(&objects),
+    };
+    let support_mesh = app.routes.mesh(&app.session.scene, &preset, selection, moving);
     let hidden = app.session.scene.hidden_models();
     let supports_hidden: BTreeSet<u64> = hidden.union(&app.held_supports).copied().collect();
     let colors = [tokens.support, tokens.support_selected, tokens.support_unreachable].map(linear);

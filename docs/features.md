@@ -215,6 +215,7 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 ### Brace supports together
 **As a** maker, **I want** struts between neighbouring supports, **so that** tall supports don't sway or snap during peeling.
 - The ribbon's Brace, or Z, with supports selected; pairs them by chain, spanning tree, or every pair within a reach.
+- While the card is open, a click on any part of a support (tip, joint or pillar) selects it whole, with every tip on its pillar, and it is highlighted whole; Shift adds or removes.
 - Zig-zag or crossed struts at a set angle, section by section between knees, a share of the pillar's diameter, clear of heads and bases; struts that would come near a model are left out.
 - Editing a braced support removes its braces.
 - Command: `support.add_braces`
