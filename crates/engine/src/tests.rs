@@ -210,7 +210,7 @@ fn supports_are_added_selected_and_deleted() {
     assert!(matches!(s.execute("support.add", &json!({ "model": 99, "point": [2, 2, 0] })), Err(EngineError::BadParams(_))));
 
     // The tip sphere is nearer than the face it sits on.
-    let (picked, t) = s.scene.support_hit(Vec3::new(5.0, 5.0, -50.0), Vec3::Z, 0.25).unwrap();
+    let (picked, t) = s.scene.support_hit(Vec3::new(5.0, 5.0, -50.0), Vec3::Z, |_| 0.25).unwrap();
     assert_eq!(json!(picked), a);
     assert!(t < hit.t);
 
@@ -3137,7 +3137,7 @@ fn a_hidden_model_is_out_of_sight_and_out_of_the_print() {
     assert!(s.scene.selected_models.is_empty() && s.scene.selected.is_empty() && s.scene.selected_parts.is_empty());
     assert!(s.scene.ray_hit(over_a, -Vec3::Z).is_none(), "passed through");
     let tip_at = s.scene.supports().iter().find(|t| t.id == tip).unwrap().tip;
-    assert!(s.scene.support_hit(tip_at + Vec3::Z * 50.0, -Vec3::Z, 1.0).is_none());
+    assert!(s.scene.support_hit(tip_at + Vec3::Z * 50.0, -Vec3::Z, |_| 1.0).is_none());
     s.execute("model.select", &json!({ "ids": [a, b] })).unwrap();
     assert_eq!(s.scene.selected_models.iter().copied().collect::<Vec<_>>(), vec![b], "a hidden model is not selected");
     s.execute("support.select", &json!({ "ids": [tip] })).unwrap();

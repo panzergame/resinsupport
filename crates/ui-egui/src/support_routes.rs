@@ -14,7 +14,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use resin_engine::geom::{Aabb3, Label, Mesh, MeshIndex, ShadedVertex, Vec3, frustum, ray_capsule, ray_sphere, smooth_shaded};
+use resin_engine::geom::{Aabb3, Label, Mesh, MeshIndex, ShadedVertex, Vec3, frustum, ray_capsule, ray_frustum, ray_sphere, smooth_shaded};
 use resin_engine::{
     Owner, PresetId, Primitive, Raft, Route, Scene, SupportPart, SupportPreset, SupportSettings, brace_solids, label_sites, label_triangles,
     raft_feet, raft_triangles, route, strut_primitives, support_primitives,
@@ -576,29 +576,64 @@ impl RouteCache {
 
     /// The nearest support solid along the ray: its support, the piece and the distance. The
     /// tip stands for the whole support, the base for the segment above it. Without `pillars`,
-    /// the tips alone.
-    pub fn piece_hit(&self, scene: &Scene, settings: &SupportSettings, origin: Vec3, dir: Vec3, pillars: bool) -> Option<(u64, Piece, f64)> {
-        self.routed(scene)
-            .flat_map(|(s, r)| {
-                let (id, preset) = (s.id, settings.of(s));
+    /// the tips alone. Each is met where it is drawn, but a tip and a joint in at least the radius
+    /// `least` gives at their place, up to the tip's widest and `JOINT_PICK_SCALE`.
+    pub fn piece_hit(
+        &self,
+        scene: &Scene,
+        settings: &SupportSettings,
+        origin: Vec3,
+        dir: Vec3,
+        pillars: bool,
+        least: impl Fn(Vec3) -> f64,
+    ) -> Option<(u64, Piece, f64)> {
+        let mut nearest: Option<(u64, Piece, f64)> = None;
+        for (s, r) in self.routed(scene) {
+            let preset = settings.of(s);
+            let mut meet = |piece: Piece, t: Option<f64>| {
+                if let Some(t) = t
+                    && nearest.is_none_or(|(.., n)| t < n)
+                {
+                    nearest = Some((s.id, piece, t));
+                }
+            };
+            if pillars {
                 let pillar = preset.pillar.diameter / 2.0;
-                let tip = preset.tip.upper_diameter.max(preset.tip.contact_diameter) / 2.0;
-                let base = preset.pillar_base.diameter / 2.0;
-                let foot = r.pillar.last().filter(|_| r.foot && pillars).map(|&f| (f + Vec3::Z * preset.foot_z(), f + Vec3::Z * preset.base_top()));
-                let bottom = bottom_segment(r).map_or(Piece::Whole, Piece::Segment);
-                let whole = std::iter::once((r.contact, r.head, tip, Piece::Whole)).chain(foot.map(|(a, b)| (a, b, base, bottom)));
-                let whole = whole.filter_map(move |(a, b, rad, piece)| ray_capsule(origin, dir, a, b, rad).map(|t| (id, piece, t)));
-                let segments = r.pillar.windows(2).zip(0u32..).filter(move |_| pillars).filter_map(move |(w, i)| match w {
-                    [a, b] => ray_capsule(origin, dir, *a, *b, pillar).map(|t| (id, Piece::Segment(i), t)),
-                    _ => None,
-                });
-                // First, so a joint wins a tie with the column ending in it.
-                let joints = joints(r)
-                    .filter(move |_| pillars)
-                    .filter_map(move |(i, c)| ray_sphere(origin, dir, c, pillar * JOINT_PICK_SCALE).map(|t| (id, Piece::Joint(i), t)));
-                joints.chain(whole).chain(segments)
-            })
-            .min_by(|a, b| a.2.total_cmp(&b.2))
+                let columns = || r.pillar.windows(2).zip(0u32..).filter_map(|(w, i)| if let [a, b] = w { Some((*a, *b, i)) } else { None });
+                // First, so a joint wins a tie with the column ending in it. Past its reach on
+                // screen it is still met over its columns, never beside them.
+                for (i, c) in joints(r) {
+                    let wide = pillar * JOINT_PICK_SCALE;
+                    let t = ray_sphere(origin, dir, c, wide).filter(|_| {
+                        ray_sphere(origin, dir, c, least(c).clamp(pillar, wide)).is_some()
+                            || columns().any(|(a, b, _)| ray_capsule(origin, dir, a, b, pillar).is_some())
+                    });
+                    meet(Piece::Joint(i), t);
+                }
+                if let Some(&f) = r.pillar.last().filter(|_| r.foot) {
+                    let (bottom, top) = (f + Vec3::Z * preset.foot_z(), f + Vec3::Z * preset.base_top());
+                    let base = ray_frustum(origin, dir, bottom, top, preset.pillar_base.diameter / 2.0, pillar);
+                    meet(bottom_segment(r).map_or(Piece::Whole, Piece::Segment), base);
+                }
+                for (a, b, i) in columns() {
+                    meet(Piece::Segment(i), ray_capsule(origin, dir, a, b, pillar));
+                }
+            }
+            meet(Piece::Whole, tip_solid_hit(r, &preset, origin, dir, &least));
+        }
+        nearest
+    }
+
+    /// Where the ray meets support `s`'s tip, as [`Self::piece_hit`] does.
+    pub fn tip_hit(
+        &self,
+        s: &resin_engine::Support,
+        settings: &SupportSettings,
+        origin: Vec3,
+        dir: Vec3,
+        least: impl Fn(Vec3) -> f64,
+    ) -> Option<f64> {
+        tip_solid_hit(self.route(s.id)?, &settings.of(s), origin, dir, least)
     }
 
     /// The nearest raft of a shown model along the ray from `origin` along unit `dir`: its model
@@ -639,6 +674,16 @@ impl RouteCache {
 pub fn brace_preset(scene: &Scene, settings: &SupportSettings, a: u64, b: u64) -> Option<SupportPreset> {
     let preset = |id: u64| scene.supports().iter().find(|s| s.id == id).map(|s| s.preset);
     Some(settings.brace_preset(preset(a)?, preset(b)?))
+}
+
+/// Where the ray meets a tip's cone, each end in at least the radius `least` gives there, up to the
+/// tip's widest.
+fn tip_solid_hit(r: &Route, preset: &SupportPreset, origin: Vec3, dir: Vec3, least: impl Fn(Vec3) -> f64) -> Option<f64> {
+    let (contact, upper) = (preset.tip.contact_diameter / 2.0, preset.tip.upper_diameter / 2.0);
+    let widest = upper.max(contact);
+    let radius = |drawn: f64, at: Vec3| drawn.max(least(at).min(widest));
+    let (ra, rb) = (radius(contact, r.contact), radius(upper, r.head));
+    [ray_frustum(origin, dir, r.contact, r.head, ra, rb), ray_sphere(origin, dir, r.contact, ra)].into_iter().flatten().min_by(f64::total_cmp)
 }
 
 /// A route's joints, numbered as [`SupportPart::Joint`]: every corner of the pillar but the foot,
@@ -741,13 +786,13 @@ mod tests {
         cache.wait_raft();
         let tip = s.scene.supports()[0].tip;
         let (o, d) = (Vec3::new(tip.x, tip.y - 50.0, 5.0), Vec3::new(0.0, 1.0, 0.0));
-        assert!(cache.piece_hit(&s.scene, &preset, o, d, true).is_some());
+        assert!(cache.piece_hit(&s.scene, &preset, o, d, true, |_| f64::INFINITY).is_some());
         assert!(!cache.mesh(&s.scene, &preset, Selection::None, None).vertices.is_empty());
 
         s.execute("model.visibility", &json!({ "ids": [m], "visible": false })).unwrap();
         while cache.update(&s.scene, &preset) {}
         cache.wait_raft();
-        assert!(cache.piece_hit(&s.scene, &preset, o, d, true).is_none());
+        assert!(cache.piece_hit(&s.scene, &preset, o, d, true, |_| f64::INFINITY).is_none());
         let mesh = cache.mesh(&s.scene, &preset, Selection::None, None);
         let hidden = s.scene.hidden_models();
         assert!(!mesh.runs.is_empty() && mesh.runs.iter().all(|r| !r.shown(&hidden)), "no support and no raft drawn");
@@ -830,7 +875,7 @@ mod tests {
         let down = Vec3::new(0.0, 0.0, -1.0);
         // Beside the base, on the raft's margin: no support there.
         let o = Vec3::new(foot.x + preset.current().pillar_base.diameter / 2.0 + preset.raft.margin / 2.0, foot.y, 50.0);
-        assert!(cache.piece_hit(&s.scene, &preset, o, down, true).is_none());
+        assert!(cache.piece_hit(&s.scene, &preset, o, down, true, |_| f64::INFINITY).is_none());
         let (id, t) = cache.raft_hit(&s.scene, o, down).unwrap();
         assert!(id == m && t > 50.0 - preset.raft.thickness - preset.raft.rim_height - 1e-6 && t <= 50.0, "{t}");
         assert!(cache.raft_hit(&s.scene, Vec3::new(foot.x + 100.0, foot.y, 50.0), down).is_none(), "beside the raft");
@@ -906,19 +951,38 @@ mod tests {
         // it is.
         let other = mesh.handles[1].center;
         assert_eq!(cache.joint_hit(&s.scene, &preset, other + Vec3::Z * 50.0, -Vec3::Z), None);
-        assert_eq!(cache.piece_hit(&s.scene, &preset, other - Vec3::Y * 50.0, Vec3::Y, true).map(|h| (h.0, h.1)), Some((2, Piece::Joint(0))));
+        assert_eq!(
+            cache.piece_hit(&s.scene, &preset, other - Vec3::Y * 50.0, Vec3::Y, true, |_| f64::INFINITY).map(|h| (h.0, h.1)),
+            Some((2, Piece::Joint(0)))
+        );
         let side = Vec3::new(head.x, head.y - 50.0, head.z / 2.0);
-        assert_eq!(cache.piece_hit(&s.scene, &preset, side, Vec3::Y, true).map(|h| (h.0, h.1)), Some((3, Piece::Segment(0))));
+        assert_eq!(cache.piece_hit(&s.scene, &preset, side, Vec3::Y, true, |_| f64::INFINITY).map(|h| (h.0, h.1)), Some((3, Piece::Segment(0))));
         // The base is picked as the segment above it.
         assert_eq!(
-            cache.piece_hit(&s.scene, &preset, Vec3::new(head.x, -50.0, 0.1), Vec3::Y, true).map(|h| (h.0, h.1)),
+            cache.piece_hit(&s.scene, &preset, Vec3::new(head.x, -50.0, 0.1), Vec3::Y, true, |_| f64::INFINITY).map(|h| (h.0, h.1)),
             Some((3, Piece::Segment(0)))
         );
         // Without the pillars, neither the column nor the base is met; the tip still is.
-        assert_eq!(cache.piece_hit(&s.scene, &preset, side, Vec3::Y, false), None);
-        assert_eq!(cache.piece_hit(&s.scene, &preset, Vec3::new(head.x, -50.0, 0.1), Vec3::Y, false), None);
+        assert_eq!(cache.piece_hit(&s.scene, &preset, side, Vec3::Y, false, |_| f64::INFINITY), None);
+        assert_eq!(cache.piece_hit(&s.scene, &preset, Vec3::new(head.x, -50.0, 0.1), Vec3::Y, false, |_| f64::INFINITY), None);
         let contact = cache.route(3).unwrap().contact;
-        assert_eq!(cache.piece_hit(&s.scene, &preset, contact - Vec3::Z * 50.0, Vec3::Z, false).map(|h| (h.0, h.1)), Some((3, Piece::Whole)));
+        assert_eq!(
+            cache.piece_hit(&s.scene, &preset, contact - Vec3::Z * 50.0, Vec3::Z, false, |_| f64::INFINITY).map(|h| (h.0, h.1)),
+            Some((3, Piece::Whole))
+        );
+        // Beside the solids as drawn, only what `least` asks for is met: at the contact, at a joint
+        // off its column, and not above the base's cone.
+        let p = preset.current();
+        let met = |o: Vec3, d: Vec3, least: f64| cache.piece_hit(&s.scene, &preset, o, d, true, |_| least).map(|h| h.1);
+        let by_contact = contact + Vec3::new((p.tip.contact_diameter + p.tip.upper_diameter) / 4.0, -50.0, 0.0);
+        assert_eq!((met(by_contact, Vec3::Y, 0.0), met(by_contact, Vec3::Y, f64::INFINITY)), (None, Some(Piece::Whole)));
+        assert_eq!(met(contact - Vec3::Y * 50.0, Vec3::Y, 0.0), Some(Piece::Whole));
+        let by_joint = head + Vec3::new(p.pillar.diameter * 0.6, -50.0, 0.0);
+        assert_eq!((met(by_joint, Vec3::Y, 0.0), met(by_joint, Vec3::Y, f64::INFINITY)), (None, Some(Piece::Joint(0))));
+        assert_eq!(met(head - Vec3::Y * 50.0, Vec3::Y, 0.0), Some(Piece::Joint(0)));
+        let by_base = |z: f64| Vec3::new(head.x + p.pillar_base.diameter * 0.45, -50.0, z);
+        assert_eq!(met(by_base(p.foot_z() + 0.01), Vec3::Y, 0.0), Some(Piece::Segment(0)));
+        assert_eq!(met(by_base(p.base_top() + 0.01), Vec3::Y, f64::INFINITY), None, "its top is flat");
         // A brace between supports 4 and 5: its struts are drawn, picked as the brace and selected in their look.
         let brace = s.execute("support.add_braces", &json!({ "ids": [4, 5], "angle": 15 })).unwrap()["ids"][0].as_u64().unwrap();
         while cache.update(&s.scene, &preset) {}

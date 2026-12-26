@@ -31,7 +31,7 @@ pub use mesh::{Mesh, RayHit};
 pub use preset::{MAX_PRESET_NAME, check_preset_name, same_preset_name};
 pub use raft::{RaftProfile, raft_solid};
 pub use solid::{ShadedVertex, frustum, smooth_shaded};
-pub use sphere::{ray_capsule, ray_sphere, unit_sphere};
+pub use sphere::{ray_capsule, ray_frustum, ray_sphere, unit_sphere};
 pub use text::{MAX_TEXT_CHARS, TextOutline, missing_chars, text_outline};
 pub use transform::{Affine3, Placement};
 pub use vec::Vec3;

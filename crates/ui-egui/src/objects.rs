@@ -41,7 +41,7 @@ fn object_hit(app: &ResinApp, o: Vec3, d: Vec3, one: bool) -> Vec<u64> {
     let preset = *app.session.support_settings();
     let model_of = |id: u64| scene.supports().iter().find(|s| s.id == id).map(|s| s.model);
     let surface = scene.ray_hit(o, d).map(|(id, h)| (vec![id], h.t));
-    let support = app.routes.piece_hit(scene, &preset, o, d, true).and_then(|(id, _, t)| Some((vec![model_of(id)?], t)));
+    let support = app.routes.piece_hit(scene, &preset, o, d, true, |_| f64::INFINITY).and_then(|(id, _, t)| Some((vec![model_of(id)?], t)));
     let raft = app.routes.raft_hit(scene, o, d).map(|(id, t)| (vec![id], t));
     let brace = app.routes.brace_hits(scene, &preset, o, d).filter_map(|(id, t)| {
         let b = scene.braces().iter().find(|b| b.id == id)?;
@@ -101,7 +101,8 @@ mod tests {
         // Between the supports, where only the brace's struts are.
         let on_brace = (10..150).map(|i| along_y(10.5, f64::from(i) / 10.0)).find(|&(o, d)| {
             let scene = &app.session.scene;
-            app.routes.brace_hits(scene, &preset, o, d).next().is_some() && app.routes.piece_hit(scene, &preset, o, d, true).is_none()
+            app.routes.brace_hits(scene, &preset, o, d).next().is_some()
+                && app.routes.piece_hit(scene, &preset, o, d, true, |_| f64::INFINITY).is_none()
         });
         let (o, d) = on_brace.unwrap();
         assert_eq!(object_hit(&app, o, d, false), vec![a, b]);

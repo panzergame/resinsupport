@@ -44,7 +44,8 @@ down to the plate, keeping clear of every model. A preview follows the pointer.
 To reach the undersides, orbit the view so you look slightly up at them. Seen from below, the
 pillars fade and clicks go through them to the surface.
 
-- Click a tip to select it; <kbd>Shift</kbd>+click adds or removes.
+- Click a tip to select it; <kbd>Shift</kbd>+click adds or removes. To place a tip very close to
+  another, zoom in: a click just beside the drawn tip lands on the model.
 - Drag a box on empty space to select several.
 - <kbd>Delete</kbd> removes the selection. **Clear Supports** on the ribbon removes every support
   and brace, and keeps the models. Both can be undone.

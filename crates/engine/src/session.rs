@@ -1052,13 +1052,13 @@ impl Scene {
         let h = m.index.ray_hit(&m.mesh, inv.point(origin), d.normalized()?)?;
         Some(RayHit { t: h.t / stretch, point: m.transform.point(h.point), triangle: h.triangle })
     }
-    /// The nearest tip of a shown model's support along the ray, a sphere of `r` around its contact: its id and the
-    /// distance to it.
-    pub fn support_hit(&self, origin: Vec3, dir: Vec3, r: f64) -> Option<(u64, f64)> {
+    /// The nearest tip of a shown model's support along the ray, a sphere of the radius `r` gives the support around its
+    /// contact: its id and the distance to it.
+    pub fn support_hit(&self, origin: Vec3, dir: Vec3, r: impl Fn(&Support) -> f64) -> Option<(u64, f64)> {
         self.supports
             .iter()
             .filter(|s| self.shows(s.model))
-            .filter_map(|s| resin_geom::ray_sphere(origin, dir, s.tip, r).map(|t| (s.id, t)))
+            .filter_map(|s| resin_geom::ray_sphere(origin, dir, s.tip, r(s)).map(|t| (s.id, t)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 }

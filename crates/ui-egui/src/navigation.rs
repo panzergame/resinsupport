@@ -157,6 +157,11 @@ impl Proj {
         let (w, h) = (f64::from(self.rect.width()), f64::from(self.rect.height()));
         self.cam.ray(f64::from(p.x - self.rect.left()), f64::from(p.y - self.rect.top()), w, h)
     }
+    /// How many millimetres a point of the screen spans at `p`'s depth; 0 behind the eye.
+    pub fn mm_per_point(&self, p: Vec3) -> f64 {
+        let at_target = 2.0 * self.cam.half_height() / f64::from(self.rect.height().max(1.0));
+        if self.cam.fov > 0.0 { at_target * ((self.cam.eye() - p).dot(self.cam.back()) / self.cam.distance).max(0.0) } else { at_target }
+    }
     /// Where a scene point shows on screen; None behind the eye.
     pub fn to_screen(&self, p: Vec3) -> Option<Pos2> {
         let (w, h) = (f64::from(self.rect.width().max(1.0)), f64::from(self.rect.height().max(1.0)));

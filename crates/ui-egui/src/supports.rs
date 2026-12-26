@@ -255,9 +255,11 @@ pub fn handle(app: &mut ResinApp, ui: &egui::Ui, proj: &Proj, resp: &egui::Respo
 /// Whether the ray through `at` meets support `id`'s tip, not its base.
 fn on_tip(app: &ResinApp, proj: &Proj, at: Pos2, id: u64) -> bool {
     let (o, d) = proj.ray(at);
-    let radius = tip_radius(app);
-    let at_contact = app.session.scene.supports().iter().any(|s| s.id == id && resin_engine::geom::ray_sphere(o, d, s.tip, radius).is_some());
-    at_contact || app.routes.route(id).is_some_and(|r| resin_engine::geom::ray_capsule(o, d, r.contact, r.head, radius).is_some())
+    let settings = app.session.support_settings();
+    let least = |at: Vec3| least_radius(app, proj, at);
+    app.session.scene.supports().iter().find(|s| s.id == id).is_some_and(|s| {
+        resin_engine::geom::ray_sphere(o, d, s.tip, contact_radius(app, proj, s)).is_some() || app.routes.tip_hit(s, settings, o, d, least).is_some()
+    })
 }
 
 /// While a branch is being placed or a tip moved, over a model: the tip, from where it would
@@ -320,8 +322,23 @@ fn pillar_alpha_at(back_z: f64) -> f32 {
     ((1.0 - t) * (1.0 - t)) as f32
 }
 
-/// The radius a tip is picked in: the widest part of any preset's, so no tip is harder to pick
-/// than it looks.
+/// How near a tip or a joint the pointer must come at least, in points of the screen: what is
+/// drawn smaller is still picked in this radius, so zooming out makes none hard to select.
+const LEAST_PICK: f64 = 4.0;
+
+/// `LEAST_PICK` at `at`'s depth, in mm. Without a bound under the brace card: no press places a tip
+/// there, so nothing beside a support needs the room.
+fn least_radius(app: &ResinApp, proj: &Proj, at: Vec3) -> f64 {
+    if crate::support_brace::tool(app).is_some() { f64::INFINITY } else { LEAST_PICK * proj.mm_per_point(at) }
+}
+
+/// The radius support `s`'s contact is picked in: as drawn, or [`least_radius`] up to [`tip_radius`].
+fn contact_radius(app: &ResinApp, proj: &Proj, s: &resin_engine::Support) -> f64 {
+    let drawn = app.session.support_settings().of(s).tip.contact_diameter / 2.0;
+    drawn.max(least_radius(app, proj, s.tip).min(tip_radius(app)))
+}
+
+/// The widest part of any preset's tip: as far from its contact as a tip is ever picked.
 pub(crate) fn tip_radius(app: &ResinApp) -> f64 {
     let settings = app.session.support_settings();
     resin_engine::PresetId::ALL.iter().map(|id| settings.sizes(*id).tip).map(|t| t.upper_diameter.max(t.contact_diameter) / 2.0).fold(0.0, f64::max)
@@ -336,8 +353,9 @@ pub(crate) fn part_param(id: u64, part: SupportPart) -> Value {
 
 /// While a tip is moved or a branch placed, the surface alone. Otherwise a contact handle, then a selected joint's
 /// handle, win over everything: they are drawn over everything. Otherwise the nearest of a
-/// support's solids and the models' surface; a support wins when the ray reaches it first, or
-/// within the tip's radius past the surface (the tip is half buried). The surface is no pick under
+/// support's solids and the models' surface: a press beside a tip as drawn, but for
+/// [`LEAST_PICK`], reaches the surface. Under the brace card a support wins within the tip's radius
+/// past the surface too. The surface is no pick under
 /// a tool that puts no tip there.
 fn pick(app: &ResinApp, proj: &Proj, p: Pos2) -> Option<Hover> {
     // A line between two tips takes no pick; one waiting for its other end takes surfaces alone.
@@ -366,11 +384,11 @@ fn pick(app: &ResinApp, proj: &Proj, p: Pos2) -> Option<Hover> {
     if let Some((id, joint, _)) = app.routes.joint_hit(scene, settings, o, d) {
         return Some(Hover::Part(id, SupportPart::Joint(joint)));
     }
-    let radius = tip_radius(app);
-    let tip = scene.support_hit(o, d, radius).map(|(id, t)| (Hover::Support(id), t));
+    let past = if crate::support_brace::tool(app).is_some() { tip_radius(app) } else { 0.0 };
+    let tip = scene.support_hit(o, d, |s| contact_radius(app, proj, s)).map(|(id, t)| (Hover::Support(id), t));
     // Pillars faded this far take no pick: a press goes through them to the surface.
     let pillars = pillar_alpha(app) >= PILLAR_PICK_ALPHA;
-    let piece = app.routes.piece_hit(scene, settings, o, d, pillars).map(|(id, piece, t)| match piece {
+    let piece = app.routes.piece_hit(scene, settings, o, d, pillars, |at| least_radius(app, proj, at)).map(|(id, piece, t)| match piece {
         Piece::Whole => (Hover::Support(id), t),
         Piece::Segment(i) => (Hover::Part(id, SupportPart::Segment(i)), t),
         Piece::Joint(i) => (Hover::Part(id, SupportPart::Joint(i)), t),
@@ -378,7 +396,7 @@ fn pick(app: &ResinApp, proj: &Proj, p: Pos2) -> Option<Hover> {
     let brace = app.routes.brace_hit(scene, settings, o, d).filter(|_| pillars).map(|(id, t)| (Hover::Brace(id), t));
     let support = [tip, piece, brace].into_iter().flatten().min_by(|a, b| a.1.total_cmp(&b.1));
     match (surface, support) {
-        (Some((_, h)), Some((hover, t))) if t <= h.t + radius => Some(hover),
+        (Some((_, h)), Some((hover, t))) if t <= h.t + past => Some(hover),
         (None, Some((hover, _))) => Some(hover),
         (Some(hit), _) => on_surface(hit),
         (None, None) => None,
@@ -619,6 +637,61 @@ mod tests {
         assert_eq!(pick(&app, &proj, column), Some(Hover::Part(id, SupportPart::Segment(0))));
         let base = proj.to_screen(Vec3::new(10.0, 10.0, 0.1)).unwrap();
         assert_eq!(pick(&app, &proj, base), Some(Hover::Part(id, SupportPart::Segment(0))), "the base picks the segment above it");
+    }
+
+    /// A tip is picked where it is drawn, or within `LEAST_PICK` points of the pointer when that is
+    /// more, never past the widest tip: zoomed in, a press just beside it places a tip; zoomed out,
+    /// one just beside it selects it. Under the brace card it is picked as widely as ever.
+    #[test]
+    fn a_press_beside_a_tip_places_one_when_zoomed_in_and_selects_when_zoomed_out() {
+        let dir = std::env::temp_dir().join(format!("resin-ui-pick-margin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("plate.stl");
+        // A floating square plate, facing down.
+        let text = "solid p\nfacet normal 0 0 0\nouter loop\nvertex 0 0 10\nvertex 0 20 10\nvertex 20 20 10\nendloop\nendfacet\n\
+                    facet normal 0 0 0\nouter loop\nvertex 0 0 10\nvertex 20 20 10\nvertex 20 0 10\nendloop\nendfacet\nendsolid p\n";
+        std::fs::write(&path, text).unwrap();
+        let mut app = ResinApp::build(Prefs::default(), &[]);
+        let m = app.run("file.import_stl", json!({ "path": path, "fit": false })).unwrap()["id"].as_u64().unwrap();
+        std::fs::remove_dir_all(dir).ok();
+        // No route yet: the contact alone, as while a tip's route is worked out.
+        let id = app.run("support.add", json!({ "model": m, "point": [10, 10, 10], "normal": [0, 0, -1] })).unwrap()["id"].as_u64().unwrap();
+        app.mode = crate::EditMode::Support;
+        app.run("view.standard", json!({ "view": "bottom" })).unwrap();
+        let contact = app.session.support_settings().current().tip.contact_diameter / 2.0;
+        let widest = tip_radius(&app);
+        let rect = egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0));
+        for fov in [0.0, 0.8] {
+            app.session.camera.fov = fov;
+            app.session.camera.target = Vec3::new(10.0, 10.0, 10.0);
+            // The pick `mm` beside the contact, with `points` points of the screen to a millimetre.
+            let beside = |app: &mut ResinApp, points: f64, mm: f64| {
+                app.session.camera.distance = 1.0;
+                let one = Proj { cam: app.session.camera, rect }.mm_per_point(Vec3::new(10.0, 10.0, 10.0));
+                app.session.camera.distance = 1.0 / (points * one);
+                let proj = Proj { cam: app.session.camera, rect };
+                let at = proj.to_screen(Vec3::new(10.0 + mm, 10.0, 10.0)).unwrap();
+                let middle = proj.to_screen(Vec3::new(10.0, 10.0, 10.0)).unwrap();
+                assert!((f64::from(at.distance(middle)) - points * mm).abs() < 0.05, "{} points", at.distance(middle));
+                pick(app, &proj, at)
+            };
+            let surface = |hover: Option<Hover>| matches!(hover, Some(Hover::Surface { .. }));
+            let tip = Some(Hover::Support(id));
+            // 100 points to a millimetre: as drawn.
+            assert_eq!(beside(&mut app, 100.0, contact * 0.8), tip);
+            assert!(surface(beside(&mut app, 100.0, contact * 1.3)));
+            // 10: 4 points are 0.4 mm, more than the contact, less than the widest tip.
+            assert!(contact < 0.3 && widest > 0.45);
+            assert_eq!(beside(&mut app, 10.0, 0.35), tip);
+            assert!(surface(beside(&mut app, 10.0, 0.45)));
+            // 2: they are 2 mm, held to the widest tip.
+            assert_eq!(beside(&mut app, 2.0, widest * 0.9), tip);
+            assert!(surface(beside(&mut app, 2.0, widest * 1.3)));
+            // Under the brace card, the widest tip at any zoom.
+            crate::support_brace::open(&mut app);
+            assert_eq!(beside(&mut app, 100.0, widest * 0.9), tip);
+            app.tool = None;
+        }
     }
 
     /// A press on a selected support's contact handle hides its tip; the next press on the model
