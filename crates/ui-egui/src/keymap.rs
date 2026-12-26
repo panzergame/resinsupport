@@ -382,7 +382,6 @@ pub fn run(app: &mut ResinApp, ctx: &egui::Context, id: &str) {
             });
             app.set_mode(app.mode.next());
         }
-        #[cfg(not(target_arch = "wasm32"))]
         "file.export_print" => app.export_dialog(),
         "file.import_stl" => app.import_dialog(),
         "file.open" => app.open_dialog(),

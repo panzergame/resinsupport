@@ -221,7 +221,6 @@ fn hold_supports(app: &mut ResinApp, preset: &SupportSettings) -> bool {
 /// The scene for a printer file's preview: seen from the iso view, fitted to the models and
 /// supports, every model in its plain colour, without the grid, the plate's outline, the
 /// selection or any handle.
-#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "exporting does not work in the browser yet"))]
 pub(crate) fn preview_frame(app: &mut ResinApp, tokens: &Tokens, aspect: f64) -> ViewFrame {
     let preset = *app.session.support_settings();
     app.routes.update(&app.session.scene, &preset);

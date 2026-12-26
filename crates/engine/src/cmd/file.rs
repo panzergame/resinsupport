@@ -92,24 +92,17 @@ fn export(s: &mut Session, path: &str, format: FileFormat, ctb_format: Option<re
     let own = format == printer.file_format && ctb_format.is_none_or(|f| f == printer.ctb_format);
     let version = if own { printer.file_version } else { None };
     let ctb_format = ctb_format.unwrap_or(printer.ctb_format);
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (s, path, version, ctb_format, key);
-        Err(EngineError::Failed("not supported yet: exporting to a path in the browser".into()))
+    if !s.job_is_current() {
+        super::print_config::slice(s, &Value::Null)?;
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        if !s.job_is_current() {
-            super::print_config::slice(s, &Value::Null)?;
-        }
-        let job = s.job().map(|j| std::sync::Arc::clone(&j.sliced)).ok_or_else(|| EngineError::Internal("no job after slicing".into()))?;
-        let opts = resin_io::WriteOptions { version, ctb_format, encryption_key: key, modified_minutes: resin_io::ctb::minutes_now() };
-        let previews = resin_io::Previews::plain(&job, resin_io::printer_file::spec(format).previews);
-        let (progress, cancel) = (resin_slice::Progress::default(), resin_slice::Cancel::default());
-        let bytes = resin_io::printer_file::write(&job, &previews, format, &opts, &progress, &cancel)?;
-        resin_io::write_atomic(std::path::Path::new(path), &bytes, false).map_err(|e| EngineError::Failed(format!("{path}: {e}")))?;
-        Ok(json!({ "path": path, "bytes": bytes.len(), "layers": job.layers.len(), "format": format.id() }))
-    }
+    let job = s.job().map(|j| std::sync::Arc::clone(&j.sliced)).ok_or_else(|| EngineError::Internal("no job after slicing".into()))?;
+    let opts = resin_io::WriteOptions { version, ctb_format, encryption_key: key, modified_minutes: resin_io::ctb::minutes_now() };
+    let previews = resin_io::Previews::plain(&job, resin_io::printer_file::spec(format).previews);
+    let (progress, cancel) = (resin_slice::Progress::default(), resin_slice::Cancel::default());
+    let bytes = resin_io::printer_file::write(&job, &previews, format, &opts, &progress, &cancel)?;
+    let written = bytes.len();
+    resin_io::files::write(std::path::Path::new(path), bytes, false).map_err(|e| EngineError::Failed(format!("{path}: {e}")))?;
+    Ok(json!({ "path": path, "bytes": written, "layers": job.layers.len(), "format": format.id() }))
 }
 
 pub(crate) fn save(s: &mut Session, p: &Value) -> Result<Value> {

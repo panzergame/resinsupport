@@ -296,6 +296,7 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 - Written yet: CTB (plain v2 to v5, encrypted v5), the UniFormation GKtwo's `.gktwo.ctb` (v4) and the Anycubic Photon's `.photon` (CBDDLP v2, one bit plane per anti-aliasing level), and Elegoo's `.goo`: V3.0, or V5 (the Jupiter 2's V5.1: two panels side by side, 8 grey levels). Every other format is dimmed with its reason.
 - Checked against UVtools 7.1.2: plain v3 to v5, GKtwo, Photon and GOO (V3.0, V5.1) files read back with their settings, motion phases, waits and layers as written. None of them has been printed yet.
 - Checked against UVtools 7.1.2, which reads the files back with the same settings and layers.
+- In a browser, the file is a download, and the page stops answering while it is sliced and written.
 - Commands: `file.export_print` (the printer's format, or one named), `file.export_ctb` (a CTB with its key)
 
 **Not yet**
@@ -332,4 +333,4 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 
 **Not yet**
 - The app in French.
-- ResinSupport on a web page anyone can open: the browser version runs, but is not published, and does not export print files.
+- ResinSupport on a web page anyone can open: the browser version runs, but is not published.

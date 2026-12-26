@@ -112,7 +112,6 @@ impl Cmd {
         let tool = |op| transform::tool(app).is_some_and(|t| t.op == op);
         let need_pick = scene.selected_models.is_empty().then_some("reason.select_model");
         let need_models = scene.models().is_empty();
-        #[cfg(not(target_arch = "wasm32"))]
         // Hidden models are not printed: with none shown, there is nothing to export.
         let need_shown =
             if need_models { Some("reason.import_first") } else { scene.models().iter().all(|m| m.hidden).then_some("reason.all_hidden") };
@@ -135,10 +134,7 @@ impl Cmd {
             Cmd::Perspective => state(Some("view.projection"), None, app.session.camera.fov > 0.0),
             Cmd::SliceNow => state(Some("slice.now"), None, false),
             Cmd::CancelSlice => state(None, (!app.slicer.is_running()).then_some("reason.not_slicing"), false),
-            #[cfg(not(target_arch = "wasm32"))]
             Cmd::ExportPrint => state(Some("file.export_print"), need_shown.or(app.export_refusal()), false),
-            #[cfg(target_arch = "wasm32")]
-            Cmd::ExportPrint => state(None, Some("reason.export_desktop"), false),
             Cmd::Preview3d => state(None, None, !layer_preview::active(app) || !app.preview.flat),
             Cmd::PreviewLayer => {
                 let active = layer_preview::active(app);
@@ -167,10 +163,7 @@ impl Cmd {
             Cmd::Perspective => app.toggle_projection(),
             Cmd::SliceNow => app.slice_now(),
             Cmd::CancelSlice => app.cancel_slice(),
-            #[cfg(not(target_arch = "wasm32"))]
             Cmd::ExportPrint => app.export_dialog(),
-            #[cfg(target_arch = "wasm32")]
-            Cmd::ExportPrint => {}
             Cmd::Preview3d => app.preview.flat = false,
             Cmd::PreviewLayer => app.preview.flat = true,
         }
@@ -325,7 +318,6 @@ fn file_menu(app: &mut ResinApp, ui: &mut Ui, t: &Tokens) {
     let shortcut = |_: &Ui, id: &str| keys.get(id).cloned().unwrap_or_default();
     ui_kit::menu_list(ui, |ui| {
         let has_models = !app.session.scene.models().is_empty();
-        #[cfg(not(target_arch = "wasm32"))]
         let has_shown = app.session.scene.models().iter().any(|m| !m.hidden);
         if MenuItem::new(i18n::tr("menu.open")).shortcut(&shortcut(ui, "file.open")).show(ui, t).clicked() {
             app.open_dialog();
@@ -336,14 +328,12 @@ fn file_menu(app: &mut ResinApp, ui: &mut Ui, t: &Tokens) {
             app.save_project(false);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            if MenuItem::new(i18n::tr("menu.save_as")).shortcut(&shortcut(ui, "file.save_as")).show(ui, t).clicked() {
-                app.save_project(true);
-            }
-            let exportable = has_shown && app.export_refusal().is_none();
-            if MenuItem::new(i18n::tr("menu.export_print")).shortcut(&shortcut(ui, "file.export_print")).enabled(exportable).show(ui, t).clicked() {
-                app.export_dialog();
-            }
+        if MenuItem::new(i18n::tr("menu.save_as")).shortcut(&shortcut(ui, "file.save_as")).show(ui, t).clicked() {
+            app.save_project(true);
+        }
+        let exportable = has_shown && app.export_refusal().is_none();
+        if MenuItem::new(i18n::tr("menu.export_print")).shortcut(&shortcut(ui, "file.export_print")).enabled(exportable).show(ui, t).clicked() {
+            app.export_dialog();
         }
         ui_kit::menu_separator(ui, t);
         if MenuItem::new(i18n::tr("menu.import")).shortcut(&shortcut(ui, "file.import_stl")).show(ui, t).clicked() {

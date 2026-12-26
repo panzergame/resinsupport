@@ -260,11 +260,9 @@ pub struct CtbFile {
     pub layers: Vec<CtbLayer>,
 }
 
-/// Now, in minutes since the Unix epoch, for [`CtbOptions::modified_minutes`]. Not in the
-/// browser, whose `SystemTime` panics.
-#[cfg(not(target_arch = "wasm32"))]
+/// Now, in minutes since the Unix epoch, for [`CtbOptions::modified_minutes`].
 pub fn minutes_now() -> u32 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| u32::try_from(d.as_secs() / 60).unwrap_or(u32::MAX))
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| u32::try_from(d.as_secs() / 60).unwrap_or(u32::MAX))
 }
 
 /// Whether `path` names a CTB file.

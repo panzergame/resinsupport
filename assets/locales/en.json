@@ -384,7 +384,6 @@
   "reason.add_tip_first": "Add a tip first",
   "reason.all_hidden": "Every model is hidden: show one to print it",
   "reason.empty_scene": "The scene is empty",
-  "reason.export_desktop": "Exporting needs the desktop app",
   "reason.format_not_written": "The printer reads a kind of file ResinSupport cannot write yet",
   "reason.import_first": "Import a model first",
   "reason.line_same_model": "A tip line starts and ends on the same model",

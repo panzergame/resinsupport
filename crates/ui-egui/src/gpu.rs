@@ -6,10 +6,12 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 use egui::epaint::ViewportInPixels;
 use egui_wgpu::wgpu;
 use resin_engine::geom::{Affine3, Mesh, Vec3, unit_sphere};
+use resin_engine::io::ctb::Preview;
 use resin_engine::render::{Line, PlateSurface};
 use wgpu::util::DeviceExt;
 
@@ -315,10 +317,10 @@ impl SceneTarget {
     }
 }
 
-/// Draw `frame` once off screen at `width × height` and read it back as RGB: the scene for a
-/// file's preview. None when the renderer is missing, the window's format is not 8-bit RGBA or
-/// BGRA, or the GPU fails; the caller then draws a plain preview.
-pub fn render_offscreen(rs: &egui_wgpu::RenderState, frame: &ViewFrame, width: u32, height: u32) -> Option<resin_engine::io::ctb::Preview> {
+/// Start drawing `frame` off screen at `width × height`, to be read back as RGB: the scene for a
+/// file's preview. None when the renderer is missing or the window's format is not 8-bit RGBA or
+/// BGRA; the caller then draws a plain preview.
+pub fn render_offscreen(rs: &egui_wgpu::RenderState, frame: &ViewFrame, width: u32, height: u32) -> Option<PendingPreview> {
     let format = rs.target_format;
     let bgra = match format {
         wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb => true,
@@ -335,45 +337,95 @@ pub fn render_offscreen(rs: &egui_wgpu::RenderState, frame: &ViewFrame, width: u
     let mut encoder = rs.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("preview") });
     renderer.paint(&mut target.begin(&mut encoder), frame);
     drop(resources);
-    let rgba = read_back(&rs.device, &rs.queue, encoder, &target.color)?;
-    let rgb = rgba.as_chunks::<4>().0.iter().flat_map(|&[a, b, c, _]| if bgra { [c, b, a] } else { [a, b, c] }).collect();
-    Some(resin_engine::io::ctb::Preview { width, height, rgb })
+    Some(PendingPreview { pixels: Readback::start(&rs.device, &rs.queue, encoder, &target.color), bgra })
 }
 
-/// Submit `encoder` and wait for the pixels it left in `texture`, 4 bytes each.
-fn read_back(device: &wgpu::Device, queue: &wgpu::Queue, mut encoder: wgpu::CommandEncoder, texture: &wgpu::Texture) -> Option<Vec<u8>> {
-    let (width, height) = (texture.width(), texture.height());
-    // Rows of a texture copy are padded to 256 bytes.
-    let row = width * 4;
-    let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("preview_readback"),
-        size: u64::from(padded) * u64::from(height),
-        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    encoder.copy_texture_to_buffer(
-        wgpu::TexelCopyTextureInfo { texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded), rows_per_image: Some(height) },
-        },
-        wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-    );
-    queue.submit([encoder.finish()]);
-    let slice = buffer.slice(..);
-    let (tx, rx) = std::sync::mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |r| {
-        let _ = tx.send(r);
-    });
-    device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
-    rx.recv().ok()?.ok()?;
-    let data = slice.get_mapped_range().ok()?;
-    let mut pixels = Vec::with_capacity(row as usize * height as usize);
-    for y in 0..height as usize {
-        pixels.extend_from_slice(data.get(y * padded as usize..y * padded as usize + row as usize)?);
+/// A preview the GPU is drawing.
+pub struct PendingPreview {
+    pixels: Readback,
+    bgra: bool,
+}
+
+impl PendingPreview {
+    /// The preview once it is drawn, `Err` when the GPU failed. Natively this waits for it; a browser
+    /// page can't, so there it is `None` until a later frame.
+    pub fn take(&self) -> Option<Result<Preview, GpuFailed>> {
+        let rgba = match self.pixels.take()? {
+            Ok(rgba) => rgba,
+            Err(e) => return Some(Err(e)),
+        };
+        let rgb = rgba.as_chunks::<4>().0.iter().flat_map(|&[a, b, c, _]| if self.bgra { [c, b, a] } else { [a, b, c] }).collect();
+        Some(Ok(Preview { width: self.pixels.width, height: self.pixels.height, rgb }))
     }
-    Some(pixels)
+}
+
+/// The GPU did not give back what it drew.
+#[derive(Debug)]
+pub struct GpuFailed;
+
+/// The pixels of a texture, 4 bytes each, on their way back from the GPU.
+struct Readback {
+    device: wgpu::Device,
+    buffer: wgpu::Buffer,
+    mapped: Receiver<Result<(), wgpu::BufferAsyncError>>,
+    width: u32,
+    height: u32,
+}
+
+impl Readback {
+    /// Submit `encoder` and ask for the pixels it leaves in `texture`.
+    fn start(device: &wgpu::Device, queue: &wgpu::Queue, mut encoder: wgpu::CommandEncoder, texture: &wgpu::Texture) -> Readback {
+        let (width, height) = (texture.width(), texture.height());
+        let padded = Readback::padded_row(width);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("preview_readback"),
+            size: u64::from(padded) * u64::from(height),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo { texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded), rows_per_image: Some(height) },
+            },
+            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        );
+        queue.submit([encoder.finish()]);
+        let (tx, mapped) = std::sync::mpsc::channel();
+        buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        Readback { device: device.clone(), buffer, mapped, width, height }
+    }
+
+    /// Rows of a texture copy are padded to 256 bytes.
+    fn padded_row(width: u32) -> u32 {
+        (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+    }
+
+    /// See [`PendingPreview::take`].
+    fn take(&self) -> Option<Result<Vec<u8>, GpuFailed>> {
+        let wait = if cfg!(target_arch = "wasm32") { wgpu::PollType::Poll } else { wgpu::PollType::wait_indefinitely() };
+        if self.device.poll(wait).is_err() {
+            return Some(Err(GpuFailed));
+        }
+        match self.mapped.try_recv() {
+            Err(TryRecvError::Empty) => None,
+            Ok(Ok(())) => Some(self.pixels().ok_or(GpuFailed)),
+            Ok(Err(_)) | Err(TryRecvError::Disconnected) => Some(Err(GpuFailed)),
+        }
+    }
+
+    fn pixels(&self) -> Option<Vec<u8>> {
+        let (row, padded) = (self.width as usize * 4, Readback::padded_row(self.width) as usize);
+        let data = self.buffer.slice(..).get_mapped_range().ok()?;
+        let mut pixels = Vec::with_capacity(row * self.height as usize);
+        for y in 0..self.height as usize {
+            pixels.extend_from_slice(data.get(y * padded..y * padded + row)?);
+        }
+        Some(pixels)
+    }
 }
 
 struct GpuMesh {
@@ -1339,7 +1391,7 @@ mod tests {
                 let target = r.new_target(&device, size);
                 let mut encoder = device.create_command_encoder(&Default::default());
                 r.paint(&mut target.begin(&mut encoder), &f);
-                read_back(&device, &queue, encoder, &target.color).unwrap()
+                Readback::start(&device, &queue, encoder, &target.color).take().unwrap().unwrap()
             };
             let lens = |at: [f32; 2]| Lens { center: at, radius: 14.0, alpha: 0.0 };
             // On the right joint, 4 mm right of and below the middle.
@@ -1381,7 +1433,7 @@ mod tests {
                 .forget_lifetime();
             egui.render(&mut pass, &jobs, &screen);
             drop(pass);
-            let shown = read_back(&device, &queue, encoder, &texture).unwrap();
+            let shown = Readback::start(&device, &queue, encoder, &texture).take().unwrap().unwrap();
             let expected = expected.as_chunks::<4>().0;
             for (i, pixel) in shown.as_chunks::<4>().0.iter().enumerate() {
                 let (px, py) = (i as u32 % window[0], i as u32 / window[0]);

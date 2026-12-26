@@ -37,6 +37,8 @@ egui-wgpu = "0.37"
 wgpu = { version = "30", default-features = false, features = ["std", "wgsl"] }
 bytemuck = { version = "1", features = ["derive"] }
 sys-locale = "0.3"
+# `Instant` and `SystemTime` that also work in the browser; the standard ones elsewhere (MIT OR Apache-2.0).
+web-time = "1"
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 rfd = "0.17"
 # The browser's API, for the web app (MIT OR Apache-2.0).

@@ -52,4 +52,4 @@
 ## Working
 
 - The app in French.
-- ResinSupport on a web page anyone can open: the browser version runs, but is not published, and does not export print files.
+- ResinSupport on a web page anyone can open: the browser version runs, but is not published.

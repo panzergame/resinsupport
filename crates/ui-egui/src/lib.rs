@@ -5,7 +5,6 @@
 pub mod box_select;
 #[cfg(test)]
 mod design_capture;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod export;
 pub mod gizmo;
 pub mod gpu;
@@ -171,7 +170,6 @@ pub struct ResinApp {
     /// The window's GPU, for drawing a file's previews off screen; none in tests.
     pub(crate) render_state: Option<egui_wgpu::RenderState>,
     /// A CTB export under way: the window shows nothing else until it is done.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) export: Option<export::Export>,
     /// Files the browser is reading.
     #[cfg(target_arch = "wasm32")]
@@ -252,7 +250,6 @@ impl ResinApp {
             title: String::new(),
             pending_open: None,
             render_state: None,
-            #[cfg(not(target_arch = "wasm32"))]
             export: None,
             #[cfg(target_arch = "wasm32")]
             web: Default::default(),
@@ -474,7 +471,6 @@ impl ResinApp {
     }
 
     /// Why the printer's job cannot be exported, if it cannot: the reason's message id.
-    #[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "exporting does not work in the browser yet"))]
     pub(crate) fn export_refusal(&self) -> Option<&'static str> {
         (!resin_engine::io::printer_file::is_written(self.session.print_config().printer.file_format)).then_some("reason.format_not_written")
     }
@@ -499,6 +495,18 @@ impl ResinApp {
         }
         let Some(path) = dialog.save_file() else { return };
         export::start(self, path);
+    }
+
+    /// Export the scene as the file the printer reads: a download, whose place is the browser's to ask.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn export_dialog(&mut self) {
+        if let Some(reason) = self.export_refusal() {
+            self.status = Some((i18n::tr(reason).to_owned(), true));
+            return;
+        }
+        let Some(first) = self.session.scene.models().first() else { return };
+        let name = format!("{}.{}", first.name, self.session.print_config().printer.file_format.id());
+        export::start(self, name.into());
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -980,12 +988,12 @@ impl ResinApp {
         #[cfg(not(target_arch = "wasm32"))]
         let dropped: Vec<_> =
             ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
-        #[cfg(not(target_arch = "wasm32"))]
         if self.export.is_some() {
             self.drive_slicer(&ctx);
             export::drive(self, &ctx);
             if self.export.is_some() {
                 // Files dropped meanwhile are imported once the export is done.
+                #[cfg(not(target_arch = "wasm32"))]
                 self.pending.extend(dropped);
                 export::screen(self, ui, &tokens);
                 return false;

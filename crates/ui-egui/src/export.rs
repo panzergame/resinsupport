@@ -1,20 +1,23 @@
 //! Exporting the file the printer reads from the window (File ▸ Export Print File…, Slice ▸
-//! Export Print File, Ctrl+E). The previews the format holds are drawn from the scene first; the scene is sliced when the kept job no longer
-//! matches it; the file is written on a worker thread. Until the summary that follows is closed,
+//! Export Print File, Ctrl+E). The previews the format holds are drawn from the scene first; the
+//! scene is sliced when the kept job no longer matches it; the file is written on a worker thread,
+//! or in the browser, which has none, on the page and downloaded. Until the summary that follows is closed,
 //! the window shows nothing else: the 2D view of the layer being written (then the last one)
 //! under a card with the progress and Cancel, then the summary, so nothing can change the scene
 //! the file is made from.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use egui::{Align2, Sense, vec2};
 use resin_engine::io::IoError;
-use resin_engine::io::ctb;
+use resin_engine::io::ctb::{self, Preview};
 use resin_engine::io::printer_file::{self, Previews, WriteOptions};
 use resin_engine::slice::{Cancel, FileFormat, Progress, SlicedJob, Stamp};
+use web_time::Instant;
 
 use crate::layer_image::LayerImage;
 use crate::theme::Tokens;
@@ -30,7 +33,7 @@ pub struct Export {
     path: PathBuf,
     /// The printer's, when the export started.
     format: FileFormat,
-    /// Drawn by the renderer when the export started; without one, the plain previews.
+    /// Drawn by the renderer; without one, the plain previews.
     previews: Option<Previews>,
     phase: Phase,
     /// The layer shown, decoded, and when (egui's clock).
@@ -38,9 +41,13 @@ pub struct Export {
     started: Instant,
     /// How long the slice took, when the export sliced.
     slicing: Option<Duration>,
+    /// The card has been on screen: only then does the browser start work that stops the page.
+    shown: bool,
 }
 
 enum Phase {
+    /// The previews are being drawn.
+    Drawing(Drawing),
     /// Waiting for the slice of the scene as it was when the export started.
     Slicing(Stamp),
     Writing(Writer),
@@ -75,36 +82,81 @@ pub(crate) fn start(app: &mut ResinApp, path: PathBuf) {
     let path = printer_file::with_extension(path, format);
     // An open tool would cancel back to placements the export does not see.
     app.cancel_pending();
-    let previews = render_previews(app, format);
+    let phase = Phase::Drawing(render_previews(app, format));
+    app.export = Some(Export { path, format, previews: None, phase, image: None, started, slicing: None, shown: false });
+    if cfg!(not(target_arch = "wasm32")) {
+        proceed(app);
+    }
+}
+
+/// Once the previews are drawn, write the file, or first slice the scene when its job is stale.
+fn proceed(app: &mut ResinApp) {
+    let Some(Export { phase: Phase::Drawing(drawing), previews, .. }) = &mut app.export else { return };
+    let Some(drawn) = drawing.take() else { return };
+    *previews = drawn;
+    let stamp = app.session.slice_stamp();
     let phase = if app.session.job_is_current() {
-        let Some(writer) = write(app, &path, format, previews.as_ref()) else { return };
+        let Some(writer) = write(app) else {
+            app.export = None;
+            return;
+        };
         Phase::Writing(writer)
     } else {
-        let stamp = app.session.slice_stamp();
         if app.slicer.running_stamp() != Some(stamp) {
             app.slice_now();
         }
         Phase::Slicing(stamp)
     };
-    app.export = Some(Export { path, format, previews, phase, image: None, started, slicing: None });
+    if let Some(ex) = &mut app.export {
+        ex.phase = phase;
+    }
 }
 
-/// The scene drawn for each preview `format` holds, at its own aspect ratio; none without a GPU.
-fn render_previews(app: &mut ResinApp, format: FileFormat) -> Option<Previews> {
-    let rs = app.render_state.clone()?;
+/// The previews the GPU is drawing, and those it has drawn, in the format's order.
+#[derive(Default)]
+struct Drawing {
+    pending: VecDeque<gpu::PendingPreview>,
+    drawn: Vec<Preview>,
+    /// There is no GPU, or it failed.
+    failed: bool,
+}
+
+impl Drawing {
+    /// All the previews, or none of them when one can't be drawn, once that is known.
+    fn take(&mut self) -> Option<Option<Previews>> {
+        while !self.failed
+            && let Some(next) = self.pending.front()
+        {
+            match next.take()? {
+                Ok(preview) => self.drawn.push(preview),
+                Err(gpu::GpuFailed) => self.failed = true,
+            }
+            self.pending.pop_front();
+        }
+        Some((!self.failed).then(|| Previews(std::mem::take(&mut self.drawn))))
+    }
+}
+
+/// Draw the scene for each preview `format` holds, at its own aspect ratio.
+fn render_previews(app: &mut ResinApp, format: FileFormat) -> Drawing {
+    let none = Drawing { failed: true, ..Drawing::default() };
+    let Some(rs) = app.render_state.clone() else { return none };
     // The dark palette whatever the window's: a printer's screen is dark.
     let tokens = Tokens::for_dark(true);
     let mut draw = |(w, h): (u32, u32)| {
         let frame = viewport::preview_frame(app, &tokens, f64::from(w) / f64::from(h));
         gpu::render_offscreen(&rs, &frame, w, h)
     };
-    printer_file::spec(format).previews.iter().map(|&size| draw(size)).collect::<Option<Vec<_>>>().map(Previews)
+    let pending: Option<VecDeque<_>> = printer_file::spec(format).previews.iter().map(|&size| draw(size)).collect();
+    pending.map_or(none, |pending| Drawing { pending, ..Drawing::default() })
 }
 
-/// Write the session's job to `path` as a `format` file on a worker thread; none without a job.
-fn write(app: &ResinApp, path: &std::path::Path, format: FileFormat, previews: Option<&Previews>) -> Option<Writer> {
+/// Write the session's job to the export's file, on a worker thread but in the browser; none
+/// without a job.
+fn write(app: &ResinApp) -> Option<Writer> {
+    let ex = app.export.as_ref()?;
     let job = app.session.job().map(|j| Arc::clone(&j.sliced))?;
-    let previews = previews.cloned();
+    let (path, format, previews) = (ex.path.clone(), ex.format, ex.previews.clone());
     let printer = &app.session.print_config().printer;
     let opts = WriteOptions {
         version: printer.file_version,
@@ -114,18 +166,33 @@ fn write(app: &ResinApp, path: &std::path::Path, format: FileFormat, previews: O
     };
     let (progress, cancel) = (Arc::new(Progress::default()), Arc::new(Cancel::default()));
     let (tx, done) = mpsc::channel();
-    let (j, p, c, path) = (Arc::clone(&job), Arc::clone(&progress), Arc::clone(&cancel), path.to_path_buf());
+    let started = Instant::now();
+    let (j, p, c) = (Arc::clone(&job), Arc::clone(&progress), Arc::clone(&cancel));
     let work = move || {
         // The plain previews walk every layer: here, off the window thread.
         let previews = previews.unwrap_or_else(|| Previews::plain(&j, printer_file::spec(format).previews));
         let out = printer_file::write(&j, &previews, format, &opts, &p, &c)
-            .and_then(|bytes| resin_engine::io::write_atomic(&path, &bytes, false).map(|()| bytes.len()).map_err(IoError::from));
+            .and_then(|bytes| deliver(&path, &bytes).map(|()| bytes.len()).map_err(IoError::from));
         let _ = tx.send(out);
     };
+    #[cfg(target_arch = "wasm32")]
+    work();
+    #[cfg(not(target_arch = "wasm32"))]
     if let Err(e) = std::thread::Builder::new().name("print-writer".into()).spawn(work) {
         log::error!("could not start the printer file writer thread: {e}");
     }
-    Some(Writer { job, progress, cancel, done, started: Instant::now() })
+    Some(Writer { job, progress, cancel, done, started })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn deliver(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    resin_engine::io::write_atomic(path, bytes, false)
+}
+
+/// Not through `io::files`, so that the summary says when the download failed.
+#[cfg(target_arch = "wasm32")]
+fn deliver(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    crate::web_files::download(&crate::file_name(path), bytes).map_err(std::io::Error::other)
 }
 
 /// Each frame: write once the slice is in, and open the summary once the file is written.
@@ -133,10 +200,16 @@ pub(crate) fn drive(app: &mut ResinApp, ctx: &egui::Context) {
     let Some(ex) = &app.export else { return };
     let name = crate::file_name(&ex.path);
     match &ex.phase {
+        Phase::Drawing(_) => {
+            ctx.request_repaint_after(POLL);
+            if ex.shown {
+                proceed(app);
+            }
+        }
         Phase::Slicing(stamp) => {
             ctx.request_repaint_after(POLL);
             if app.session.job_is_current()
-                && let Some(writer) = write(app, &ex.path, ex.format, ex.previews.as_ref())
+                && let Some(writer) = write(app)
             {
                 if let Some(ex) = &mut app.export {
                     ex.slicing = Some(ex.started.elapsed());
@@ -183,7 +256,7 @@ pub(crate) fn drive(app: &mut ResinApp, ctx: &egui::Context) {
 pub(crate) fn cancel(app: &mut ResinApp) {
     let Some(ex) = &app.export else { return };
     match &ex.phase {
-        Phase::Slicing(_) => {
+        Phase::Drawing(_) | Phase::Slicing(_) => {
             let name = crate::file_name(&ex.path);
             app.export = None;
             app.cancel_slice();
@@ -221,7 +294,7 @@ pub(crate) fn screen(app: &mut ResinApp, ui: &mut egui::Ui, t: &Tokens) {
         let Some(ex) = &mut app.export else { return };
         // The layer being written, a few times a second; once done, the last one.
         let shown = match &ex.phase {
-            Phase::Slicing(_) => None,
+            Phase::Drawing(_) | Phase::Slicing(_) => None,
             Phase::Writing(w) => {
                 let (done, total) = w.progress.get();
                 Some((&w.job, done.min(total.saturating_sub(1)), DECODE_EVERY))
@@ -239,7 +312,8 @@ pub(crate) fn screen(app: &mut ResinApp, ui: &mut egui::Ui, t: &Tokens) {
         }
     });
 
-    let Some(ex) = &app.export else { return };
+    let Some(ex) = &mut app.export else { return };
+    ex.shown = true;
     let name = crate::file_name(&ex.path);
     if let Phase::Done(summary) = &ex.phase {
         if summary_card(&ctx, t, &name, summary) != Action::None {
@@ -249,6 +323,7 @@ pub(crate) fn screen(app: &mut ResinApp, ui: &mut egui::Ui, t: &Tokens) {
     }
     let title = i18n::format("export.title", &[("name", &name)]);
     let (line, fraction, cancelling) = match &ex.phase {
+        Phase::Drawing(_) => (i18n::tr("export.preparing").to_string(), 0.0, false),
         Phase::Slicing(_) => match app.slicer.progress() {
             Some((done, total)) if total > 0 => {
                 (i18n::format("export.slicing", &[("done", &done), ("total", &total)]), done as f32 / total as f32, false)
