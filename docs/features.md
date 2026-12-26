@@ -167,6 +167,7 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 ### Place tips by hand
 **As a** maker, **I want** to click the model to place a support tip, with a preview under the pointer, **so that** I can support exactly the points I care about.
 - On the Support tab (Tab); a 0.5 mm tip; a click on a tip selects it (Shift toggles); Delete removes it.
+- While a tool is open (Tip Line, Brace, a branch, a tip being moved), a click never places a separate tip: it does what that tool needs. Under the Brace card it only selects.
 - Box selection works on supports too.
 - Commands: `support.add`, `support.select`, `support.delete`
 
