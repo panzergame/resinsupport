@@ -176,6 +176,7 @@ impl PresetRow<'_> {
                 title: i18n::tr("ui.preset.delete_title"),
                 message: &message,
                 ok: "ui.preset.delete_ok",
+                choice: None,
             };
             match confirm.show(ui.ctx(), t) {
                 Action::Ok => {

@@ -52,4 +52,4 @@
 ## Working
 
 - The app in French.
-- The browser version working without a connection, and keeping unsaved work by itself.
+- The browser version working without a connection.

@@ -12,8 +12,9 @@ and it differs from the desktop app:
 
 - Saving a project and exporting a print file are downloads.
 - An STL can be up to 268 MB.
-- The page stops answering while it slices a big plate. Give it a moment.
-- It doesn't keep unsaved work: save before you close the tab.
+- Slicing uses one processor core, so a big plate takes longer.
+- A copy of your unsaved work stays in the browser until you save, and is offered when you open the
+  page again. Clearing the browser's data deletes it, so save what matters.
 
 ## Install
 

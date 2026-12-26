@@ -6,6 +6,7 @@ pub mod files;
 pub mod goo;
 pub mod printer_file;
 pub mod project;
+pub mod recovery;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod safe_write;
 pub mod source;

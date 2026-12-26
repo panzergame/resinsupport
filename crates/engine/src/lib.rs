@@ -7,6 +7,7 @@ mod brace;
 mod cmd;
 mod label;
 mod label_presets;
+pub mod offload;
 mod presets;
 mod print_config;
 mod print_presets;

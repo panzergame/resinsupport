@@ -57,13 +57,25 @@ mod page {
             setup.instance_descriptor.backends = Backends::GL;
         }
         eframe::WebRunner::new()
-            .start(canvas, options, Box::new(|cc| Ok(Box::new(Page(ResinApp::new(cc)?)) as Box<dyn eframe::App>)))
+            .start(
+                canvas,
+                options,
+                Box::new(|cc| {
+                    let mut app = ResinApp::new(cc)?;
+                    app.keep_unsaved_work(&cc.egui_ctx);
+                    Ok(Box::new(Page(app)) as Box<dyn eframe::App>)
+                }),
+            )
             .await
             .map_err(|e| format!("{e:?}"))
     }
 
     pub fn main() {
         eframe::WebLogger::init(log::LevelFilter::Warn).ok();
+        // This same program is the page's worker (`worker.js`): there it slices, and shows nothing.
+        if resin_ui_egui::web_worker::serve() {
+            return;
+        }
         wasm_bindgen_futures::spawn_local(async {
             let Some(window) = web_sys::window() else { return };
             ask_before_unload(&window);

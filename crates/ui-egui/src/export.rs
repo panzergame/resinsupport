@@ -1,7 +1,7 @@
 //! Exporting the file the printer reads from the window (File ▸ Export Print File…, Slice ▸
 //! Export Print File, Ctrl+E). The previews the format holds are drawn from the scene first; the
 //! scene is sliced when the kept job no longer matches it; the file is written on a worker thread,
-//! or in the browser, which has none, on the page and downloaded. Until the summary that follows is closed,
+//! or in the browser in the page's worker (`web_worker`), and downloaded. Until the summary that follows is closed,
 //! the window shows nothing else: the 2D view of the layer being written (then the last one)
 //! under a card with the progress and Cancel, then the summary, so nothing can change the scene
 //! the file is made from.
@@ -41,7 +41,7 @@ pub struct Export {
     started: Instant,
     /// How long the slice took, when the export sliced.
     slicing: Option<Duration>,
-    /// The card has been on screen: only then does the browser start work that stops the page.
+    /// The card has been on screen: only then does the browser start, as without a worker the work stops the page.
     shown: bool,
 }
 
@@ -57,11 +57,60 @@ enum Phase {
 
 struct Writer {
     job: Arc<SlicedJob>,
+    #[cfg(target_arch = "wasm32")]
+    path: PathBuf,
     progress: Arc<Progress>,
     cancel: Arc<Cancel>,
     /// The bytes written.
     done: Receiver<Result<usize, IoError>>,
     started: Instant,
+    #[cfg(target_arch = "wasm32")]
+    remote: Option<Remote>,
+}
+
+/// The writing in the browser's worker, which stops when this is dropped.
+#[cfg(target_arch = "wasm32")]
+struct Remote {
+    worker: crate::web_worker::Worker,
+    tx: mpsc::Sender<Result<usize, IoError>>,
+    /// The writing on the page, should the worker not start.
+    here: Box<dyn FnOnce()>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Writer {
+    /// Take in what the worker told since the last frame.
+    fn hear(&mut self) {
+        use crate::web_worker::Message;
+        use resin_engine::offload::News;
+        if self.cancel.is_cancelled()
+            && let Some(remote) = self.remote.take()
+        {
+            let _ = remote.tx.send(Err(IoError::Cancelled));
+        }
+        while let Some(message) = self.remote.as_ref().and_then(|r| r.worker.next()) {
+            let outcome = match message {
+                Message::News(News::Writing(done, total)) => {
+                    self.progress.set(done, total);
+                    continue;
+                }
+                Message::News(News::Failed(e)) => Err(std::io::Error::other(e)),
+                Message::News(_) => continue,
+                Message::File(bytes) => deliver_array(&self.path, &bytes).map(|()| bytes.length() as usize),
+                Message::NotStarted(e) => {
+                    log::warn!("no background worker: {e}; writing on the page");
+                    if let Some(remote) = self.remote.take() {
+                        (remote.here)();
+                    }
+                    return;
+                }
+                Message::Stopped => Err(std::io::Error::other(i18n::tr("status.worker_stopped"))),
+            };
+            if let Some(remote) = self.remote.take() {
+                let _ = remote.tx.send(outcome.map_err(IoError::from));
+            }
+        }
+    }
 }
 
 struct Summary {
@@ -151,8 +200,8 @@ fn render_previews(app: &mut ResinApp, format: FileFormat) -> Drawing {
     pending.map_or(none, |pending| Drawing { pending, ..Drawing::default() })
 }
 
-/// Write the session's job to the export's file, on a worker thread but in the browser; none
-/// without a job.
+/// Write the session's job to the export's file, on a worker thread or in the browser's worker;
+/// none without a job.
 fn write(app: &ResinApp) -> Option<Writer> {
     let ex = app.export.as_ref()?;
     let job = app.session.job().map(|j| Arc::clone(&j.sliced))?;
@@ -168,6 +217,8 @@ fn write(app: &ResinApp) -> Option<Writer> {
     let (tx, done) = mpsc::channel();
     let started = Instant::now();
     let (j, p, c) = (Arc::clone(&job), Arc::clone(&progress), Arc::clone(&cancel));
+    #[cfg(target_arch = "wasm32")]
+    let (task, tx_remote, target) = (resin_engine::offload::Task::write(&job, previews.as_ref(), format, &opts), tx.clone(), path.clone());
     let work = move || {
         // The plain previews walk every layer: here, off the window thread.
         let previews = previews.unwrap_or_else(|| Previews::plain(&j, printer_file::spec(format).previews));
@@ -176,12 +227,24 @@ fn write(app: &ResinApp) -> Option<Writer> {
         let _ = tx.send(out);
     };
     #[cfg(target_arch = "wasm32")]
-    work();
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Err(e) = std::thread::Builder::new().name("print-writer".into()).spawn(work) {
-        log::error!("could not start the printer file writer thread: {e}");
+    {
+        let remote = match task.and_then(|task| crate::web_worker::Worker::start(&app.web.ctx, &task)) {
+            Ok(worker) => Some(Remote { worker, tx: tx_remote, here: Box::new(work) }),
+            Err(e) => {
+                log::warn!("no background worker: {e}; writing on the page");
+                work();
+                None
+            }
+        };
+        Some(Writer { job, path: target, progress, cancel, done, started, remote })
     }
-    Some(Writer { job, progress, cancel, done, started })
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Err(e) = std::thread::Builder::new().name("print-writer".into()).spawn(work) {
+            log::error!("could not start the printer file writer thread: {e}");
+        }
+        Some(Writer { job, progress, cancel, done, started })
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -192,11 +255,20 @@ fn deliver(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
 /// Not through `io::files`, so that the summary says when the download failed.
 #[cfg(target_arch = "wasm32")]
 fn deliver(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    crate::web_files::download(&crate::file_name(path), bytes).map_err(std::io::Error::other)
+    deliver_array(path, &js_sys::Uint8Array::from(bytes))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn deliver_array(path: &std::path::Path, bytes: &js_sys::Uint8Array) -> std::io::Result<()> {
+    crate::web_files::download_array(&crate::file_name(path), bytes).map_err(std::io::Error::other)
 }
 
 /// Each frame: write once the slice is in, and open the summary once the file is written.
 pub(crate) fn drive(app: &mut ResinApp, ctx: &egui::Context) {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(Export { phase: Phase::Writing(w), .. }) = &mut app.export {
+        w.hear();
+    }
     let Some(ex) = &app.export else { return };
     let name = crate::file_name(&ex.path);
     match &ex.phase {

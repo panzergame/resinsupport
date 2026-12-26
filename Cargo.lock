@@ -2827,6 +2827,7 @@ version = "0.1.0"
 dependencies = [
  "aes",
  "cbc",
+ "log",
  "md-5",
  "resin-geom",
  "resin-slice",

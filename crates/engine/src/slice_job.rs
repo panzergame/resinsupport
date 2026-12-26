@@ -25,10 +25,10 @@ pub struct Job {
 /// copied), so the supports can be routed and the solids built away from the window thread.
 #[derive(Clone, Debug)]
 pub struct SliceSource {
-    scene: Scene,
-    settings: SupportSettings,
-    config: PrintConfig,
-    stamp: Stamp,
+    pub(crate) scene: Scene,
+    pub(crate) settings: SupportSettings,
+    pub(crate) config: PrintConfig,
+    pub(crate) stamp: Stamp,
 }
 
 impl SliceSource {

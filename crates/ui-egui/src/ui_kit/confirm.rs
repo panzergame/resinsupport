@@ -18,6 +18,9 @@ pub struct Confirm<'a> {
     pub message: &'a str,
     /// Catalog id of the action's label ("Restore").
     pub ok: &'static str,
+    /// Catalog ids of another answer ([`Action::Reset`]) and of what replaces Cancel, for a
+    /// question that can be left for later.
+    pub choice: Option<(&'static str, &'static str)>,
 }
 
 impl Confirm<'_> {
@@ -48,7 +51,11 @@ impl Confirm<'_> {
                     });
                 });
             });
-            let clicked = footer(ui, t, Buttons::Confirm { ok: self.ok });
+            let buttons = match self.choice {
+                Some((other, later)) => Buttons::Choice { ok: self.ok, other, later },
+                None => Buttons::Confirm { ok: self.ok },
+            };
+            let clicked = footer(ui, t, buttons);
             if clicked != Action::None {
                 action = clicked;
             }

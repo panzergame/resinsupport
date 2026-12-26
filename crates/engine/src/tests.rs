@@ -1290,7 +1290,7 @@ fn sample(id: &str, f: &Fixture) -> Option<Option<Value>> {
         "file.export_ctb" => Some(json!({ "path": f.project.with_file_name("plate.ctb"), "encryption_key": 0 })),
         "file.export_print" => Some(json!({ "path": f.project.with_file_name("plate.ctb") })),
         "file.import_stl" => Some(json!({ "path": f.path, "fit": false, "arrange": true })),
-        "file.open" => None,
+        "file.open" | "file.recover" => None,
         "file.save" => Some(json!({ "path": f.project.with_file_name("saved.rsup") })),
         "label.preset.delete" => Some(json!({ "name": "slab" })),
         "label.preset.list" => Some(json!({})),
@@ -2509,6 +2509,28 @@ fn a_saved_project_opens_as_it_was_saved_unlifted() {
 }
 
 #[test]
+fn a_recovered_project_is_still_unsaved() {
+    let dir = temp_dir("project-recovered");
+    let Fixture { session: mut s, project, .. } = fixture(&dir);
+    let scene = s.scene.project();
+    let file = dir.join("mine.rsup");
+    s.execute("file.recover", &json!({ "path": project, "file": file })).unwrap();
+    assert_eq!(s.scene.project(), scene);
+    assert!(s.modified());
+    assert_eq!((s.file(), s.undo_depth()), (file.to_str(), 0));
+    s.execute("file.save", &json!({})).unwrap();
+    assert!(file.exists() && !s.modified());
+    // Never saved, it has no file to save to.
+    s.execute("file.recover", &json!({ "path": project })).unwrap();
+    assert!(s.modified() && s.file().is_none());
+    // A failed one changes nothing.
+    assert!(s.execute("file.recover", &json!({ "path": dir.join("missing.rsup"), "file": file })).is_err());
+    assert!(s.execute("file.recover", &json!({ "path": project, "file": 3 })).is_err());
+    assert!(s.file().is_none());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn opening_starts_a_fresh_history() {
     let dir = temp_dir("project-history");
     let Fixture { session: mut s, project, .. } = fixture(&dir);
@@ -2592,6 +2614,119 @@ fn supports_reach_the_plate_in_the_slice() {
     assert!(!s.job_is_current(), "a scene change makes the job stale");
     let off = s.execute("print.slice", &json!({})).unwrap();
     assert!(off["clipped"].as_u64().unwrap() >= 1);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// The news a task tells, run here as the browser's worker runs it.
+fn news_of(task: &[u8]) -> Vec<crate::offload::News> {
+    let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let into = std::sync::Arc::clone(&told);
+    let tell: crate::offload::Tell = std::sync::Arc::new(move |kind, bytes| into.lock().unwrap().push((kind, bytes)));
+    crate::offload::run(task, &tell);
+    let told = std::mem::take(&mut *told.lock().unwrap());
+    told.into_iter().map(|(kind, bytes)| crate::offload::News::read(kind, bytes).unwrap()).collect()
+}
+
+/// A scene with every kind of thing a slice is built from: lifted, turned, hidden and labelled
+/// models, one with slicing settings of its own, two sharing a mesh, a branch, a placed joint, braces, presets.
+fn sliceable(dir: &std::path::Path) -> Session {
+    let Fixture { session: mut s, a, b, tip, .. } = fixture(dir);
+    s.execute("support.add", &json!({ "model": b, "point": [36, 6, 0], "parent": tip })).unwrap();
+    s.execute("model.place", &json!({ "models": [{ "id": b, "rotation": [10, 0, 30], "scale": [2, 1, 0.5] }] })).unwrap();
+    s.execute("model.lift", &json!({ "ids": [a], "lifted": true })).unwrap();
+    s.execute("support.place_joints", &json!({ "joints": [{ "support": tip, "joint": 0, "position": [6, 4, 3] }] })).unwrap();
+    s.execute("model.slicing", &json!({ "ids": [a], "set": { "anti_aliasing": 2 } })).unwrap();
+    let copies = s.execute("model.duplicate", &json!({ "ids": [a, b] })).unwrap()["ids"].clone();
+    s.execute("model.visibility", &json!({ "ids": [copies[1]], "visible": false })).unwrap();
+    s
+}
+
+#[test]
+fn a_slice_in_the_worker_is_the_same_job() {
+    let dir = temp_dir("offload-slice");
+    let mut s = sliceable(&dir);
+    s.execute("print.slice", &json!({})).unwrap();
+    let here = s.job().unwrap().clone();
+    let source = s.slice_source();
+    let shown = 7;
+    let news = news_of(&crate::offload::Task::slice(&source, shown).unwrap());
+    assert!(matches!(news[0], crate::offload::News::Layers(n) if n == here.sliced.layers.len()));
+    assert!(matches!(news[1], crate::offload::News::Layer(7, _)), "the layer on screen comes first");
+    let (page, progress) = (crate::offload::Slicing::new(&source), resin_slice::Progress::default());
+    let mut outcome = None;
+    for n in news {
+        assert!(outcome.is_none(), "nothing after the end");
+        outcome = page.receive(n, &progress);
+    }
+    let (sliced, left_out) = outcome.unwrap().unwrap();
+    assert_eq!((left_out, progress.get()), (here.unreachable_supports, (here.sliced.layers.len(), here.sliced.layers.len())));
+    assert!(sliced == *here.sliced, "layer for layer, statistics included");
+    assert!(s.adopt_job(sliced, left_out), "it is stamped for the page's scene");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_file_written_in_the_worker_is_the_same_file() {
+    use resin_slice::FileFormat;
+    let dir = temp_dir("offload-write");
+    let mut s = sliceable(&dir);
+    s.execute("print.slice", &json!({})).unwrap();
+    let job = std::sync::Arc::clone(&s.job().unwrap().sliced);
+    let options = resin_io::WriteOptions { modified_minutes: 5, ..Default::default() };
+    for format in [FileFormat::CTB, FileFormat::from_id("goo").unwrap()] {
+        let sizes = resin_io::printer_file::spec(format).previews;
+        let plain = resin_io::Previews::plain(&job, sizes);
+        let drawn =
+            resin_io::Previews(sizes.iter().map(|&(w, h)| resin_io::Preview { width: w, height: h, rgb: vec![77; (w * h * 3) as usize] }).collect());
+        for (given, used) in [(None, &plain), (Some(&drawn), &drawn)] {
+            let (progress, cancel) = Default::default();
+            let here = resin_io::printer_file::write(&job, used, format, &options, &progress, &cancel).unwrap();
+            let mut news = news_of(&crate::offload::Task::write(&job, given, format, &options).unwrap());
+            assert!(matches!(news.pop(), Some(crate::offload::News::File(bytes)) if bytes == here));
+            assert!(matches!(news.last(), Some(&crate::offload::News::Writing(done, total)) if done <= total && total == job.layers.len()));
+            assert!(news.len() <= 400, "{} steps told", news.len());
+        }
+    }
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_project_written_in_the_worker_is_the_same_file() {
+    let dir = temp_dir("offload-project");
+    let s = sliceable(&dir);
+    let here = resin_io::write_project(&s.scene.project()).unwrap();
+    let news = news_of(&crate::offload::Task::project(s.scene.project()).unwrap());
+    // The archive's own dates may differ: what it holds may not.
+    let [crate::offload::News::File(there)] = &news[..] else { panic!("{} news", news.len()) };
+    assert_eq!(resin_io::read_project(there).unwrap(), resin_io::read_project(&here).unwrap());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_broken_task_fails_without_a_panic() {
+    use crate::offload::{News, Task};
+    let dir = temp_dir("offload-broken");
+    let mut s = Session::new();
+    let path = write_cube_stl(&dir);
+    s.execute("file.import_stl", &json!({ "path": path })).unwrap();
+    // Two layers: each cut is tried.
+    s.execute("model.place", &json!({ "models": [{ "id": s.scene.models()[0].id, "scale": [0.1, 0.1, 0.01] }] })).unwrap();
+    s.execute("print.slice", &json!({})).unwrap();
+    let options = resin_io::WriteOptions::default();
+    let write = Task::write(&s.job().unwrap().sliced, None, resin_slice::FileFormat::CTB, &options).unwrap();
+    for task in [Task::slice(&s.slice_source(), 0).unwrap(), Task::project(s.scene.project()).unwrap(), write] {
+        for cut in (0..task.len()).step_by(7) {
+            assert!(matches!(news_of(&task[..cut])[..], [News::Failed(_)]), "{cut} of {}", task.len());
+        }
+    }
+    assert!(matches!(news_of(&[9, 9, 9])[..], [News::Failed(_)]));
+    for kind in 0..8 {
+        let _ = News::read(kind, vec![0xFF; 40]);
+        let _ = News::read(kind, Vec::new());
+    }
+    // A slice the settings refuse says why.
+    let refused = crate::offload::Slicing::new(&s.slice_source()).receive(News::Failed("no".into()), &resin_slice::Progress::default());
+    assert_eq!(refused, Some(Err("no".into())));
     std::fs::remove_dir_all(dir).ok();
 }
 

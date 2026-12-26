@@ -32,8 +32,10 @@ js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
 web-sys = { workspace = true, features = [
-    "Blob", "BlobPropertyBag", "Document", "Event", "EventTarget", "File", "FileList", "HtmlAnchorElement", "HtmlElement",
-    "HtmlInputElement", "Url", "Window",
+    "Blob", "BlobPropertyBag", "DedicatedWorkerGlobalScope", "Document", "Element", "ErrorEvent", "Event", "EventTarget",
+    "File", "FileList", "HtmlAnchorElement", "HtmlElement", "HtmlInputElement", "IdbDatabase", "IdbFactory", "IdbObjectStore",
+    "IdbOpenDbRequest", "IdbRequest", "IdbTransaction", "IdbTransactionMode", "MessageEvent", "Url", "Window", "Worker",
+    "WorkerOptions", "WorkerType",
 ] }
 
 [dev-dependencies]

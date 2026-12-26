@@ -67,7 +67,7 @@ pub enum Action {
     None,
     Ok,
     Cancel,
-    /// Restore defaults.
+    /// The button at the footer's left: Restore defaults, or a choice's other answer.
     Reset,
     /// The header's chevron: fold the card to its header, or unfold it.
     Fold,
@@ -89,6 +89,9 @@ pub enum Buttons {
     CloseOnly,
     /// A confirmation: the action (primary, a catalog id, [`Action::Ok`]) and Cancel.
     Confirm { ok: &'static str },
+    /// A question with two answers, `ok` (primary, [`Action::Ok`]) and, at the left, `other`
+    /// ([`Action::Reset`]), or `later` ([`Action::Cancel`]). All catalog ids.
+    Choice { ok: &'static str, other: &'static str, later: &'static str },
     /// A report: Close alone (primary, [`Action::Ok`]); Enter is Close too, Esc and the header's
     /// close button Cancel.
     Close,
@@ -348,6 +351,7 @@ fn footer(ui: &mut Ui, t: &Tokens, buttons: Buttons) -> Action {
         Buttons::OkCancel { ok_enabled } => (vec![("ui.ok", Action::Ok, true), ("ui.cancel", Action::Cancel, false)], ok_enabled),
         Buttons::ResetClose | Buttons::Close => (vec![("ui.close", Action::Ok, true)], true),
         Buttons::Confirm { ok } => (vec![(ok, Action::Ok, true), ("ui.cancel", Action::Cancel, false)], true),
+        Buttons::Choice { ok, later, .. } => (vec![(ok, Action::Ok, true), (later, Action::Cancel, false)], true),
         Buttons::None | Buttons::CloseOnly | Buttons::Fold { .. } => (Vec::new(), true),
     };
     let width_of = |ui: &Ui, label: &str, primary: bool| {
@@ -366,8 +370,13 @@ fn footer(ui: &mut Ui, t: &Tokens, buttons: Buttons) -> Action {
             action = kind;
         }
     }
-    if buttons == Buttons::ResetClose {
-        let label = i18n::tr("ui.restore_defaults");
+    let left = match buttons {
+        Buttons::ResetClose => Some("ui.restore_defaults"),
+        Buttons::Choice { other, .. } => Some(other),
+        _ => None,
+    };
+    if let Some(id) = left {
+        let label = i18n::tr(id);
         let rect = button_rect(inner.left(), inner.left() + width_of(ui, label, false));
         if action_button(ui, t, rect, label, false, true).clicked() {
             action = Action::Reset;

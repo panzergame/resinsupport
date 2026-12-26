@@ -76,6 +76,9 @@ pub fn commands() -> &'static [CommandSpec] {
         CommandSpec::new("file.open", "Open Project", file::open).noundo().params(
             "path: a .rsup project; its models and supports replace the scene's, unlifted, where they were saved, the view is fitted, and the undo history starts afresh",
         ),
+        CommandSpec::new("file.recover", "Recover Project", file::recover).noundo().params(
+            "path: a copy the app kept of unsaved work, a .rsup project; opened as `file.open` does, but its changes are still unsaved, file?: string: the file the scene had, which `file.save` writes by default",
+        ),
         CommandSpec::new("file.save", "Save Project", file::save).params(
             "path?: string ending in .rsup (default the scene's file); the models (mesh, name, placement) and supports (tip, normal, placed corners), not the lift or any setting; the file it replaces is kept as <path>.bak",
         ),

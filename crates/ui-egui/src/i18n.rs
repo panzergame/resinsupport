@@ -67,6 +67,7 @@ pub const MESSAGE_NAMESPACES: &[&str] = &[
     "prefs",
     "printing",
     "reason",
+    "recover",
     "ribbon",
     "status",
     "stdview",

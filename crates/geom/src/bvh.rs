@@ -233,7 +233,62 @@ pub struct MeshIndex {
     triangle_count: usize,
 }
 
+fn link(n: &Node) -> [u8; 8] {
+    (u64::from(n.count) << 32 | u64::from(n.first)).to_le_bytes()
+}
+
+/// A node's bytes: its box, then `first` and `count`.
+const NODE_BYTES: usize = 56;
+
 impl MeshIndex {
+    /// Append the index as bytes, for [`MeshIndex::from_bytes`]: on a big mesh, much less work than
+    /// building it again. Not a file format.
+    pub fn write(&self, out: &mut Vec<u8>) {
+        let Bvh { nodes, order } = &self.triangles;
+        for n in [self.triangle_count, nodes.len()] {
+            out.extend_from_slice(&(n as u64).to_le_bytes());
+        }
+        out.reserve(nodes.len() * NODE_BYTES + order.len() * 4);
+        for n in nodes {
+            let (a, b) = (n.bounds.min, n.bounds.max);
+            let mut bytes = [0; NODE_BYTES];
+            let (corners, links) = bytes.as_chunks_mut::<8>();
+            for (to, v) in corners.iter_mut().zip([a.x, a.y, a.z, b.x, b.y, b.z].map(f64::to_le_bytes).into_iter().chain([link(n)])) {
+                *to = v;
+            }
+            debug_assert!(links.is_empty());
+            out.extend_from_slice(&bytes);
+        }
+        for i in order {
+            out.extend_from_slice(&i.to_le_bytes());
+        }
+    }
+
+    /// The index [`MeshIndex::write`] wrote; none for bytes it can't have written.
+    pub fn from_bytes(bytes: &[u8]) -> Option<MeshIndex> {
+        let (triangle_count, bytes) = bytes.split_first_chunk::<8>()?;
+        let (node_count, bytes) = bytes.split_first_chunk::<8>()?;
+        let node_count = usize::try_from(u64::from_le_bytes(*node_count)).ok()?;
+        let (table, order) = bytes.split_at_checked(node_count.checked_mul(NODE_BYTES)?)?;
+        let mut nodes = Vec::with_capacity(node_count);
+        for (at, record) in table.as_chunks::<NODE_BYTES>().0.iter().enumerate() {
+            let [min_x, min_y, min_z, max_x, max_y, max_z, link] = record.as_chunks::<8>().0 else { return None };
+            let vec = |x, y, z| Vec3::new(f64::from_le_bytes(x), f64::from_le_bytes(y), f64::from_le_bytes(z));
+            let bounds = Aabb3 { min: vec(*min_x, *min_y, *min_z), max: vec(*max_x, *max_y, *max_z) };
+            let link = u64::from_le_bytes(*link);
+            let (first, count) = (link as u32, (link >> 32) as u32);
+            // Children come after their parent, or a walk down the tree might never end.
+            if count == 0 && first as usize <= at {
+                return None;
+            }
+            nodes.push(Node { bounds, first, count });
+        }
+        let (order, rest) = order.as_chunks::<4>();
+        let order = order.iter().map(|b| u32::from_le_bytes(*b)).collect();
+        let triangle_count = usize::try_from(u64::from_le_bytes(*triangle_count)).ok()?;
+        rest.is_empty().then_some(MeshIndex { triangles: Bvh { nodes, order }, triangle_count })
+    }
+
     pub fn new(mesh: &Mesh) -> MeshIndex {
         let boxes: Vec<Aabb3> = mesh
             .triangles
@@ -320,6 +375,26 @@ impl MeshIndex {
 mod tests {
     use super::*;
     use crate::mesh::tests::cube;
+
+    #[test]
+    fn an_index_reads_back_and_a_broken_one_is_refused() {
+        let mesh = Mesh::new((0..100).map(|i| [[i as f32, 0.0, 0.0], [i as f32, 1.0, 0.0], [i as f32 + 0.5, 0.0, 1.0]]).collect());
+        let index = MeshIndex::new(&mesh);
+        let mut bytes = Vec::new();
+        index.write(&mut bytes);
+        let read = MeshIndex::from_bytes(&bytes).unwrap();
+        assert_eq!(format!("{read:?}"), format!("{index:?}"));
+        for cut in [0, 7, 15, 16, 60, bytes.len() - 1] {
+            assert!(MeshIndex::from_bytes(&bytes[..cut]).is_none(), "{cut}");
+        }
+        // The root its own child: a walk would never end.
+        let mut looped = bytes.clone();
+        looped[16 + 48..16 + 56].fill(0);
+        assert!(MeshIndex::from_bytes(&looped).is_none());
+        let mut huge = bytes;
+        huge[8..16].fill(0xFF);
+        assert!(MeshIndex::from_bytes(&huge).is_none());
+    }
 
     #[test]
     fn index_answers_as_the_scan_does() {

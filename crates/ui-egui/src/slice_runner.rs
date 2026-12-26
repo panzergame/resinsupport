@@ -1,13 +1,13 @@
 //! Slicing off the window thread. One job at a time on a worker thread, its layers spread over
 //! scoped threads, the one on screen first and readable before the job is in; starting another
-//! cancels it. The browser has no threads: there the job runs where it is started, one layer after
-//! another.
+//! cancels it. The browser has no threads: there the job runs in a worker of the page's
+//! (`web_worker`), one layer after another, and its layers come back as they are done.
 
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use resin_engine::SliceSource;
-use resin_engine::slice::{Cancel, Layer, PrinterProfile, Progress, SliceError, SlicedJob, Stamp, slice_with};
+use resin_engine::slice::{Cancel, Layer, PrinterProfile, Progress, SlicedJob, Stamp, slice_with};
 
 /// How long after the last print settings change a new slice starts, seconds.
 pub const DEBOUNCE: f64 = 0.5;
@@ -20,7 +20,19 @@ struct Running {
     profile: PrinterProfile,
     progress: Arc<Progress>,
     cancel: Arc<Cancel>,
-    done: Receiver<Result<(SlicedJob, usize), SliceError>>,
+    done: Receiver<Outcome>,
+    #[cfg(target_arch = "wasm32")]
+    remote: Option<Remote>,
+}
+
+/// The job in the browser's worker, which stops when this is dropped.
+#[cfg(target_arch = "wasm32")]
+struct Remote {
+    worker: crate::web_worker::Worker,
+    slicing: resin_engine::offload::Slicing,
+    /// For the page, should the worker not start.
+    source: SliceSource,
+    tx: mpsc::Sender<Outcome>,
 }
 
 #[derive(Default)]
@@ -33,6 +45,9 @@ pub struct SliceRunner {
     pub(crate) held: Option<Stamp>,
     /// Jobs started so far.
     pub(crate) started: u64,
+    /// The window to wake when a worker is done.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) ctx: egui::Context,
 }
 
 impl SliceRunner {
@@ -46,20 +61,53 @@ impl SliceRunner {
         let (tx, done) = mpsc::channel();
         progress.want(shown);
         let (stamp, profile) = (source.stamp(), source.profile().clone());
-        let (p, c) = (Arc::clone(&progress), Arc::clone(&cancel));
-        let job = move || {
-            let (input, unreachable) = source.input();
-            let out = slice_with(&input, &p, &c, &run_workers).map(|j| (j, unreachable));
-            // The receiver is gone when this job was cancelled: nobody wants its result.
-            let _ = tx.send(out);
-        };
         #[cfg(not(target_arch = "wasm32"))]
-        if let Err(e) = std::thread::Builder::new().name("slicer".into()).spawn(job) {
-            log::error!("could not start the slicer thread: {e}");
+        {
+            let (p, c) = (Arc::clone(&progress), Arc::clone(&cancel));
+            // The receiver is gone when this job was cancelled: nobody wants its result.
+            let job = move || drop(tx.send(slice(&source, &p, &c)));
+            if let Err(e) = std::thread::Builder::new().name("slicer".into()).spawn(job) {
+                log::error!("could not start the slicer thread: {e}");
+            }
+            self.running = Some(Running { stamp, profile, progress, cancel, done });
         }
         #[cfg(target_arch = "wasm32")]
-        job();
-        self.running = Some(Running { stamp, profile, progress, cancel, done });
+        {
+            use resin_engine::offload;
+            let remote = match offload::Task::slice(&source, shown).and_then(|task| crate::web_worker::Worker::start(&self.ctx, &task)) {
+                Ok(worker) => Some(Remote { worker, slicing: offload::Slicing::new(&source), source, tx }),
+                Err(e) => {
+                    log::warn!("no background worker: {e}; slicing on the page");
+                    let _ = tx.send(slice(&source, &progress, &cancel));
+                    None
+                }
+            };
+            self.running = Some(Running { stamp, profile, progress, cancel, done, remote });
+        }
+    }
+
+    /// Take in what the worker told since the last frame.
+    #[cfg(target_arch = "wasm32")]
+    fn hear(&mut self) {
+        use crate::web_worker::Message;
+        let Some(r) = &mut self.running else { return };
+        let Some(remote) = &r.remote else { return };
+        while let Some(message) = remote.worker.next() {
+            let outcome = match message {
+                Message::News(news) => remote.slicing.receive(news, &r.progress),
+                Message::NotStarted(e) => {
+                    log::warn!("no background worker: {e}; slicing on the page");
+                    Some(slice(&remote.source, &r.progress, &r.cancel))
+                }
+                Message::Stopped => Some(Err(crate::i18n::tr("status.worker_stopped").into())),
+                Message::File(_) => None,
+            };
+            if let Some(outcome) = outcome {
+                let _ = remote.tx.send(outcome);
+                r.remote = None;
+                return;
+            }
+        }
     }
 
     /// Cancel the running job; its result is dropped.
@@ -79,9 +127,11 @@ impl SliceRunner {
 
     /// The running job's result, once it is there.
     pub fn poll(&mut self) -> Option<Outcome> {
+        #[cfg(target_arch = "wasm32")]
+        self.hear();
         let r = self.running.as_ref()?;
         let out = match r.done.try_recv() {
-            Ok(out) => out.map_err(|e| e.to_string()),
+            Ok(out) => out,
             Err(TryRecvError::Empty) => return None,
             Err(TryRecvError::Disconnected) => Err("the slicer stopped without a result".into()),
         };
@@ -123,6 +173,11 @@ impl SliceRunner {
         let r = self.running.as_ref()?;
         Some((r.progress.layer(i)?, &r.profile))
     }
+}
+
+fn slice(source: &SliceSource, progress: &Progress, cancel: &Cancel) -> Outcome {
+    let (input, unreachable) = source.input();
+    slice_with(&input, progress, cancel, &run_workers).map(|j| (j, unreachable)).map_err(|e| e.to_string())
 }
 
 /// The slicer's workers: as many as the machine has threads, this one among them.

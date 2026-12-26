@@ -101,8 +101,13 @@ async fn bytes(file: &File) -> Result<Vec<u8>, String> {
 
 /// Give the user `bytes` as a download named `name`.
 pub fn download(name: &str, bytes: &[u8]) -> Result<(), String> {
+    download_array(name, &js_sys::Uint8Array::from(bytes))
+}
+
+/// [`download`], of bytes the browser already has.
+pub fn download_array(name: &str, bytes: &js_sys::Uint8Array) -> Result<(), String> {
     let window = web_sys::window().ok_or("no window")?;
-    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+    let parts = js_sys::Array::of1(bytes);
     let options = web_sys::BlobPropertyBag::new();
     options.set_type("application/octet-stream");
     let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options).map_err(text)?;

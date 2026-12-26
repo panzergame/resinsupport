@@ -52,6 +52,13 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 - In a browser, saving downloads the project, and closing the tab on unsaved work asks first.
 - Commands: `file.save`, `file.open`
 
+### Get unsaved work back
+**As a** maker, **I want** ResinSupport to keep my unsaved work by itself, **so that** a crash, a power cut or a window closed too soon costs me nothing.
+- A second after I stop changing the scene (20 seconds into a long edit), a copy is kept: in the app's data folder, or in the browser's own storage. Saving deletes it; my own file is never written.
+- At the next start, a card offers the copy: Recover opens it, still unsaved, and Save writes the file it came from; Discard deletes it; Not Now asks again next time.
+- A window or tab still open keeps its copy to itself. Settings aren't part of the copy: they are saved as they change.
+- Command: `file.recover`
+
 ### Copy models
 **As a** maker, **I want** to copy a supported model and paste it, **so that** I can print several of the same part without supporting each one.
 - Ctrl+C / Ctrl+V on the Object tab; supports, braces, label and slicing settings come along.
@@ -296,7 +303,7 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 - Written yet: CTB (plain v2 to v5, encrypted v5), the UniFormation GKtwo's `.gktwo.ctb` (v4) and the Anycubic Photon's `.photon` (CBDDLP v2, one bit plane per anti-aliasing level), and Elegoo's `.goo`: V3.0, or V5 (the Jupiter 2's V5.1: two panels side by side, 8 grey levels). Every other format is dimmed with its reason.
 - Checked against UVtools 7.1.2: plain v3 to v5, GKtwo, Photon and GOO (V3.0, V5.1) files read back with their settings, motion phases, waits and layers as written. None of them has been printed yet.
 - Checked against UVtools 7.1.2, which reads the files back with the same settings and layers.
-- In a browser, the file is a download, and the page stops answering while it is sliced and written.
+- In a browser, the file is a download. It is sliced and written in the background, on one processor core, so it takes longer than in the desktop app.
 - Commands: `file.export_print` (the printer's format, or one named), `file.export_ctb` (a CTB with its key)
 
 **Not yet**
@@ -320,7 +327,7 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 ### Use it without installing it
 **As a** maker, **I want** to open ResinSupport on a web page, **so that** I can try it, or prepare a print on a computer that isn't mine.
 - The newest development version, published with the user guide at `app-edge/`; in browsers with WebGPU or WebGL2.
-- Everything the desktop app does, but files come in through the browser and go out as downloads, a model can't be reloaded from its file, and the page stops answering during long slices.
+- Everything the desktop app does, but files come in through the browser and go out as downloads, a model can't be reloaded from its file, and slicing uses one processor core.
 - Models stay on the computer; File › Source Code and Licences links to the exact source.
 
 ### Set my preferences
@@ -339,4 +346,4 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 
 **Not yet**
 - The app in French.
-- The browser version working without a connection, and keeping unsaved work by itself.
+- The browser version working without a connection.

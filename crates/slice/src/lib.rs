@@ -8,10 +8,11 @@ mod job;
 mod raster;
 mod settings;
 mod slicer;
+pub mod wire;
 
 pub use job::{JobStats, Layer, Run, SlicedJob, Stamp};
 pub use settings::{
     ANTI_ALIASING, CtbFormat, Estimates, Exposure, ExposureKind, FIELDS, FILE_FORMATS, Field, FileFormat, GROUPS, LayerMotion, Layers,
     MAX_NAME_CHARS, MIN_PIXEL_PITCH, Motion, PrintSettings, PrinterProfile, SLICING_KEYS, Slicing, SlicingOverride, Travel, field, validate,
 };
-pub use slicer::{Cancel, Progress, SliceError, SliceInput, Solid, SolidKind, slice, slice_with};
+pub use slicer::{Cancel, Progress, SliceError, SliceInput, Solid, SolidKind, Step, slice, slice_with};

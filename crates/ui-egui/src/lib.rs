@@ -2,6 +2,7 @@
 //! [`ResinApp::run`], which runs engine commands.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+mod autosave;
 pub mod box_select;
 #[cfg(test)]
 mod design_capture;
@@ -42,6 +43,10 @@ mod user_guide_tests;
 pub mod viewport;
 #[cfg(target_arch = "wasm32")]
 mod web_files;
+#[cfg(target_arch = "wasm32")]
+mod web_shelf;
+#[cfg(target_arch = "wasm32")]
+pub mod web_worker;
 
 use resin_engine::Session;
 use resin_engine::render::{Camera, CameraAnim};
@@ -162,6 +167,8 @@ pub struct ResinApp {
     /// The device's largest texture side: a layer is cut into tiles no bigger.
     pub(crate) max_texture: u32,
     prefs_writer: prefs_writer::PrefsWriter,
+    /// The copy of unsaved work, and those left to recover.
+    pub(crate) autosave: autosave::Autosave,
     /// The window title last sent, so it is sent only when it changes.
     title: String,
     /// A project waiting for its confirmation (the scene has unsaved changes, and opening can't
@@ -190,6 +197,7 @@ impl ResinApp {
         #[cfg(target_arch = "wasm32")]
         {
             app.web.ctx = cc.egui_ctx.clone();
+            app.slicer.ctx = cc.egui_ctx.clone();
         }
         Ok(app)
     }
@@ -247,6 +255,7 @@ impl ResinApp {
             preview: Default::default(),
             max_texture: DEFAULT_MAX_TEXTURE,
             prefs_writer: writer,
+            autosave: Default::default(),
             title: String::new(),
             pending_open: None,
             render_state: None,
@@ -584,6 +593,7 @@ impl ResinApp {
             title: i18n::tr("open.discard_title"),
             message: &message,
             ok: "open.discard_ok",
+            choice: None,
         };
         match confirm.show(ctx, t) {
             ui_kit::Action::Ok => {
@@ -1001,8 +1011,9 @@ impl ResinApp {
         }
         #[cfg(not(target_arch = "wasm32"))]
         self.import_all(dropped);
-        // Fitting the view needs the window's shape, so these wait for a laid-out viewport.
-        if self.viewport_rect.is_some() {
+        // Fitting the view needs the window's shape, so these wait for a laid-out viewport; and for
+        // the answer about unsaved work left, which would replace them.
+        if self.viewport_rect.is_some() && self.autosave.settled() {
             let pending = std::mem::take(&mut self.pending);
             self.import_all(pending);
         }
@@ -1032,6 +1043,7 @@ impl ResinApp {
         layer_preview::section_card(self, &ctx);
         preferences::window(self, &ctx);
         self.confirm_open(&ctx, &tokens);
+        autosave::drive(self, &ctx, &tokens);
         #[cfg(target_arch = "wasm32")]
         self.exchange_files();
         // A gesture's undo step (a gizmo drag, a dragged or typed field) lasts while the button is
@@ -1072,6 +1084,11 @@ impl eframe::App for ResinApp {
             storage.set_string(prefs::STORAGE_KEY, json.clone());
             self.prefs_writer.written = Some(json);
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn on_exit(&mut self) {
+        autosave::finish(self);
     }
 }
 

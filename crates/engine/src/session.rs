@@ -260,11 +260,14 @@ impl Scene {
         self.add_shared(name, Arc::new(mesh), source)
     }
     fn add_shared(&mut self, name: String, mesh: Arc<Mesh>, source: Option<ModelSource>) -> u64 {
+        let index = Arc::new(MeshIndex::new(&mesh));
+        self.add_indexed(name, mesh, index, source)
+    }
+    fn add_indexed(&mut self, name: String, mesh: Arc<Mesh>, index: Arc<MeshIndex>, source: Option<ModelSource>) -> u64 {
         self.next_id += 1;
         self.bump();
         let bounds = mesh.bounds();
         let pivot = bounds.center();
-        let index = Arc::new(MeshIndex::new(&mesh));
         self.models.push(Model {
             id: self.next_id,
             name,
@@ -871,6 +874,10 @@ impl Scene {
     /// exactly where they were saved; returns the new models' ids in `p`'s order. Fails half done,
     /// as [`Scene::adopt`], whose `legacy` this takes too.
     pub(crate) fn append(&mut self, p: Project, legacy: PresetId) -> Result<Vec<u64>> {
+        self.append_indexed(p, legacy, &|mesh| Arc::new(MeshIndex::new(mesh)))
+    }
+    /// [`Scene::append`], with each mesh's index from `index`.
+    pub(crate) fn append_indexed(&mut self, p: Project, legacy: PresetId, index: &dyn Fn(&Arc<Mesh>) -> Arc<MeshIndex>) -> Result<Vec<u64>> {
         let mut ids = Vec::with_capacity(p.models.len());
         for pm in p.models {
             pm.slicing.validate().map_err(|e| EngineError::Failed(format!("model {}: {e}", pm.name)))?;
@@ -880,7 +887,8 @@ impl Scene {
             if let Some(src) = &pm.source {
                 src.validate().map_err(|e| EngineError::Failed(format!("model {}: {e}", pm.name)))?;
             }
-            let id = self.add_shared(pm.name, pm.mesh, pm.source);
+            let index = index(&pm.mesh);
+            let id = self.add_indexed(pm.name, pm.mesh, index, pm.source);
             let m = self.model(id).ok_or_else(|| EngineError::Internal(format!("model {id} went missing")))?;
             let (placement, transform, bounds) = m.placed(pm.placement, None)?;
             if let Some(m) = self.models.iter_mut().find(|m| m.id == id) {
@@ -1267,6 +1275,12 @@ impl Session {
     /// The scene is now what the file at `path` holds.
     pub(crate) fn mark_saved(&mut self, path: String) {
         self.file = Some((path, self.scene.revision()));
+    }
+
+    /// The scene holds changes `file` (none: never saved) does not.
+    pub(crate) fn mark_unsaved(&mut self, file: Option<String>) {
+        // A revision only grows from 0, one change at a time: it is never this one.
+        self.file = file.map(|path| (path, u64::MAX));
     }
 
     /// Set the lift height (the stored one, at start), moving lifted models. Outside the undo

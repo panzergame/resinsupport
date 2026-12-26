@@ -148,6 +148,9 @@ fn main() -> ExitCode {
         options,
         Box::new(|cc| {
             let mut app = resin_ui_egui::ResinApp::new(cc)?;
+            if let Some(dir) = eframe::storage_dir("ResinSupport") {
+                app.keep_unsaved_work(&cc.egui_ctx, dir.join("recovery"));
+            }
             app.open_later(files);
             Ok(Box::new(app) as Box<dyn eframe::App>)
         }),

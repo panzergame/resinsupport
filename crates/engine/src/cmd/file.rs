@@ -13,6 +13,24 @@ fn is_project_path(path: &std::path::Path) -> bool {
 
 pub(crate) fn open(s: &mut Session, p: &Value) -> Result<Value> {
     let path = str_param(p, "path")?;
+    let opened = replace_scene(s, path)?;
+    s.mark_saved(path.to_owned());
+    Ok(opened)
+}
+
+/// Open a kept copy of unsaved work: the scene is not saved, and Save writes the file it had.
+pub(crate) fn recover(s: &mut Session, p: &Value) -> Result<Value> {
+    let path = str_param(p, "path")?;
+    let file = match p.get("file") {
+        None | Some(Value::Null) => None,
+        Some(_) => Some(str_param(p, "file")?.to_owned()),
+    };
+    let opened = replace_scene(s, path)?;
+    s.mark_unsaved(file);
+    Ok(opened)
+}
+
+fn replace_scene(s: &mut Session, path: &str) -> Result<Value> {
     let project = resin_io::read_project_file(std::path::Path::new(path)).map_err(|e| EngineError::Failed(format!("{path}: {e}")))?;
     let (models, supports) = (project.models.len(), project.supports.len());
     s.scene.adopt(project, s.support_settings.active)?;
@@ -21,7 +39,6 @@ pub(crate) fn open(s: &mut Session, p: &Value) -> Result<Value> {
     if !s.scene.models().is_empty() {
         s.camera.fit(&s.scene.bounds());
     }
-    s.mark_saved(path.to_owned());
     Ok(json!({ "path": path, "models": models, "supports": supports }))
 }
 

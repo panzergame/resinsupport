@@ -48,6 +48,26 @@ pub struct Progress {
     wanted: AtomicUsize,
     /// Each layer once sliced. Emptied when the job is put together.
     layers: RwLock<Vec<Mutex<Option<Sliced>>>>,
+    watcher: Option<Watcher>,
+}
+
+/// What a watched [`Progress`] tells as it happens.
+#[derive(Debug)]
+pub enum Step<'a> {
+    /// The work starts, with this many steps to do.
+    Begin(usize),
+    /// This layer is sliced.
+    Layer(usize, &'a Layer),
+    /// So many steps are done, of so many.
+    Done(usize, usize),
+}
+
+struct Watcher(Box<dyn Fn(Step<'_>) + Send + Sync>);
+
+impl std::fmt::Debug for Watcher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Watcher")
+    }
 }
 
 /// A layer as it comes out of the slicer, before the job's statistics are added up.
@@ -60,6 +80,18 @@ struct Sliced {
 }
 
 impl Progress {
+    /// Tell `watcher` each step, on the thread that made it: for who can't read this from another
+    /// thread, as the browser's page can't its worker's.
+    pub fn watched(watcher: impl Fn(Step<'_>) + Send + Sync + 'static) -> Progress {
+        Progress { watcher: Some(Watcher(Box::new(watcher))), ..Progress::default() }
+    }
+
+    fn tell(&self, step: Step<'_>) {
+        if let Some(Watcher(w)) = &self.watcher {
+            w(step);
+        }
+    }
+
     /// (done, total).
     pub fn get(&self) -> (usize, usize) {
         (self.done.load(Ordering::Relaxed), self.total.load(Ordering::Relaxed))
@@ -69,11 +101,38 @@ impl Progress {
     pub fn begin(&self, total: usize) {
         self.total.store(total, Ordering::Relaxed);
         self.done.store(0, Ordering::Relaxed);
+        self.tell(Step::Begin(total));
+    }
+
+    /// As a progress running elsewhere tells it.
+    pub fn set(&self, done: usize, total: usize) {
+        self.total.store(total, Ordering::Relaxed);
+        self.done.store(done, Ordering::Relaxed);
     }
 
     /// One more step done.
     pub fn advance(&self) {
-        self.done.fetch_add(1, Ordering::Relaxed);
+        let done = self.done.fetch_add(1, Ordering::Relaxed) + 1;
+        self.tell(Step::Done(done, self.total.load(Ordering::Relaxed)));
+    }
+
+    /// Take the place of a slice running elsewhere that has `count` layers to do:
+    /// [`Progress::receive`] then gives them, and [`Progress::assemble`] makes the job.
+    pub fn expect(&self, count: usize) {
+        self.reset_layers(count);
+        self.begin(count);
+    }
+
+    /// Layer `i`, sliced elsewhere.
+    pub fn receive(&self, i: usize, layer: Layer) {
+        self.put_layer(i, Sliced { layer, open: 0, grey: 0 });
+        self.advance();
+    }
+
+    /// The job of the layers received, with the statistics measured where they were sliced.
+    pub fn assemble(&self, profile: PrinterProfile, settings: PrintSettings, stats: JobStats, stamp: Stamp) -> Result<SlicedJob, SliceError> {
+        let layers: Option<Vec<Layer>> = self.take_layers().into_iter().map(|s| s.map(|s| s.layer)).collect();
+        Ok(SlicedJob { layers: layers.ok_or(SliceError::Incomplete)?, profile, settings, stats, stamp })
     }
 
     /// Slice layer `i` next (the last one when `i` is past the end), unless it is already done or
@@ -98,6 +157,7 @@ impl Progress {
     }
 
     fn put_layer(&self, i: usize, sliced: Sliced) {
+        self.tell(Step::Layer(i, &sliced.layer));
         let layers = self.layers.read().unwrap_or_else(PoisonError::into_inner);
         if let Some(slot) = layers.get(i) {
             *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(sliced);

@@ -16,4 +16,5 @@ Time a release build (`cargo run --release -p resinsupport -- model.stl`) on the
 - Everything below the apps stays buildable for `wasm32-unknown-unknown`: no `std::fs` outside `io` and the apps, files read and written through `io::files` (memory in the browser), and no dependency that cannot build there (tiny-skia and sys-locale can). `cargo xtask wasm`, part of `cargo xtask ci`, checks it (`rustup target add wasm32-unknown-unknown` once).
 - eframe's render pass has one sample and no depth buffer in the browser: 3D is drawn off screen and copied into it (`crates/ui-egui/src/gpu.rs`), on the desktop too.
 - `Instant`, `SystemTime`, threads and a blocking wait compile there but panic when they run: try a change there in a browser (`.agents/skills/resinsupport-running/SKILL.md`).
+- Long work there goes to the page's worker, as an `engine::offload` task with a native test that it gives the same result (`docs/architecture.md`, The browser).
 - Application code is Rust only.

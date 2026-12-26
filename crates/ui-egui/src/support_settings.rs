@@ -120,6 +120,7 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
             title: i18n::tr("supports.reset_title"),
             message: &message,
             ok: "supports.reset_ok",
+            choice: None,
         };
         match confirm.show(ctx, &t) {
             Action::Ok => {
