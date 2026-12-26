@@ -118,10 +118,7 @@ impl Cmd {
             if need_models { Some("reason.import_first") } else { scene.models().iter().all(|m| m.hidden).then_some("reason.all_hidden") };
         let state = |shortcut, disabled, pressed| State { shortcut, disabled, pressed };
         match self {
-            #[cfg(not(target_arch = "wasm32"))]
             Cmd::Import => state(Some("file.import_stl"), None, false),
-            #[cfg(target_arch = "wasm32")]
-            Cmd::Import => state(None, Some("reason.drop_stl"), false),
             Cmd::Move => state(Some("object.move"), need_pick, tool(transform::Op::Move)),
             Cmd::Rotate => state(Some("object.rotate"), need_pick, tool(transform::Op::Rotate)),
             Cmd::Scale => state(Some("object.scale"), need_pick, tool(transform::Op::Scale)),
@@ -156,10 +153,7 @@ impl Cmd {
 
     fn run(self, app: &mut ResinApp) {
         match self {
-            #[cfg(not(target_arch = "wasm32"))]
             Cmd::Import => app.import_dialog(),
-            #[cfg(target_arch = "wasm32")]
-            Cmd::Import => {}
             Cmd::Move => transform::open(app, transform::Op::Move),
             Cmd::Rotate => transform::open(app, transform::Op::Rotate),
             Cmd::Scale => transform::open(app, transform::Op::Scale),
@@ -333,14 +327,16 @@ fn file_menu(app: &mut ResinApp, ui: &mut Ui, t: &Tokens) {
         let has_models = !app.session.scene.models().is_empty();
         #[cfg(not(target_arch = "wasm32"))]
         let has_shown = app.session.scene.models().iter().any(|m| !m.hidden);
+        if MenuItem::new(i18n::tr("menu.open")).shortcut(&shortcut(ui, "file.open")).show(ui, t).clicked() {
+            app.open_dialog();
+        }
+        // In the browser a save is a download, and the scene must hold something to save.
+        let saveable = has_models || cfg!(not(target_arch = "wasm32"));
+        if MenuItem::new(i18n::tr("menu.save")).shortcut(&shortcut(ui, "file.save")).enabled(saveable).show(ui, t).clicked() {
+            app.save_project(false);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if MenuItem::new(i18n::tr("menu.open")).shortcut(&shortcut(ui, "file.open")).show(ui, t).clicked() {
-                app.open_dialog();
-            }
-            if MenuItem::new(i18n::tr("menu.save")).shortcut(&shortcut(ui, "file.save")).show(ui, t).clicked() {
-                app.save_project(false);
-            }
             if MenuItem::new(i18n::tr("menu.save_as")).shortcut(&shortcut(ui, "file.save_as")).show(ui, t).clicked() {
                 app.save_project(true);
             }
@@ -348,10 +344,10 @@ fn file_menu(app: &mut ResinApp, ui: &mut Ui, t: &Tokens) {
             if MenuItem::new(i18n::tr("menu.export_print")).shortcut(&shortcut(ui, "file.export_print")).enabled(exportable).show(ui, t).clicked() {
                 app.export_dialog();
             }
-            ui_kit::menu_separator(ui, t);
-            if MenuItem::new(i18n::tr("menu.import")).shortcut(&shortcut(ui, "file.import_stl")).show(ui, t).clicked() {
-                app.import_dialog();
-            }
+        }
+        ui_kit::menu_separator(ui, t);
+        if MenuItem::new(i18n::tr("menu.import")).shortcut(&shortcut(ui, "file.import_stl")).show(ui, t).clicked() {
+            app.import_dialog();
         }
         if MenuItem::new(i18n::tr("menu.clear")).enabled(has_models).show(ui, t).clicked() {
             app.run("scene.clear", json!({}));
@@ -365,9 +361,12 @@ fn file_menu(app: &mut ResinApp, ui: &mut Ui, t: &Tokens) {
         if MenuItem::new(i18n::tr("menu.redo")).shortcut(&shortcut(ui, "edit.redo")).enabled(redo).show(ui, t).clicked() {
             app.step_history(true);
         }
-        ui_kit::menu_separator(ui, t);
-        if MenuItem::new(i18n::tr("menu.quit")).show(ui, t).clicked() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            ui_kit::menu_separator(ui, t);
+            if MenuItem::new(i18n::tr("menu.quit")).show(ui, t).clicked() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            }
         }
     });
 }

@@ -9,7 +9,9 @@ use crate::IoError;
 /// need several gigabytes.
 pub const MAX_TRIANGLES: usize = 50_000_000;
 /// Largest file read at all. ASCII spends about 250 bytes per triangle.
-pub const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+/// In the browser a page has 4 GiB for everything (the file, its mesh, what is uploaded to the GPU),
+/// and running out stops it: about 5 million triangles.
+pub const MAX_FILE_BYTES: u64 = if cfg!(target_arch = "wasm32") { 256 << 20 } else { 4 << 30 };
 
 const HEADER: usize = 80;
 const RECORD: usize = 50;
@@ -35,25 +37,10 @@ pub fn read_stl(bytes: &[u8]) -> Result<StlImport, IoError> {
     Err(IoError::Format("not an STL file: neither a binary triangle table nor ASCII `solid` text".into()))
 }
 
-/// Read an STL file from disk.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn read_stl_file(path: &std::path::Path) -> Result<StlImport, IoError> {
-    let len = std::fs::metadata(path)?.len();
-    if len > MAX_FILE_BYTES {
-        return Err(IoError::TooLarge(format!("{len} bytes, the limit is {MAX_FILE_BYTES}")));
-    }
-    read_stl(&std::fs::read(path)?)
-}
-
-/// [`read_stl_file`], with the SHA-256 of the file's bytes ([`crate::source::sha256_hex`]): what
-/// tells later that the file changed.
-#[cfg(not(target_arch = "wasm32"))]
+/// Read an STL file, with the SHA-256 of its bytes ([`crate::source::sha256_hex`]): what tells later
+/// that the file changed.
 pub fn read_stl_file_hashed(path: &std::path::Path) -> Result<(StlImport, String), IoError> {
-    let len = std::fs::metadata(path)?.len();
-    if len > MAX_FILE_BYTES {
-        return Err(IoError::TooLarge(format!("{len} bytes, the limit is {MAX_FILE_BYTES}")));
-    }
-    let bytes = std::fs::read(path)?;
+    let bytes = crate::files::read(path, MAX_FILE_BYTES)?;
     Ok((read_stl(&bytes)?, crate::source::sha256_hex(&bytes)))
 }
 

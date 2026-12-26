@@ -13,6 +13,10 @@ ResinSupport has no control channel yet; drive the real window instead.
   `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json xvfb-run -a --server-args="-screen 0 1920x1000x24" <script>`
 - A debug build on llvmpipe needs about 20 s before its first frame: wait before the first screenshot.
 
+## In a browser
+- `trunk serve` from `apps/resinsupport-web` (Trunk 0.21.14), then http://127.0.0.1:8782; `?webgl` forces WebGL2. `trunk build --release` writes `dist/web`.
+- Headless: `chromium --headless=new --remote-debugging-port=0`, driven over its DevTools protocol; check WebGPU and WebGL2, and that the console shows no error.
+
 ## Drive it (inside the script run by xvfb-run)
 - Find and place the window: `WID=$(xdotool search --name ResinSupport | head -1)`, then `xdotool windowmove $WID 0 0` and `xdotool windowfocus --sync $WID`. eframe restores the size and position saved by an earlier run (possibly on a second monitor, off this screen), and egui restores its windows' positions too.
 - Click with a pause after the move: `xdotool mousemove X Y`, `sleep 2`, `xdotool mousedown 1`, `sleep 0.1`, `xdotool mouseup 1`. A move and a press in the same instant can miss (egui picks where the pointer was the frame before), and a press held over 0.8 s is a long press, not a click: buttons ignore it.

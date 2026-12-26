@@ -13,7 +13,7 @@ description: "Use when touching model import (STL today), project files (.rsup),
 - `.rsup` is SolidCraft's design container, reduced (`crates/io/src/project.rs`): keep it in step with SolidCraft's when changing the package layout, and its format notes in `docs/architecture.md`.
 - A change to what `document.json` holds bumps `resinsupport/N`, and the reader brings older versions up to date; a newer one is refused, never guessed at.
 - It keeps what the user made (models, placements, supports), never a setting or anything derived.
-- Files are written through `io::write_atomic`, never `std::fs::write`.
+- Files are written through `io::files::write` (`io::write_atomic` on the disk), never `std::fs::write`.
 
 ## Input is hostile
 - Cap sizes and counts before allocating; check every number is finite; a triangle that cannot be used is dropped and counted, and the count is reported to the user.
@@ -25,4 +25,4 @@ description: "Use when touching model import (STL today), project files (.rsup),
 - Values that change from run to run (a time stamp, a random key) are parameters, so tests see the same bytes every time.
 
 ## The browser
-A web build imports from bytes, not a path; keep format code free of `std::fs` so it can (`.agents/skills/resinsupport-performance/SKILL.md`).
+Commands read and write paths through `io::files`, which is memory in the browser; keep format code free of `std::fs` (`.agents/skills/resinsupport-performance/SKILL.md`).

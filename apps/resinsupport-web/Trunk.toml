@@ -1,0 +1,12 @@
+# Adapted from SolidCraft's (MIT OR Apache-2.0) at dd80203d8e; see ATTRIBUTION.md.
+# Build with `trunk build --release`, or try it with `trunk serve`, from apps/resinsupport-web.
+[build]
+target = "index.html"
+dist = "../../dist/web"
+# Relative, so the site works from any path (GitHub Pages serves it from a folder).
+public_url = "./"
+filehash = true
+
+[serve]
+addresses = ["127.0.0.1"]
+port = 8782

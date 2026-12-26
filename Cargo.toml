@@ -39,6 +39,11 @@ bytemuck = { version = "1", features = ["derive"] }
 sys-locale = "0.3"
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 rfd = "0.17"
+# The browser's API, for the web app (MIT OR Apache-2.0).
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = "0.3"
 env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
 
 # build
@@ -70,3 +75,8 @@ opt-level = 1
 opt-level = 3
 lto = "thin"
 debug = "line-tables-only"
+
+# The web app (`apps/resinsupport-web`): wasm-bindgen drops the line tables anyway.
+[profile.web-release]
+inherits = "release"
+debug = false

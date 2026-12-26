@@ -2,6 +2,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 pub mod ctb;
+pub mod files;
 pub mod goo;
 pub mod printer_file;
 pub mod project;
@@ -12,17 +13,13 @@ pub mod stl;
 
 pub use ctb::{CtbFile, CtbFormat, CtbOptions, read_ctb, write_ctb, write_ctb_with};
 pub use printer_file::{FileSummary, FormatSpec, Preview, Previews, WriteOptions};
-#[cfg(not(target_arch = "wasm32"))]
-pub use project::read_project_file;
-pub use project::{BracePattern, ModelSource, Project, ProjectBrace, ProjectModel, ProjectSupport, read_project, write_project};
+pub use project::{BracePattern, ModelSource, Project, ProjectBrace, ProjectModel, ProjectSupport, read_project, read_project_file, write_project};
 #[cfg(not(target_arch = "wasm32"))]
 pub use safe_write::write_atomic;
 pub use source::{FileStamp, is_sha256_hex, sha256_hex};
 #[cfg(not(target_arch = "wasm32"))]
 pub use source::{file_sha256, file_stamp};
-pub use stl::{StlImport, read_stl};
-#[cfg(not(target_arch = "wasm32"))]
-pub use stl::{read_stl_file, read_stl_file_hashed};
+pub use stl::{StlImport, read_stl, read_stl_file_hashed};
 
 #[derive(Debug, thiserror::Error)]
 pub enum IoError {

@@ -36,5 +36,5 @@ A command takes its parameters as JSON and never opens a dialog or file picker. 
 L0 `geom` → L1 `render` → L2 `slice` → L3 `io` → L4 `engine` → L5 `ui-egui` → apps.
 
 - Nothing below L5 uses egui, eframe, wgpu, winit or rfd.
-- No `std::fs` outside `io` and the apps, and file access behind `cfg(not(target_arch = "wasm32"))`.
+- No `std::fs` outside `io` and the apps, and files read and written through `io::files`.
 - The UI is thin: panels read the session and act through commands.

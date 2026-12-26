@@ -384,13 +384,9 @@ pub fn run(app: &mut ResinApp, ctx: &egui::Context, id: &str) {
         }
         #[cfg(not(target_arch = "wasm32"))]
         "file.export_print" => app.export_dialog(),
-        #[cfg(not(target_arch = "wasm32"))]
         "file.import_stl" => app.import_dialog(),
-        #[cfg(not(target_arch = "wasm32"))]
         "file.open" => app.open_dialog(),
-        #[cfg(not(target_arch = "wasm32"))]
         "file.save" => app.save_project(false),
-        #[cfg(not(target_arch = "wasm32"))]
         "file.save_as" => app.save_project(true),
         "model.hide" => models_card::hide_selected(app),
         "model.show_all" => models_card::show_all(app),

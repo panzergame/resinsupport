@@ -97,10 +97,10 @@ fn ci(root: &Path) -> bool {
         && report("wasm", wasm(root))
 }
 
-/// Every layered crate builds for the browser, without a warning.
+/// Every layered crate and the web app build for the browser, without a warning.
 fn wasm(root: &Path) -> Vec<String> {
     const TARGET: &str = "wasm32-unknown-unknown";
-    let packages = LAYERS.iter().flat_map(|(name, _)| ["-p", name]);
+    let packages = LAYERS.iter().map(|(name, _)| *name).chain(["resinsupport-web"]).flat_map(|name| ["-p", name]);
     let args = ["clippy"].into_iter().chain(packages).chain(["--target", TARGET, "--", "-D", "warnings"]);
     if Command::new(env!("CARGO")).args(args).current_dir(root).status().is_ok_and(|s| s.success()) {
         return Vec::new();

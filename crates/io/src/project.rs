@@ -52,7 +52,7 @@ const TRIANGLE_BYTES: usize = 36;
 const MAX_ENTRIES: usize = 10_000;
 const MAX_DOCUMENT: u64 = 256 << 20;
 /// Below 4 GiB with room to spare: a bigger package would need ZIP64, which the reader refuses.
-const MAX_EXPANDED: u64 = 3 << 30;
+const MAX_EXPANDED: u64 = if cfg!(target_arch = "wasm32") { 1 << 30 } else { 3 << 30 };
 /// Largest file read at all.
 pub const MAX_FILE_BYTES: u64 = MAX_EXPANDED;
 
@@ -545,17 +545,9 @@ pub fn read_project(bytes: &[u8]) -> Result<Project, IoError> {
     Ok(Project { models, supports, braces: document.braces })
 }
 
-/// Read a project file from disk.
-#[cfg(not(target_arch = "wasm32"))]
+/// Read a project file.
 pub fn read_project_file(path: &std::path::Path) -> Result<Project, IoError> {
-    let meta = std::fs::metadata(path)?;
-    if !meta.is_file() {
-        return Err(IoError::Format(format!("{} is not a file", path.display())));
-    }
-    if meta.len() > MAX_FILE_BYTES {
-        return Err(IoError::TooLarge(format!("{} bytes, the limit is {MAX_FILE_BYTES}", meta.len())));
-    }
-    read_project(&std::fs::read(path)?)
+    read_project(&crate::files::read(path, MAX_FILE_BYTES)?)
 }
 
 #[cfg(test)]

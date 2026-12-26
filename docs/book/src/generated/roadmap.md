@@ -10,7 +10,6 @@
 
 - Import OBJ and 3MF files.
 - Open a sliced CTB file, to inspect its layers.
-- A file picker in the browser version.
 
 ## Printer
 
@@ -53,4 +52,4 @@
 ## Working
 
 - The app in French.
-- ResinSupport in a web browser.
+- ResinSupport on a web page anyone can open: the browser version runs, but is not published, and does not export print files.

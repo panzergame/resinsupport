@@ -41,6 +41,8 @@ mod ui_kit_guard_tests;
 #[cfg(test)]
 mod user_guide_tests;
 pub mod viewport;
+#[cfg(target_arch = "wasm32")]
+mod web_files;
 
 use resin_engine::Session;
 use resin_engine::render::{Camera, CameraAnim};
@@ -171,6 +173,9 @@ pub struct ResinApp {
     /// A CTB export under way: the window shows nothing else until it is done.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) export: Option<export::Export>,
+    /// Files the browser is reading.
+    #[cfg(target_arch = "wasm32")]
+    web: web_files::Inbox,
 }
 
 impl ResinApp {
@@ -184,6 +189,10 @@ impl ResinApp {
         let mut app = ResinApp::build(prefs, &problems);
         app.max_texture = rs.device.limits().max_texture_dimension_2d;
         app.render_state = Some(rs.clone());
+        #[cfg(target_arch = "wasm32")]
+        {
+            app.web.ctx = cc.egui_ctx.clone();
+        }
         Ok(app)
     }
 
@@ -245,6 +254,8 @@ impl ResinApp {
             render_state: None,
             #[cfg(not(target_arch = "wasm32"))]
             export: None,
+            #[cfg(target_arch = "wasm32")]
+            web: Default::default(),
         };
         app.keep_settings();
         app
@@ -505,6 +516,44 @@ impl ResinApp {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn import_dialog(&mut self) {
+        self.pick(".stl", true);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn open_dialog(&mut self) {
+        self.pick(".rsup", false);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn pick(&mut self, accept: &str, multiple: bool) {
+        if let Err(e) = self.web.pick(accept, multiple) {
+            self.status = Some((i18n::format("status.web_dialog_failed", &[("error", &e)]), true));
+        }
+    }
+
+    /// Take in the files the browser has read, and download what commands wrote.
+    #[cfg(target_arch = "wasm32")]
+    fn exchange_files(&mut self) {
+        while let Some((paths, problem)) = self.web.take() {
+            self.import_all(paths);
+            if let Some(problem) = problem {
+                self.status = Some((problem, true));
+            }
+        }
+        // An open the user cancelled, or all but the last of several projects.
+        if self.pending_open.is_none() {
+            resin_engine::io::files::forget_unread();
+        }
+        for (path, bytes) in resin_engine::io::files::take_written() {
+            let name = file_name(&path);
+            if let Err(e) = web_files::download(&name, &bytes) {
+                self.status = Some((i18n::format("status.web_download_failed", &[("name", &name), ("error", &e)]), true));
+            }
+        }
+    }
+
     /// Replace the scene with the project at `path`, then import `then` into it. Opening starts a
     /// fresh undo history, so unsaved changes wait for [`ResinApp::confirm_open`] first.
     pub(crate) fn open_project(&mut self, path: std::path::PathBuf, then: Vec<std::path::PathBuf>) {
@@ -563,14 +612,10 @@ impl ResinApp {
         let path = match self.session.file() {
             Some(p) if !ask => std::path::PathBuf::from(p),
             current => {
-                let name = current.and_then(|p| std::path::Path::new(p).file_name()).map_or_else(
-                    || format!("{}.{PROJECT}", self.session.scene.models().first().map_or(i18n::tr("menu.untitled"), |m| m.name.as_str())),
-                    |n| n.to_string_lossy().into_owned(),
-                );
                 let mut dialog = rfd::FileDialog::new()
                     .add_filter(i18n::tr("menu.project_filter"), &[PROJECT, "RSUP"])
                     .set_title(i18n::tr("menu.save_title"))
-                    .set_file_name(name);
+                    .set_file_name(self.project_name());
                 if let Some(dir) = current.and_then(|p| std::path::Path::new(p).parent()) {
                     dialog = dialog.set_directory(dir);
                 }
@@ -578,12 +623,32 @@ impl ResinApp {
                 with_project_extension(path)
             }
         };
+        self.save_to(&path);
+    }
+
+    /// Download the project: where to is the browser's to ask.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn save_project(&mut self, _ask: bool) {
+        if !self.session.scene.models().is_empty() {
+            self.save_to(&with_project_extension(self.project_name().into()));
+        }
+    }
+
+    /// The project's file name, or one after its first model.
+    fn project_name(&self) -> String {
+        self.session.file().and_then(|p| std::path::Path::new(p).file_name()).map_or_else(
+            || format!("{}.{PROJECT}", self.session.scene.models().first().map_or(i18n::tr("menu.untitled"), |m| m.name.as_str())),
+            |n| n.to_string_lossy().into_owned(),
+        )
+    }
+
+    fn save_to(&mut self, path: &std::path::Path) {
         let Some(path_str) = path.to_str() else {
             self.status = Some((i18n::format("status.bad_utf8", &[("path", &path.display())]), true));
             return;
         };
         if self.run("file.save", json!({ "path": path_str })).is_some() {
-            self.status = Some((i18n::format("status.saved", &[("name", &file_name(&path))]), false));
+            self.status = Some((i18n::format("status.saved", &[("name", &file_name(path))]), false));
         }
     }
 
@@ -596,7 +661,7 @@ impl ResinApp {
             None => format!("{}{mark} — ResinSupport", i18n::tr("menu.untitled")),
         };
         if title != self.title {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            set_window_title(ctx, &title);
             self.title = title;
         }
     }
@@ -887,7 +952,6 @@ fn is_project(path: &std::path::Path) -> bool {
 }
 
 /// `path`, with the project extension added unless it has it: file dialogs leave it to the name typed.
-#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "project files do not work in the browser yet"))]
 fn with_project_extension(path: std::path::PathBuf) -> std::path::PathBuf {
     if is_project(&path) {
         return path;
@@ -910,7 +974,10 @@ impl ResinApp {
         self.time = ctx.input(|i| i.time);
         i18n::set_language(i18n::effective_language(&self.prefs.language));
         let tokens = Tokens::for_dark(ui.visuals().dark_mode);
-        // Browsers drop bytes without a path; those wait for an import-from-bytes command.
+        // A browser gives a dropped file's name and no path: its bytes come through the inbox.
+        #[cfg(target_arch = "wasm32")]
+        self.web.read(ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.web_file().cloned()).collect()));
+        #[cfg(not(target_arch = "wasm32"))]
         let dropped: Vec<_> =
             ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
         #[cfg(not(target_arch = "wasm32"))]
@@ -924,6 +991,7 @@ impl ResinApp {
                 return false;
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
         self.import_all(dropped);
         // Fitting the view needs the window's shape, so these wait for a laid-out viewport.
         if self.viewport_rect.is_some() {
@@ -956,6 +1024,8 @@ impl ResinApp {
         layer_preview::section_card(self, &ctx);
         preferences::window(self, &ctx);
         self.confirm_open(&ctx, &tokens);
+        #[cfg(target_arch = "wasm32")]
+        self.exchange_files();
         // A gesture's undo step (a gizmo drag, a dragged or typed field) lasts while the button is
         // held or the field is typed in; closing it here, not where it began, means a gesture cut
         // short (Esc mid-drag) can't leave every later command merged into it.
@@ -995,6 +1065,17 @@ impl eframe::App for ResinApp {
             self.prefs_writer.written = Some(json);
         }
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn set_window_title(ctx: &egui::Context, title: &str) {
+    ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.to_owned()));
+}
+
+/// The browser tab's: eframe has no title command there.
+#[cfg(target_arch = "wasm32")]
+fn set_window_title(_ctx: &egui::Context, title: &str) {
+    web_files::set_title(title);
 }
 
 #[cfg(test)]

@@ -41,6 +41,7 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 - Binary and ASCII STL; from the File menu (Ctrl+I), by drag and drop, or on the command line.
 - A broken or hostile file is refused with a message, never a crash.
 - The view fits the new model; it is lifted and arranged on the plate (unless the `arrange_on_import` preference is off).
+- In a browser, an STL can be up to 268 MB.
 - Command: `file.import_stl`
 
 ### Save and reopen a project
@@ -48,6 +49,7 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 - `.rsup` project: models, their names, placements, supports (with any hand-edited corners), braces, labels, per-model slicing settings and which models are hidden; each mesh stored once.
 - Ctrl+S saves, Ctrl+Shift+S saves as, Ctrl+O opens. The old file is kept as `.bak`, and a write never leaves a half-written file.
 - A project opens exactly where it was saved, under my own support and print settings. A project from a newer version is refused with a message.
+- In a browser, saving downloads the project, and closing the tab on unsaved work asks first.
 - Commands: `file.save`, `file.open`
 
 ### Copy models
@@ -62,7 +64,6 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 **Not yet**
 - Import OBJ and 3MF files.
 - Open a sliced CTB file, to inspect its layers.
-- A file picker in the browser version.
 
 ## Printer
 
@@ -331,4 +332,4 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 
 **Not yet**
 - The app in French.
-- ResinSupport in a web browser.
+- ResinSupport on a web page anyone can open: the browser version runs, but is not published, and does not export print files.

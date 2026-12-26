@@ -2862,6 +2862,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui-wgpu",
+ "js-sys",
  "log",
  "resin-engine",
  "rfd",
@@ -2870,6 +2871,9 @@ dependencies = [
  "syn 2.0.119",
  "sys-locale",
  "tiny-skia",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "wgpu",
 ]
 
@@ -2882,6 +2886,18 @@ dependencies = [
  "env_logger",
  "log",
  "resin-ui-egui",
+]
+
+[[package]]
+name = "resinsupport-web"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "log",
+ "resin-ui-egui",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

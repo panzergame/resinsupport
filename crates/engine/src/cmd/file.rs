@@ -13,24 +13,16 @@ fn is_project_path(path: &std::path::Path) -> bool {
 
 pub(crate) fn open(s: &mut Session, p: &Value) -> Result<Value> {
     let path = str_param(p, "path")?;
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (s, path);
-        Err(EngineError::Failed("not supported yet: opening a path in the browser".into()))
+    let project = resin_io::read_project_file(std::path::Path::new(path)).map_err(|e| EngineError::Failed(format!("{path}: {e}")))?;
+    let (models, supports) = (project.models.len(), project.supports.len());
+    s.scene.adopt(project, s.support_settings.active)?;
+    // A project starts its own history: undo never brings back the scene it replaced.
+    s.clear_history();
+    if !s.scene.models().is_empty() {
+        s.camera.fit(&s.scene.bounds());
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let project = resin_io::read_project_file(std::path::Path::new(path)).map_err(|e| EngineError::Failed(format!("{path}: {e}")))?;
-        let (models, supports) = (project.models.len(), project.supports.len());
-        s.scene.adopt(project, s.support_settings.active)?;
-        // A project starts its own history: undo never brings back the scene it replaced.
-        s.clear_history();
-        if !s.scene.models().is_empty() {
-            s.camera.fit(&s.scene.bounds());
-        }
-        s.mark_saved(path.to_owned());
-        Ok(json!({ "path": path, "models": models, "supports": supports }))
-    }
+    s.mark_saved(path.to_owned());
+    Ok(json!({ "path": path, "models": models, "supports": supports }))
 }
 
 /// Write the job as a CTB file, slicing first when the job no longer matches the scene: an
@@ -132,15 +124,8 @@ pub(crate) fn save(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(EngineError::BadParams(format!("a project file name ends in .{}: {path}", resin_io::project::EXTENSION)));
     }
     let bytes = resin_io::write_project(&s.scene.project())?;
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (s, bytes);
-        Err(EngineError::Failed("not supported yet: saving to a path in the browser".into()))
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        resin_io::write_atomic(std::path::Path::new(&path), &bytes, true).map_err(|e| EngineError::Failed(format!("{path}: {e}")))?;
-        s.mark_saved(path.clone());
-        Ok(json!({ "path": path, "bytes": bytes.len() }))
-    }
+    let written = bytes.len();
+    resin_io::files::write(std::path::Path::new(&path), bytes, true).map_err(|e| EngineError::Failed(format!("{path}: {e}")))?;
+    s.mark_saved(path.clone());
+    Ok(json!({ "path": path, "bytes": written }))
 }
