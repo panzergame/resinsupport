@@ -22,5 +22,11 @@ them all with their licences.
 - **[Liberation Sans](https://github.com/liberationfonts/liberation-fonts)** (SIL Open Font
   License): the letters of raft labels.
 
+ResinSupport is also built from many Rust libraries.
+[`THIRD-PARTY-LICENSES.txt`](https://github.com/panzergame/resinsupport/blob/master/THIRD-PARTY-LICENSES.txt)
+lists them with their licences. The program carries all these texts: `resinsupport --licences`
+prints them. On Windows, write them to a file from the Command Prompt:
+`resinsupport-windows-x64.exe --licences > licences.txt`.
+
 The licence texts are in
 [`licenses/`](https://github.com/panzergame/resinsupport/tree/master/licenses).

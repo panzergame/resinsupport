@@ -4,6 +4,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 use std::ffi::OsString;
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -16,14 +17,28 @@ window opens, then each FILE is imported.
 Options:
   -h, --help     Print this help and exit
   -V, --version  Print the version and exit
+      --licences Print the licences of ResinSupport and of what it is built from, and exit
   --             Treat every later argument as a file
 ";
+
+/// The licence texts a copy of the program must come with. In the program itself: on Windows it is a
+/// lone file.
+const LICENCES: &[&str] = &[
+    include_str!("../../../LICENSE"),
+    include_str!("../../../ATTRIBUTION.md"),
+    include_str!("../../../licenses/LICENSE-AGPL-UVtools"),
+    include_str!("../../../licenses/LICENSE-APACHE-SolidCraft"),
+    include_str!("../../../licenses/LICENSE-MIT-SolidCraft"),
+    include_str!("../../../licenses/LICENSE-MIT-tstack"),
+    include_str!("../../../THIRD-PARTY-LICENSES.txt"),
+];
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
 enum Cli {
     Help,
     Version,
+    Licences,
     Open(Vec<PathBuf>),
 }
 
@@ -35,6 +50,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
             match arg.to_str() {
                 Some("-h" | "--help") => return Ok(Cli::Help),
                 Some("-V" | "--version") => return Ok(Cli::Version),
+                Some("--licences" | "--licenses") => return Ok(Cli::Licences),
                 Some("--") => {
                     options = false;
                     continue;
@@ -107,6 +123,12 @@ fn main() -> ExitCode {
             println!("resinsupport {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
+        Ok(Cli::Licences) => {
+            // Not `print!`, which panics when the reader stops early (`| head`).
+            let mut out = std::io::stdout().lock();
+            let written = LICENCES.iter().try_for_each(|text| writeln!(out, "{text}"));
+            return if written.is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+        }
         Ok(Cli::Open(files)) => usable(files),
         Err(e) => {
             eprintln!("resinsupport: {e}\n\n{USAGE}");
@@ -168,6 +190,7 @@ mod tests {
         assert_eq!(parse(args(&["a.stl", "b.STL"])), Ok(Cli::Open(vec!["a.stl".into(), "b.STL".into()])));
         assert_eq!(parse(args(&["a.stl", "--help"])), Ok(Cli::Help));
         assert_eq!(parse(args(&["-V"])), Ok(Cli::Version));
+        assert_eq!(parse(args(&["--licences"])), Ok(Cli::Licences));
         assert!(parse(args(&["-x", "a.stl"])).is_err());
         assert_eq!(parse(args(&["--", "--help", "-"])), Ok(Cli::Open(vec!["--help".into(), "-".into()])));
     }

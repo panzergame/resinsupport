@@ -32,6 +32,7 @@ pub const TASKS: &[&str] = &[
     "fast",
     "i18n",
     "layers",
+    "licences",
     "lists",
     "printer-catalog",
     "skills",

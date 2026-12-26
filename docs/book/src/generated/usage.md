@@ -10,5 +10,6 @@ window opens, then each FILE is imported.
 Options:
   -h, --help     Print this help and exit
   -V, --version  Print the version and exit
+      --licences Print the licences of ResinSupport and of what it is built from, and exit
   --             Treat every later argument as a file
 ```

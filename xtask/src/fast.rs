@@ -21,7 +21,14 @@ const USAGE: &str = "usage: cargo xtask fast [--base REF] [-p PACKAGE]... [--no-
 /// Files whose change can break any package.
 const EVERY_PACKAGE: &[&str] = &["Cargo.toml", "Cargo.lock", "clippy.toml", "rustfmt.toml", ".cargo/config.toml"];
 /// Folders outside a crate that a crate embeds, and the packages that embed them.
-const EMBEDDED: &[(&str, &[&str])] = &[("assets/fonts/", &["resin-geom"]), ("assets/", &["resin-ui-egui"])];
+const EMBEDDED: &[(&str, &[&str])] = &[
+    ("assets/fonts/", &["resin-geom"]),
+    ("assets/", &["resin-ui-egui"]),
+    ("licenses/", &["resinsupport"]),
+    ("LICENSE", &["resinsupport"]),
+    ("ATTRIBUTION.md", &["resinsupport"]),
+    ("THIRD-PARTY-LICENSES.txt", &["resinsupport"]),
+];
 /// `resin-ui-egui` tested alone builds winit without the window-system features the app enables,
 /// and fails to compile: it is always tested with the app.
 const TESTED_WITH: &[(&str, &str)] = &[("resin-ui-egui", "resinsupport")];

@@ -110,6 +110,7 @@ done
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST")" = "$APP_ID"
 cmp "$ICNS" "$MNT/ResinSupport.app/Contents/Resources/ResinSupport.icns"
 test -s "$MNT/ResinSupport.app/Contents/Resources/Licenses/LICENSE"
+test -s "$MNT/ResinSupport.app/Contents/Resources/Licenses/THIRD-PARTY-LICENSES.txt"
 case "$ARCH" in universal) WANT=(arm64 x86_64) ;; aarch64) WANT=(arm64) ;; *) WANT=(x86_64) ;; esac
 for arch in "${WANT[@]}"; do
   lipo "$MNT/ResinSupport.app/Contents/MacOS/ResinSupport" -verify_arch "$arch"

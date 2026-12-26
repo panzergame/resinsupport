@@ -21,6 +21,7 @@
       <a href="licenses/LICENSE-MIT-SolidCraft.txt">SolidCraft (MIT</a> or
       <a href="licenses/LICENSE-APACHE-SolidCraft.txt">Apache-2.0)</a>,
       <a href="licenses/LICENSE-MIT-tstack.txt">tstack (MIT)</a></li>
+    <li><a href="THIRD-PARTY-LICENSES.txt">The libraries it is built from, and their licences</a></li>
   </ul>
   <p>Your models stay on your computer: the page opens and saves files without sending them anywhere.</p>
   <p><a href="./">Open ResinSupport</a> · <a href="../">User guide</a></p>

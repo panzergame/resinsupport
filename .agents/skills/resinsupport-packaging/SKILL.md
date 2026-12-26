@@ -23,4 +23,5 @@ Development pushes are not releases. Pushing to `master` or pushing a tag starts
 - The web app: `packaging/web/site.sh <folder>` builds it with the licences and `about.html` (the link to its exact source, which the GPL and AGPL need). `.github/workflows/pages.yml` publishes it with the user guide on every push to `master` that changes either: unlike a release, that is live at once.
 - The app icon: master `assets/icons/app/resinsupport.svg`, exported by `packaging/icons.sh`; commit the exports with the master.
 - Windows: the release `.exe` is a GUI-subsystem program (no console, so `--help` prints nothing in a terminal; attaching a console needs `unsafe`, which is banned). `apps/resinsupport/build.rs` embeds the icon and version resource; `packaging/windows/package.ps1` checks them and the PE header.
+- Licence texts: `copy_docs` puts them in each package, `packaging/web/site.sh` in the site, and the program prints them (`--licences`): the Windows `.exe` is a lone file.
 - A ported packaging file keeps its header and an `ATTRIBUTION.md` row (`.agents/skills/resinsupport-ground-rules/SKILL.md`).

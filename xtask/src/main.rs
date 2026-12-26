@@ -8,6 +8,7 @@ mod docs;
 mod fast;
 mod figcraft;
 mod i18n;
+mod licences;
 mod printer_catalog;
 mod skills;
 mod svg_norm;
@@ -52,6 +53,7 @@ fn main() -> ExitCode {
         "crash-guards" => report("crash-guards", crash_guards(&root)),
         "lists" => report("lists", i18n::lists(&root, flag("--fix"))),
         "i18n" => report("i18n", i18n::i18n(&root, flag("--check"), flag("--add-missing"))),
+        "licences" => report("licences", licences::licences(&root, flag("--check"))),
         "skills" => report("skills", skills::skills(&root)),
         "docs" => report("docs", docs::docs(&root, flag("--fix"))),
         "design-tokens" => report("design-tokens", design_tokens::design_tokens(&root, flag("--check"))),
@@ -60,7 +62,7 @@ fn main() -> ExitCode {
         "printer-catalog" => report("printer-catalog", printer_catalog::printer_catalog(&root, args.get(1).map(String::as_str))),
         _ => {
             eprintln!(
-                "usage: cargo xtask <{}> (fast [--base REF] [-p PACKAGE]... [--no-tests] [--list], lists --fix, i18n --check | --add-missing, design-tokens --check, design-export --icons | --screens | --force, docs --fix, printer-catalog <dir>)",
+                "usage: cargo xtask <{}> (fast [--base REF] [-p PACKAGE]... [--no-tests] [--list], lists --fix, i18n --check | --add-missing, design-tokens --check, design-export --icons | --screens | --force, docs --fix, licences --check, printer-catalog <dir>)",
                 skills::TASKS.join(" | ")
             );
             false
@@ -85,6 +87,7 @@ fn ci(root: &Path) -> bool {
         && report("i18n", i18n::i18n(root, true, false))
         && report("skills", skills::skills(root))
         && report("design-tokens", design_tokens::design_tokens(root, true))
+        && report("licences", licences::licences(root, true))
         && report("docs", [docs::roadmap(root, false), docs::links(root)].concat())
         && steps.iter().all(|(name, args)| {
             eprintln!("== {name}");

@@ -49,7 +49,7 @@ warn() {
 # Copy the readme, the licence and the attributions (with the ported projects' licence texts).
 copy_docs() {
   local dest="$1" f
-  for f in README.md LICENSE ATTRIBUTION.md; do
+  for f in README.md LICENSE ATTRIBUTION.md THIRD-PARTY-LICENSES.txt; do
     if [ -f "$ROOT/$f" ]; then cp "$ROOT/$f" "$dest/"; fi
   done
   if [ -d "$ROOT/licenses" ]; then cp -R "$ROOT/licenses" "$dest/"; fi
