@@ -52,4 +52,4 @@
 ## Working
 
 - The app in French.
-- ResinSupport on a web page anyone can open: the browser version runs, but is not published.
+- The browser version working without a connection, and keeping unsaved work by itself.

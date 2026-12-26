@@ -9,7 +9,7 @@
 | L4 | `engine` | the session (scene: models, support tips, selection; camera; undo history) and the command registry |
 | L5 | `ui-egui` | the egui front end: viewport renderer (wgpu), navigation, menus, panels |
 | apps | `resinsupport` | the desktop app |
-| apps | `resinsupport-web` | the browser app (wasm, built with Trunk) |
+| apps | `resinsupport-web` | the browser app (wasm, built with Trunk; published by `.github/workflows/pages.yml` with `packaging/web/site.sh`) |
 
 Support tips live in `engine::Scene` until supports get settings and generation, then move there.
 

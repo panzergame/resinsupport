@@ -85,4 +85,4 @@ Left from SolidCraft's navigation for later: navigation cube and clickable gizmo
 - French, then others: one catalog each (`.agents/skills/resinsupport-ui-text/SKILL.md`)
 
 ## Platforms
-- Web app (`apps/resinsupport-web`; it opens, saves, supports, slices and exports): publish it next to the user guide on GitHub Pages, then slicing in a worker, autosave and an offline copy
+- Web app (`apps/resinsupport-web`; published at `app-edge/` next to the user guide): slicing in a worker, autosave, an offline copy, and a stable `app/` from the latest release

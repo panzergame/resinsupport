@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>Prepare 3D models for resin printers: place, support, slice, print.</strong><br>
-  Free and open source, for Linux, Windows and macOS.
+  Free and open source, for Linux, Windows, macOS and the browser.
 </p>
 
 <p align="center">
@@ -13,6 +13,7 @@
 
 <p align="center">
   <a href="https://panzergame.github.io/resinsupport/"><strong>User guide</strong></a> ·
+  <a href="https://panzergame.github.io/resinsupport/app-edge/"><strong>Try it in your browser</strong></a> ·
   <a href="#download"><strong>Download</strong></a> ·
   <a href="#feedback"><strong>Feedback</strong></a>
 </p>

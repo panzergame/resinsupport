@@ -317,6 +317,12 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 **As a** maker, **I want** a mode for each stage of preparation, **so that** a click does what the stage needs.
 - Tab or the ribbon's tabs: Object, Support and Slice, each with its own buttons; Esc puts the current tool away; Delete removes what is selected in the current mode.
 
+### Use it without installing it
+**As a** maker, **I want** to open ResinSupport on a web page, **so that** I can try it, or prepare a print on a computer that isn't mine.
+- The newest development version, published with the user guide at `app-edge/`; in browsers with WebGPU or WebGL2.
+- Everything the desktop app does, but files come in through the browser and go out as downloads, a model can't be reloaded from its file, and the page stops answering during long slices.
+- Models stay on the computer; File › Source Code and Licences links to the exact source.
+
 ### Set my preferences
 **As a** maker, **I want** a Preferences window for the mouse mapping, zoom and orbit behaviour, language and import defaults (lift, arrange), **so that** the app works the way I do.
 - Saved within a second of a change; a setting that doesn't read falls back to its default alone and the status bar says which.
@@ -333,4 +339,4 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 
 **Not yet**
 - The app in French.
-- ResinSupport on a web page anyone can open: the browser version runs, but is not published.
+- The browser version working without a connection, and keeping unsaved work by itself.

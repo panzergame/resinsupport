@@ -3,7 +3,8 @@
 ResinSupport prepares 3D models for resin (MSLA) printers. Import an STL, place it on the
 build plate, give it supports and a raft, slice it, and write the file your printer reads.
 
-It's free software (GPL-3.0-or-later), written in Rust, and runs on Linux, Windows and macOS.
+It's free software (GPL-3.0-or-later), written in Rust, and runs on Linux, Windows and
+macOS. You can also [try it in your browser](https://panzergame.github.io/resinsupport/app-edge/).
 
 ## What it does today
 

@@ -358,6 +358,14 @@ fn file_menu(app: &mut ResinApp, ui: &mut Ui, t: &Tokens) {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
+        // A page serves the program: whoever uses it must find its source (packaging/web/site.sh).
+        #[cfg(target_arch = "wasm32")]
+        {
+            ui_kit::menu_separator(ui, t);
+            if MenuItem::new(i18n::tr("menu.source")).show(ui, t).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab("about.html"));
+            }
+        }
     });
 }
 

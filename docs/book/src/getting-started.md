@@ -4,6 +4,17 @@ This page takes you from download to a print file: install ResinSupport, pick yo
 import a model, support it, slice it and export it. Each step links to the page with the
 details.
 
+## In your browser
+
+[Open ResinSupport in your browser](https://panzergame.github.io/resinsupport/app-edge/): there's
+nothing to install, and your models stay on your computer. It's the newest development version,
+and it differs from the desktop app:
+
+- Saving a project and exporting a print file are downloads.
+- An STL can be up to 268 MB.
+- The page stops answering while it slices a big plate. Give it a moment.
+- It doesn't keep unsaved work: save before you close the tab.
+
 ## Install
 
 Download the file for your system from the
