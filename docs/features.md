@@ -326,8 +326,9 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 
 ### Use it without installing it
 **As a** maker, **I want** to open ResinSupport on a web page, **so that** I can try it, or prepare a print on a computer that isn't mine.
-- The newest development version, published with the user guide at `app-edge/`; in browsers with WebGPU or WebGL2.
+- The latest release at `app/` and the newest development version at `app-edge/`, beside the user guide; in browsers with WebGPU or WebGL2.
 - Everything the desktop app does, but files come in through the browser and go out as downloads, a model can't be reloaded from its file, and slicing uses one processor core.
+- Once opened, it works without a connection, and the browser can install it as an app. A new version is taken in when it is opened with a connection.
 - Models stay on the computer; File › Source Code and Licences links to the exact source.
 
 ### Set my preferences
@@ -346,4 +347,3 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 
 **Not yet**
 - The app in French.
-- The browser version working without a connection.

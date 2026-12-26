@@ -12,6 +12,7 @@ mod licences;
 mod printer_catalog;
 mod skills;
 mod svg_norm;
+mod web_offline;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -55,6 +56,7 @@ fn main() -> ExitCode {
         "i18n" => report("i18n", i18n::i18n(&root, flag("--check"), flag("--add-missing"))),
         "licences" => report("licences", licences::licences(&root, flag("--check"))),
         "skills" => report("skills", skills::skills(&root)),
+        "web-offline" => report("web-offline", web_offline::web_offline(&root, args.get(1).map(String::as_str))),
         "docs" => report("docs", docs::docs(&root, flag("--fix"))),
         "design-tokens" => report("design-tokens", design_tokens::design_tokens(&root, flag("--check"))),
         "design-export" => report("design-export", design_export::design_export(&root, export_part(&flag))),
@@ -62,7 +64,7 @@ fn main() -> ExitCode {
         "printer-catalog" => report("printer-catalog", printer_catalog::printer_catalog(&root, args.get(1).map(String::as_str))),
         _ => {
             eprintln!(
-                "usage: cargo xtask <{}> (fast [--base REF] [-p PACKAGE]... [--no-tests] [--list], lists --fix, i18n --check | --add-missing, design-tokens --check, design-export --icons | --screens | --force, docs --fix, licences --check, printer-catalog <dir>)",
+                "usage: cargo xtask <{}> (fast [--base REF] [-p PACKAGE]... [--no-tests] [--list], lists --fix, i18n --check | --add-missing, design-tokens --check, design-export --icons | --screens | --force, docs --fix, licences --check, web-offline <dir>, printer-catalog <dir>)",
                 skills::TASKS.join(" | ")
             );
             false

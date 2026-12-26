@@ -1,0 +1,155 @@
+// Ported from SolidCraft (MIT OR Apache-2.0), xtask/src/web_offline.rs at dd80203d8e; see
+// ATTRIBUTION.md. Reduced: run by packaging/web/site.sh on the finished site, not by Trunk; no files
+// left to the network.
+
+//! `cargo xtask web-offline DIR`: let the web app built in DIR work offline and update itself.
+//!
+//! It writes `sw.js` from apps/resinsupport-web/sw.js with this build's version and files (each with
+//! its SHA-256, which the worker checks every download against, so a deployment that changes
+//! mid-download never mixes into a kept build), and the same as `build.json` (which launches check
+//! to find a newly deployed build). The version is the workspace version plus a hash of all that, so
+//! any change to the build changes `sw.js`, which is what makes browsers install the update.
+
+use std::path::Path;
+
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+/// The template line the build is written into.
+const MARKER: &str = "/* @build */";
+const SW: &str = "sw.js";
+const BUILD: &str = "build.json";
+
+pub fn web_offline(root: &Path, dir: Option<&str>) -> Vec<String> {
+    let Some(dir) = dir else { return vec!["give the built site's folder".into()] };
+    match generate(root, Path::new(dir)) {
+        Ok((version, n)) => {
+            println!("{SW} keeps {n} files (version {version})");
+            Vec::new()
+        }
+        Err(e) => vec![e],
+    }
+}
+
+/// Write `dir/sw.js` and `dir/build.json` for the site in `dir`; returns its version and how many
+/// files it keeps.
+fn generate(root: &Path, dir: &Path) -> Result<(String, usize), String> {
+    let files = list(dir)?;
+    if !files.iter().any(|(name, _)| name == "index.html") {
+        return Err(format!("{} has no index.html", dir.display()));
+    }
+    let manifest: Vec<Value> = files.iter().map(|(name, bytes)| json!({ "file": name, "sha256": sha256(bytes), "size": bytes.len() })).collect();
+    let manifest = Value::Array(manifest);
+    let digest = sha256(manifest.to_string().as_bytes());
+    let version = format!("{}-{}", env!("CARGO_PKG_VERSION"), digest.get(..16).unwrap_or(&digest));
+    let template = template(root)?;
+    let sw = render(&template, &version, &manifest)?;
+    std::fs::write(dir.join(SW), sw).map_err(|e| format!("{}: {e}", dir.join(SW).display()))?;
+    let build = json!({ "version": version, "files": manifest }).to_string();
+    std::fs::write(dir.join(BUILD), build).map_err(|e| format!("{}: {e}", dir.join(BUILD).display()))?;
+    Ok((version, files.len()))
+}
+
+fn template(root: &Path) -> Result<String, String> {
+    let path = root.join("apps/resinsupport-web").join(SW);
+    std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Every file under `dir` (but `sw.js` and `build.json`) as (URL path relative to `dir`, contents), sorted.
+fn list(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
+    fn walk(dir: &Path, prefix: &str, out: &mut Vec<(String, Vec<u8>)>) -> Result<(), String> {
+        let rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        for e in rd {
+            let e = e.map_err(|e| format!("{}: {e}", dir.display()))?;
+            let name = format!("{prefix}{}", e.file_name().to_string_lossy());
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, &format!("{name}/"), out)?;
+            } else if name != SW && name != BUILD {
+                out.push((name, std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?));
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(dir, "", &mut out)?;
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(out)
+}
+
+/// Lower-case hex SHA-256, as the worker's `crypto.subtle.digest` check computes it.
+fn sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The template with its marker line replaced by the version and files.
+fn render(template: &str, version: &str, files: &Value) -> Result<String, String> {
+    let build = format!("{MARKER} const VERSION = {}, FILES = {files};", Value::from(version));
+    let mut found = false;
+    let lines: Vec<&str> = template
+        .lines()
+        .map(|l| {
+            if l.starts_with(MARKER) && !found {
+                found = true;
+                build.as_str()
+            } else {
+                l
+            }
+        })
+        .collect();
+    if !found {
+        return Err(format!("the {SW} template has no `{MARKER}` line"));
+    }
+    Ok(lines.join("\n") + "\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn root() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+    }
+
+    #[test]
+    fn render_replaces_the_marker_line_only() {
+        let t = "// head\n/* @build */ const VERSION = \"dev\", FILES = [];\nconst X = 1;\n";
+        let files = json!([{ "file": "a \"b\".js", "sha256": "00" }]);
+        let out = render(t, "0.3.2-00ff", &files).unwrap_or_default();
+        assert_eq!(
+            out,
+            "// head\n/* @build */ const VERSION = \"0.3.2-00ff\", FILES = [{\"file\":\"a \\\"b\\\".js\",\"sha256\":\"00\"}];\nconst X = 1;\n"
+        );
+        assert!(render("no marker\n", "v", &json!([])).is_err());
+    }
+
+    #[test]
+    fn the_template_has_the_marker() {
+        let t = std::fs::read_to_string(root().join("apps/resinsupport-web").join(SW)).unwrap_or_default();
+        assert!(render(&t, "v", &json!(["x"])).is_ok_and(|s| s.contains("FILES = [\"x\"]")));
+    }
+
+    #[test]
+    fn sha256_is_lower_case_hex() {
+        // FIPS 180-2's "abc" example.
+        assert_eq!(sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn generate_lists_every_file_with_its_digest() {
+        let dir = std::env::temp_dir().join(format!("resinsupport-web-offline-unit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ok = std::fs::create_dir_all(dir.join("snippets"))
+            .and_then(|()| std::fs::write(dir.join("index.html"), "<html>"))
+            .and_then(|()| std::fs::write(dir.join("snippets/a.js"), "abc"))
+            .and_then(|()| std::fs::write(dir.join(SW), "old"));
+        assert!(ok.is_ok());
+        let (version, n) = generate(&root(), &dir).unwrap_or_default();
+        let build: Value = std::fs::read(dir.join(BUILD)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(n, 2);
+        assert_eq!(build["version"], version.as_str());
+        assert_eq!(build["files"][1], json!({ "file": "snippets/a.js", "sha256": sha256(b"abc"), "size": 3 }));
+        assert_eq!(build["files"][0]["file"], "index.html");
+    }
+}

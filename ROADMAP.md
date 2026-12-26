@@ -85,4 +85,4 @@ Left from SolidCraft's navigation for later: navigation cube and clickable gizmo
 - French, then others: one catalog each (`.agents/skills/resinsupport-ui-text/SKILL.md`)
 
 ## Platforms
-- Web app (`apps/resinsupport-web`; published at `app-edge/` next to the user guide): an offline copy, and a stable `app/` from the latest release
+- Web app (`apps/resinsupport-web`; `app-edge/` next to the user guide, and `app/` from the latest release): placing supports and rafts without stopping the page

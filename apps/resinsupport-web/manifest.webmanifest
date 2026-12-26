@@ -1,0 +1,15 @@
+{
+  "name": "ResinSupport",
+  "short_name": "ResinSupport",
+  "description": "Prepare STL models for resin (MSLA) printers: place, support, slice.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#1f232b",
+  "theme_color": "#1f232b",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    { "src": "icons/256/io.github.panzergame.resinsupport.png", "sizes": "256x256", "type": "image/png" },
+    { "src": "icons/512/io.github.panzergame.resinsupport.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

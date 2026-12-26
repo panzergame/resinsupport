@@ -1,6 +1,7 @@
 # The site on GitHub Pages, https://panzergame.github.io/resinsupport/: the user guide (docs/book)
-# at the root and the web app of the same commit in app-edge/. A deployment replaces the whole
-# site, so both are always built together. Pull requests build it without publishing.
+# at the root, the web app of the same commit in app-edge/, and the latest release's in app/
+# (packaging/web/stable.sh). A deployment replaces the whole site, so all are always put together.
+# Pull requests build it without publishing; a release starts it through pages-release.yml.
 name: Pages
 
 on:
@@ -13,6 +14,7 @@ on:
       - "assets/**"
       - "packaging/env.sh"
       - "packaging/web/**"
+      - "xtask/src/web_offline.rs"
       - "licenses/**"
       - "LICENSE"
       - "ATTRIBUTION.md"
@@ -64,6 +66,10 @@ jobs:
         run: mdbook build docs/book -d "$RUNNER_TEMP/site"
       - name: Build the web app
         run: packaging/web/site.sh "$RUNNER_TEMP/site/app-edge"
+      - name: Add the released web app
+        run: packaging/web/stable.sh "$RUNNER_TEMP/site/app"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: ${{ runner.temp }}/site

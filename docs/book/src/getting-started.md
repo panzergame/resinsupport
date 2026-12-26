@@ -13,6 +13,8 @@ and it differs from the desktop app:
 - Saving a project and exporting a print file are downloads.
 - An STL can be up to 268 MB.
 - Slicing uses one processor core, so a big plate takes longer.
+- Once you've opened it, it also works without a connection, and your browser may offer to install
+  it as an app. A new version is downloaded when you next open the page online.
 - A copy of your unsaved work stays in the browser until you save, and is offered when you open the
   page again. Clearing the browser's data deletes it, so save what matters.
 

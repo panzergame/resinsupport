@@ -37,6 +37,7 @@ pub const TASKS: &[&str] = &[
     "printer-catalog",
     "skills",
     "wasm",
+    "web-offline",
 ];
 /// The skill folders: the dev skills, then the in-app ones.
 const SKILL_DIRS: &[&str] = &[".agents/skills", "skills"];

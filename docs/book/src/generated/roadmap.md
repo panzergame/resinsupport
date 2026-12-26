@@ -52,4 +52,3 @@
 ## Working
 
 - The app in French.
-- The browser version working without a connection.

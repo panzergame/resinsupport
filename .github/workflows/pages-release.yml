@@ -1,0 +1,20 @@
+# Publishes the site again when the latest release changes, so that app/ holds it (pages.yml,
+# packaging/web/stable.sh). A run started by a release is on its tag, which the github-pages
+# environment refuses and whose code is not the newest: this starts one on master instead.
+name: Pages after a release
+
+on:
+  release:
+    types: [released, unpublished, deleted]
+
+permissions:
+  actions: write
+
+jobs:
+  pages:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: gh workflow run pages.yml --ref master
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

@@ -11,6 +11,11 @@
   <link data-trunk rel="rust" data-bin="resinsupport-web" data-cargo-profile-release="web-release" data-wasm-opt="3" />
   <link data-trunk rel="icon" type="image/svg+xml" href="../../assets/icons/app/resinsupport.svg" />
   <link data-trunk rel="copy-file" href="worker.js" />
+  <link data-trunk rel="copy-file" href="sw.js" />
+  <link data-trunk rel="copy-file" href="manifest.webmanifest" />
+  <link data-trunk rel="copy-file" href="../../assets/icons/app/linux/hicolor/256x256/apps/io.github.panzergame.resinsupport.png" data-target-path="icons/256" />
+  <link data-trunk rel="copy-file" href="../../assets/icons/app/linux/hicolor/512x512/apps/io.github.panzergame.resinsupport.png" data-target-path="icons/512" />
+  <link rel="manifest" href="manifest.webmanifest" />
   <style>
     html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #1f232b; }
     #app { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
@@ -29,6 +34,11 @@
     };
     addEventListener("error", (e) => failed(e.error || e.message));
     addEventListener("unhandledrejection", (e) => failed(e.reason));
+    // Offline use and updates (sw.js; packaging/web/site.sh writes the build into it). Once the app
+    // is loaded, so that keeping its files doesn't slow a first visit.
+    if ("serviceWorker" in navigator) {
+      addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+    }
   </script>
 </body>
 </html>

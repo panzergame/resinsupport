@@ -34,6 +34,7 @@ if grep -Eq "(src|href|from) *=? *[\"']/[^/]" "$SITE/index.html"; then
 fi
 
 mkdir -p "$OUT/licenses"
+OUT="$(cd "$OUT" && pwd)"
 cp -R "$SITE/." "$OUT/"
 # As .txt, which browsers show rather than download.
 cp "$ROOT/LICENSE" "$OUT/LICENSE.txt"
@@ -42,4 +43,6 @@ cp "$ROOT/THIRD-PARTY-LICENSES.txt" "$OUT/"
 for f in "$ROOT"/licenses/*; do cp "$f" "$OUT/licenses/$(basename "$f").txt"; done
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@DATE@/$RESINSUPPORT_BUILD_DATE/g" -e "s/@COMMIT@/$COMMIT/g" -e "s/@SHORT@/${COMMIT:0:9}/g" \
   "$ROOT/packaging/web/about.html.in" >"$OUT/about.html"
+# Last: it lists every file, for the app to keep for offline use.
+(cd "$ROOT" && cargo xtask web-offline "$OUT")
 echo "wrote $OUT"
