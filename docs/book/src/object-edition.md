@@ -72,6 +72,8 @@ it; click the arrow to fold it.
 **Duplicate** on the ribbon, or <kbd>Ctrl+Shift+D</kbd>, opens a card to add many copies of the
 selected models in one step:
 
+![The Duplicate card, set to add two copies](images/duplicate-card.png)
+
 - **Copies** is how many to add of each selected model.
 - **Rearrange the plate** moves the other models too, to make the most of the plate. Off, they
   stay where they are and the copies go around them.
@@ -81,12 +83,28 @@ left go beside the plate, and the status bar says how many.
 
 ## Label prints
 
-**Label** on the ribbon, or <kbd>L</kbd>, puts the model's name, or any text, on its raft, so you can tell prints apart once
-they're off the plate. The label card sets the text (several lines are fine), which side it's
-on, and its size, depth and margin. Save those three as a **preset** to reuse them on other
-models. **Delete** on the card removes the label.
+A label is text standing out of the model's raft, so you can tell prints apart once they're off
+the plate. The raft widens to hold it.
 
-A label needs a raft: it isn't printed when the model's supports have none.
+![The label "Resin Support Project" standing out of the raft, beside the supports](images/label-raft.png)
+
+Select a model, then click **Label** on the ribbon or press <kbd>L</kbd>. The model gets a label with
+its number, and the label card opens:
+
+![The label card open on a tower whose raft carries a two-line label](images/label-card.png)
+
+- **Preset** keeps a size, depth and margin to reuse on other models and in other projects. The
+  first time, click **Create preset** and name it: the other settings show once you have one.
+- **Size** is the height of the capital letters, **Depth** how far they stand out of the raft, and
+  **Margin** the gap between the pillar bases and the letters.
+- **Side** is where the label goes: front, back, left or right. It reads from that side.
+- **Text** can have several lines.
+- **Delete** removes the label.
+
+A new label follows the preset you last used, even after a restart. Changing a preset's size, depth
+or margin changes every label on the plate that follows it; the side and text stay each model's own.
+
+A label needs a raft: it isn't printed when the model's supports have none, and the card says so.
 
 ## Delete and clear
 

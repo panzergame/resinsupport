@@ -97,7 +97,7 @@ it. <kbd>Esc</kbd> stops. Fewer pillars use less resin and leave fewer marks.
 Tall supports sway while the print peels off the film. **Brace** on
 the ribbon, or <kbd>Z</kbd>, joins the selected supports together:
 
-![The Braces card previewing struts between the tall supports](images/support-braces.png)
+![The Braces card previewing struts between the selected supports](images/support-braces.png)
 
 - **Pattern**: zig-zag or crossed struts.
 - **Pairing**: **Chain**, **Nearest neighbours**, or **Every pair in reach**.

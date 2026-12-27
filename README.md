@@ -50,6 +50,14 @@ Not there yet: automatic supports, hollowing, OBJ and 3MF import, and island che
     <td align="center">Place models with a gizmo or typed values</td>
     <td align="center">Check every layer before printing</td>
   </tr>
+  <tr>
+    <td><img alt="The label card, and a two-line label standing out of the tower's raft" src="docs/book/src/images/label-card.png"></td>
+    <td><img alt="The Braces card previewing struts between the selected supports" src="docs/book/src/images/support-braces.png"></td>
+  </tr>
+  <tr>
+    <td align="center">Label prints on their raft</td>
+    <td align="center">Brace tall supports together</td>
+  </tr>
 </table>
 
 ## Download

@@ -99,7 +99,9 @@ all). Then:
 - **Object Settings** sets how high models are lifted off the plate.
 
 Every model is listed on the **Models** card, where you can rename it (<kbd>F2</kbd>), hide it
-(<kbd>H</kbd>), duplicate it (<kbd>Ctrl+D</kbd>) or delete it.
+(<kbd>H</kbd>), duplicate it (<kbd>Ctrl+D</kbd>) or delete it. **Duplicate** on the ribbon adds
+[several copies at once](object-edition.md#several-copies-at-once), and **Label** puts
+[a text on the raft](object-edition.md#label-prints).
 
 ## 4. Support it
 
@@ -154,7 +156,8 @@ Copy the file to your printer's USB stick and print.
 
 <kbd>Ctrl+S</kbd> saves a `.rsup` project with your models, their placement, supports, braces,
 labels and per-model settings. <kbd>Ctrl+O</kbd> opens it again exactly as it was. The previous
-file is kept next to it as a `.bak`.
+file is kept next to it as a `.bak`. After a crash, the next start offers your
+[unsaved work](projects.md#get-unsaved-work-back).
 
 ## Next steps
 

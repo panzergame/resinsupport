@@ -38,3 +38,4 @@ The words this guide and the app use. For the parts of the printer itself, see a
 | **Branch** | An extra tip that shares another support's pillar. |
 | **Brace** | Struts that join neighbouring supports, so they don't sway. |
 | **Raft** | A thin plate under a model's supports that holds them to the build plate. |
+| **Label** | Text standing out of a raft, to tell prints apart. See [Label prints](object-edition.md#label-prints). |

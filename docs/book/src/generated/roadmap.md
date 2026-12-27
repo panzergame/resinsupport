@@ -31,7 +31,7 @@
 ## Supports
 
 - Find overhangs and islands, and support them automatically.
-- Ribbon buttons for lines of tips, braces and resetting a support's path.
+- A button to reset a support's path.
 - Supports that stand on the model instead of the plate.
 - Supports that bend more than once, to reach difficult spots.
 

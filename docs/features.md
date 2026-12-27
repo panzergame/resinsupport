@@ -230,8 +230,8 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 
 ### Label prints on the raft
 **As a** maker, **I want** a model's name or number standing out of its raft, **so that** I can tell calibration prints apart once they're off the plate.
-- L on the Object tab; several lines; on the front, back, left or right, read from that side; the raft widens to hold it.
-- On the card, a Preset section (the preset, size, depth, margin) then an Options section (side, text); Delete removes it; saved in projects and copies.
+- The ribbon's Label, or L on the Object tab; it starts as the model's number; several lines; on the front, back, left or right, read from that side; the raft widens to hold it.
+- On the card, a Preset section (the preset, size, depth, margin) then an Options section (side, text), which show once a preset exists; Delete removes it; saved in projects and copies.
 - Commands: `model.label`, `model.label.delete`
 
 ### Reuse label settings as presets
@@ -245,7 +245,7 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 
 **Not yet**
 - Find overhangs and islands, and support them automatically.
-- Ribbon buttons for lines of tips, braces and resetting a support's path.
+- A button to reset a support's path.
 - Supports that stand on the model instead of the plate.
 - Supports that bend more than once, to reach difficult spots.
 
