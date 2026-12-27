@@ -113,4 +113,10 @@ are left out. Editing a braced support removes its braces.
 
 By default, each model has a raft of its own under its supports' pillar bases. Turn it off with **Add a
 raft** on the **Raft** tab of Support Settings, or set its thickness, margin, how wide a gap to
-fill (**Merge gaps**), the edge's shape and an optional rim. One raft setting serves every preset.
+fill (**Merge gaps**), its edge angle and an optional rim. One raft setting serves every preset.
+
+![The Support Settings card on its Raft tab](images/support-settings-raft.png)
+
+**Edge angle** is measured from vertical. At 0° the raft's side is straight. Above 0° the raft is
+smaller on the plate than at its top, so a scraper gets under it; below 0° it is larger on the plate.
+However large the angle, the raft's foot never shrinks under the pillar bases.
