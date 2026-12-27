@@ -69,7 +69,7 @@ pub fn raft_triangles(feet: &[Vec3], labels: &[(Label, Vec<[f64; 2]>)], p: &Supp
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{PresetId, RaftEdge};
+    use crate::PresetId;
     use resin_geom::Mesh;
 
     fn foot(x: f64, y: f64) -> Vec3 {
@@ -79,7 +79,7 @@ mod tests {
     #[test]
     fn the_raft_joins_near_feet_under_their_bases_and_stays_off_without_one() {
         let mut p = PresetId::Medium.defaults();
-        p.raft.edge = RaftEdge::Straight;
+        p.raft.edge_angle = 0.0;
         // Medium: base 4.2 mm, margin 2, merge 5: the outline is 4.1 mm round each foot.
         let near = raft_triangles(&[foot(0.0, 0.0), foot(10.0, 0.0)], &[], &p);
         let mesh = Mesh::new(near.clone());
@@ -101,7 +101,7 @@ mod tests {
     #[test]
     fn a_label_widens_the_raft_and_its_rim_goes_round_it() {
         let mut p = PresetId::Medium.defaults();
-        p.raft.edge = RaftEdge::Straight;
+        p.raft.edge_angle = 0.0;
         (p.raft.rim_height, p.raft.rim_width) = (1.0, 1.0);
         let feet = [foot(0.0, 0.0), foot(10.0, 3.0)];
         let label = resin_geom::Label { text: "7".into(), side: resin_geom::LabelSide::Front, size: 5.0, depth: 0.5, margin: 1.5, preset: None };

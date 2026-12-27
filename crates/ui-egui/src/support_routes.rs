@@ -755,12 +755,12 @@ mod tests {
     /// Each support is routed by its own preset: editing one reroutes its followers alone,
     /// picking the preset in use reroutes none, and assigning one reroutes the support assigned.
     /// A tip pointing down from the triangle at Z 10 has its head `tip.length` under it: Medium's
-    /// 2 mm, Light's 1.5 mm.
+    /// 2 mm, Light's set to 1.5 mm.
     #[test]
     fn each_support_is_routed_by_its_own_preset() {
         let mut s = Session::new();
         floating(&mut s, "medium", 5.0);
-        s.execute("support.configure", &json!({ "active": "light" })).unwrap();
+        s.execute("support.configure", &json!({ "active": "light", "tip": { "length": 1.5 } })).unwrap();
         floating(&mut s, "light", 15.0);
         let (a, b) = (s.scene.supports()[0].id, s.scene.supports()[1].id);
         let mut cache = RouteCache::default();

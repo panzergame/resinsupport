@@ -526,7 +526,7 @@ fn hostile_params_never_panic() {
         json!({ "ids": [1], "count": u64::MAX }),
         json!({ "ids": [1, 1], "count": 1.5, "rearrange": "yes" }),
         json!({ "count": -1, "rearrange": true }),
-        json!({ "tip": { "length": [], "penetration": {} }, "pillar_base": { "diameter": 0, "height": 1e-300 }, "raft": { "edge_angle": "45", "edge": 3 } }),
+        json!({ "tip": { "length": [], "penetration": {} }, "pillar_base": { "diameter": 0, "height": 1e-300 }, "raft": { "edge_angle": "45" } }),
         json!({ "printer": { "name": 1, "resolution_x": 1e308, "display_x": -1, "mirror_x": "yes" }, "layers": [], "slicing": "aa" }),
         json!({ "printer": { "resolution_x": u64::MAX, "resolution_y": 0.5, "display_y": 1e-300 }, "exposure": { "power": 256, "normal": null } }),
         json!({ "layers": { "height": 1e-300, "bottom_count": u64::MAX, "transition_count": -1 }, "motion": { "lift_speed_slow": 1e308 } }),
@@ -1844,11 +1844,17 @@ fn support_settings_merge_validate_and_round_trip() {
     s.execute("support.configure", &json!({ "active": "light", "raft": { "margin": 3 } })).unwrap();
     assert_eq!((s.support_settings().active, s.support_settings().raft.margin), (PresetId::Light, 3.0));
     assert_eq!(s.support_settings().preset(PresetId::Heavy).raft.margin, 3.0);
-    s.execute("support.configure", &json!({ "raft": { "edge": "undercut", "edge_angle": 60, "rim_height": 1.5, "merge_distance": 8 } })).unwrap();
+    s.execute("support.configure", &json!({ "raft": { "edge_angle": 60, "rim_height": 1.5, "merge_distance": 8 } })).unwrap();
     let raft = s.support_settings().raft;
-    assert_eq!((raft.edge, raft.edge_angle, raft.rim_height, raft.merge_distance), (crate::RaftEdge::Undercut, 60.0, 1.5, 8.0));
-    assert!(raft.slope() < 0.0, "an undercut widens going up");
-    // The 1 mm raft, undercut at 30°, would reach 1 / tan 30° = 1.73 mm in: under a 0.5 mm
+    assert_eq!((raft.edge_angle, raft.rim_height, raft.merge_distance), (60.0, 1.5, 8.0));
+    // 60° from vertical: tan 60° = 1.73 mm in per millimetre down, within the 3 mm margin.
+    assert!((raft.slope() + 3f64.sqrt()).abs() < 1e-12, "an undercut widens going up: {}", raft.slope());
+    // Negative leans the other way, wider on the plate, whatever the margin; 0 is straight.
+    s.execute("support.configure", &json!({ "raft": { "edge_angle": -60 } })).unwrap();
+    assert!((s.support_settings().raft.slope() - 3f64.sqrt()).abs() < 1e-12);
+    s.execute("support.configure", &json!({ "raft": { "edge_angle": 0 } })).unwrap();
+    assert_eq!(s.support_settings().raft.slope(), 0.0);
+    // The 1 mm raft, undercut at 30° from vertical, would reach tan 30° = 0.58 mm in: under a 0.5 mm
     // margin it goes steeper and reaches in 0.5 mm; with none it is a straight wall.
     s.execute("support.configure", &json!({ "raft": { "edge_angle": 30, "margin": 0.5 } })).unwrap();
     let raft = s.support_settings().raft;
@@ -1870,8 +1876,8 @@ fn support_settings_merge_validate_and_round_trip() {
         json!({ "pillar": { "shape": "cube" } }),
         json!({ "tip": { "lenght": 2 } }),
         json!({ "raft": { "enabled": 1 } }),
-        json!({ "raft": { "edge": "round" } }),
-        json!({ "raft": { "edge_angle": 10 } }),
+        json!({ "raft": { "edge_angle": -70 } }),
+        json!({ "raft": { "edge_angle": 70 } }),
         json!({ "raft": "on" }),
         json!({ "preset": "huge" }),
         json!({ "elevation": 5 }),
@@ -1903,7 +1909,7 @@ fn stored_support_settings_fall_back_field_by_field() {
     let stored = json!({
         "active": "heavy",
         "light": { "tip": { "length": 3.0, "contact_diameter": "big", "from_the_future": 1 }, "pillar": { "segments": 1000 } },
-        "medium": { "tip": { "contact_diameter": 0.9 } },
+        "medium": { "tip": { "contact_diameter": 1.3 } },
         "heavy": 7,
         "extra": true,
     });
@@ -1924,7 +1930,7 @@ fn stored_support_settings_fall_back_field_by_field() {
 /// Each support follows the preset in use when it was made, a branch its parent's; editing a
 /// preset resizes its supports alone, and assigning one is an undo step for a whole pillar. A tip
 /// pointing straight down has its head `tip.length` below its contact: Medium's 2 mm, Light's
-/// 1.5 mm.
+/// set to 1.5 mm.
 #[test]
 fn supports_follow_their_own_preset() {
     use crate::{PresetId, Scene};
@@ -1935,7 +1941,7 @@ fn supports_follow_their_own_preset() {
         s.execute("support.add", &p).unwrap()["id"].as_u64().unwrap()
     };
     let a = add(&mut s, 5.0, None);
-    s.execute("support.configure", &json!({ "active": "light" })).unwrap();
+    s.execute("support.configure", &json!({ "active": "light", "tip": { "length": 1.5 } })).unwrap();
     let b = add(&mut s, 20.0, None);
     let c = add(&mut s, 8.0, Some(a));
     let listed = |s: &mut Session| -> Vec<(String, f64)> {
@@ -2027,9 +2033,9 @@ fn settings_stored_with_a_raft_per_preset_take_the_one_in_use() {
     assert_eq!((s.raft.thickness, s.raft.margin, s.raft.merge_distance), (0.6, 1.5, 4.0));
     // Stored since: the one raft, whatever the presets say.
     let (s, problems) = SupportSettings::from_stored(
-        &json!({ "active": "heavy", "heavy": { "raft": { "margin": 4.0 } }, "raft": { "thickness": 2.0, "edge": "round" } }),
+        &json!({ "active": "heavy", "heavy": { "raft": { "margin": 4.0 } }, "raft": { "thickness": 2.0, "edge_angle": "steep" } }),
     );
-    assert_eq!(problems, ["raft.edge"]);
+    assert_eq!(problems, ["raft.edge_angle"]);
     assert_eq!(s.raft, Raft { thickness: 2.0, ..Raft::default() });
     assert_eq!(SupportSettings::from_stored(&json!(null)).0.raft, Raft::default());
 }
@@ -2606,8 +2612,9 @@ fn supports_reach_the_plate_in_the_slice() {
     s.execute("print.slice", &json!({})).unwrap();
     let base_lit = s.job().unwrap().sliced.layers[0].lit;
     // Medium, halfway up the first 0.05 mm layer: the raft's disc 2 mm past the 4.2 mm base and
-    // 0.975 mm wider still at 45°; the base a 12-sided cone already narrowed to 2.05 mm.
-    let (raft, base) = (std::f64::consts::PI * 5.075f64.powi(2), 3.0 * 2.05f64.powi(2));
+    // 0.975 mm in from there, undercut at 45°; the base a 12-sided cone from 2.1 mm to the
+    // pillar's 0.6 mm over 0.8 mm, already narrowed to 2.053 mm.
+    let (raft, base) = (std::f64::consts::PI * 3.125f64.powi(2), 3.0 * 2.053f64.powi(2));
     let ratio = first_lit as f64 / base_lit as f64;
     assert!((ratio / (raft / base) - 1.0).abs() < 0.01, "{first_lit} {base_lit}");
     s.execute("support.configure", &json!({ "raft": { "enabled": true } })).unwrap();
@@ -2885,7 +2892,7 @@ fn a_stale_job_is_refused() {
     reprinted.execute("print.configure", &json!({ "exposure": { "normal": 4 } })).unwrap();
     assert!(!reprinted.adopt_job(job.clone(), unreachable));
     let mut resupported = s.clone();
-    resupported.execute("support.configure", &json!({ "pillar": { "diameter": 1.2 } })).unwrap();
+    resupported.execute("support.configure", &json!({ "pillar": { "diameter": 1.3 } })).unwrap();
     assert!(!resupported.adopt_job(job.clone(), unreachable));
     assert!(moved.job().is_none() && !moved.job_is_current());
     assert!(s.adopt_job(job, unreachable));

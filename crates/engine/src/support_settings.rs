@@ -48,9 +48,9 @@ impl PresetId {
     /// The built-in sizes, on the default raft: what Restore defaults puts back.
     pub fn defaults(self) -> SupportPreset {
         let (contact, penetration, length, upper, pillar, segments, base, base_h) = match self {
-            PresetId::Light => (0.25, 0.1, 1.5, 0.5, 0.7, 8, 3.0, 0.6),
-            PresetId::Medium => (0.35, 0.15, 2.0, 0.7, 1.0, 12, 4.2, 0.8),
-            PresetId::Heavy => (0.5, 0.25, 2.6, 1.0, 1.4, 16, 5.6, 1.0),
+            PresetId::Light => (0.3, 0.3, 2.0, 0.8, 0.8, 8, 3.0, 0.6),
+            PresetId::Medium => (0.4, 0.4, 2.0, 1.2, 1.2, 12, 4.2, 0.8),
+            PresetId::Heavy => (0.6, 0.6, 3.0, 1.5, 1.5, 16, 5.6, 1.0),
         };
         SupportPreset {
             tip: Tip {
@@ -93,28 +93,6 @@ pub enum ContactShape {
 pub enum PillarShape {
     Cylinder,
     Prism,
-}
-
-/// The raft's outer edge.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RaftEdge {
-    Straight,
-    /// Wider at the top than on the plate, so a scraper gets under it.
-    Undercut,
-    /// Narrower at the top.
-    Chamfer,
-}
-
-impl RaftEdge {
-    pub const ALL: [RaftEdge; 3] = [RaftEdge::Straight, RaftEdge::Undercut, RaftEdge::Chamfer];
-    pub fn id(self) -> &'static str {
-        match self {
-            RaftEdge::Straight => "straight",
-            RaftEdge::Undercut => "undercut",
-            RaftEdge::Chamfer => "chamfer",
-        }
-    }
 }
 
 impl ContactShape {
@@ -187,8 +165,9 @@ pub struct Raft {
     /// How far the raft reaches past the bases, at its top.
     pub margin: f64,
     pub merge_distance: f64,
-    pub edge: RaftEdge,
-    /// Degrees of an undercut's or a chamfer's edge from the plate.
+    /// Degrees of the outer edge from vertical: 0 a straight wall, positive an undercut (smaller
+    /// on the plate than at its top, so a scraper gets under it), negative a chamfer (larger on
+    /// the plate).
     pub edge_angle: f64,
     /// A rim round the raft's edge, standing on it, the inside left hollow; 0 for none.
     pub rim_height: f64,
@@ -198,30 +177,17 @@ pub struct Raft {
 
 impl Default for Raft {
     fn default() -> Self {
-        Raft {
-            enabled: true,
-            thickness: 1.0,
-            margin: 2.0,
-            merge_distance: 5.0,
-            edge: RaftEdge::Chamfer,
-            edge_angle: 45.0,
-            rim_height: 0.0,
-            rim_width: 1.0,
-        }
+        Raft { enabled: true, thickness: 1.0, margin: 2.0, merge_distance: 5.0, edge_angle: 45.0, rim_height: 0.0, rim_width: 1.0 }
     }
 }
 
 impl Raft {
-    /// How far the edge moves out per millimetre down: [`resin_geom::RaftProfile::slope`]. An
-    /// undercut reaches in no further than the margin, steeper than its angle if need be: past
-    /// it, the raft's foot would shrink under the bases.
+    /// How far the edge moves out per millimetre down: [`resin_geom::RaftProfile::slope`], the
+    /// angle's sign turned round. An undercut reaches in no further than the margin, steeper than
+    /// its angle if need be: past it, the raft's foot would shrink under the bases.
     pub fn slope(&self) -> f64 {
-        let run = 1.0 / self.edge_angle.to_radians().tan();
-        match self.edge {
-            RaftEdge::Straight => 0.0,
-            RaftEdge::Undercut => -run.min((self.margin / self.thickness).max(0.0)),
-            RaftEdge::Chamfer => run,
-        }
+        let undercut = self.edge_angle.to_radians().tan();
+        -undercut.min((self.margin / self.thickness).max(0.0))
     }
 }
 
@@ -283,7 +249,7 @@ const NUMBERS: &[(&str, &str, f64, f64)] = &[
     ("raft", "thickness", 0.1, 5.0),
     ("raft", "margin", 0.0, 20.0),
     ("raft", "merge_distance", 0.0, 50.0),
-    ("raft", "edge_angle", 30.0, 89.0),
+    ("raft", "edge_angle", -60.0, 60.0),
     ("raft", "rim_height", 0.0, 10.0),
     ("raft", "rim_width", 0.4, 5.0),
 ];
@@ -346,12 +312,6 @@ impl SupportPreset {
                     .ok_or_else(|| bad(&format!("an integer from {} to {}", SEGMENTS.start(), SEGMENTS.end())))?
             }
             ("raft", "enabled") => self.raft.enabled = v.as_bool().ok_or_else(|| bad("true or false"))?,
-            ("raft", "edge") => {
-                self.raft.edge = v
-                    .as_str()
-                    .and_then(|s| RaftEdge::ALL.into_iter().find(|e| e.id() == s))
-                    .ok_or_else(|| bad("\"straight\", \"undercut\" or \"chamfer\""))?
-            }
             _ => {
                 let r = range(group, key).ok_or(FieldError::Unknown)?;
                 let x = v.as_f64().filter(|x| r.contains(x)).ok_or_else(|| bad(&format!("a number from {} to {}", r.start(), r.end())))?;

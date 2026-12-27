@@ -8,7 +8,7 @@
 //! preferences. Assign is an undo step.
 
 use egui::{Painter, Pos2, Rect, Stroke, pos2, vec2};
-use resin_engine::{ContactShape, GROUPS, PillarShape, PresetId, RaftEdge, SEGMENTS, SupportPreset, range};
+use resin_engine::{ContactShape, GROUPS, PillarShape, PresetId, SEGMENTS, SupportPreset, range};
 use serde_json::{Value, json};
 
 use crate::settings_diff::changed_fields;
@@ -194,14 +194,6 @@ fn contact_name(s: ContactShape) -> (&'static str, &'static str) {
     }
 }
 
-fn edge_name(e: RaftEdge) -> (&'static str, &'static str) {
-    match e {
-        RaftEdge::Straight => (e.id(), "supports.raft.edge.straight"),
-        RaftEdge::Undercut => (e.id(), "supports.raft.edge.undercut"),
-        RaftEdge::Chamfer => (e.id(), "supports.raft.edge.chamfer"),
-    }
-}
-
 fn pillar_name(s: PillarShape) -> (&'static str, &'static str) {
     match s {
         PillarShape::Cylinder => (s.id(), "supports.shape.cylinder"),
@@ -299,7 +291,6 @@ fn raft_rows(ui: &mut egui::Ui, t: &Tokens, p: &mut SupportPreset) {
     let shown = *p;
     // Off, the raft's sizes stay in view with the values it gets back when turned on again.
     let on = p.raft.enabled;
-    let sloped = on && p.raft.edge != RaftEdge::Straight;
     let rim = on && p.raft.rim_height > 0.0;
     geometry(ui, t, |ui| {
         let raft = &mut p.raft;
@@ -312,12 +303,11 @@ fn raft_rows(ui: &mut egui::Ui, t: &Tokens, p: &mut SupportPreset) {
                 FigureField { enabled: rim, ..field("supports.raft.rim_width", &mut raft.rim_width, "raft", "rim_width", " mm") },
                 FigureField { enabled: on, ..field("supports.raft.rim_height", &mut raft.rim_height, "raft", "rim_height", " mm") },
                 FigureField { enabled: on, ..field("supports.raft.thickness", &mut raft.thickness, "raft", "thickness", " mm") },
-                FigureField { enabled: sloped, ..field("supports.raft.edge_angle", &mut raft.edge_angle, "raft", "edge_angle", "°") },
+                FigureField { enabled: on, ..field("supports.raft.edge_angle", &mut raft.edge_angle, "raft", "edge_angle", "°") },
                 FigureField { enabled: on, ..field("supports.raft.margin", &mut raft.margin, "raft", "margin", " mm") },
             ],
             |painter, rect, slots| raft_figure(&Fig { p: painter, t, rect, slots }, &shown),
         );
-        shape_row(ui, t, "supports.raft.edge", "raft_edge", &mut raft.edge, &RaftEdge::ALL, edge_name);
     });
     placement(ui, t, |ui| {
         number_row(ui, t, "supports.raft.merge_distance", &mut p.raft.merge_distance, "raft", "merge_distance", " mm");
@@ -428,13 +418,14 @@ fn raft_figure(f: &Fig, p: &SupportPreset) {
     f.hdim(1, (rim_in, rim_out), rim_top - 9.0, Some((rim_top, rim_top)), (rim_out + 13.0, rim_top - 9.0));
     f.vdim(2, right, (rim_top, raft_top), Some((rim_out, edge_top)), (right + 13.0, (rim_top + raft_top) / 2.0));
     f.vdim(3, right, (raft_top, plate), Some((edge_top, foot)), (right + 13.0, (raft_top + plate) / 2.0));
-    // The edge's angle with the plate: a chamfer's opens inwards, an undercut's outwards.
+    // The edge's angle from vertical: a chamfer's opens inwards, an undercut's outwards.
     let radius = 20.0;
     let towards = if edge_top <= foot { -1.0 } else { 1.0 };
-    if r.edge != RaftEdge::Straight {
-        let angle = thick.atan2((foot - edge_top).abs().max(0.01));
+    if r.edge_angle != 0.0 {
+        let angle = (foot - edge_top).abs().atan2(thick);
+        f.p.line_segment([f.at(foot, plate), f.at(foot, plate - radius - 4.0)], f.ink(4));
         let arc: Vec<Pos2> =
-            (0..=8).map(|i| angle * i as f32 / 8.0).map(|a| f.at(foot + towards * radius * a.cos(), plate - radius * a.sin())).collect();
+            (0..=8).map(|i| angle * i as f32 / 8.0).map(|a| f.at(foot + towards * radius * a.sin(), plate - radius * a.cos())).collect();
         f.p.add(egui::Shape::line(arc, f.ink(4)));
     }
     let marker = if towards < 0.0 { foot - radius - 20.0 } else { foot - 20.0 };
@@ -788,9 +779,6 @@ mod tests {
         }
         for s in PillarShape::ALL {
             assert!(i18n::has(pillar_name(s).1));
-        }
-        for e in RaftEdge::ALL {
-            assert!(i18n::has(edge_name(e).1));
         }
     }
 }

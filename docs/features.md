@@ -225,7 +225,7 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 
 ### Stand everything on a raft
 **As a** maker, **I want** a raft under each model's pillar bases, **so that** the print sticks to the plate and comes off in one piece.
-- The bases' outline widened by a margin, with gaps up to a merge distance filled; straight, undercut or chamfered edge; optional rim. Drawn and printed.
+- The bases' outline widened by a margin, with gaps up to a merge distance filled; edge at a signed angle from vertical: undercut (narrower on the plate, the default) above 0°, straight at 0°, chamfered below; optional rim. Drawn and printed.
 - Each model has its own raft, never joined with another model's; where two overlap they print as one. One set of raft settings for every preset; a model whose supports follow several presets gets the raft of its widest base.
 
 ### Label prints on the raft

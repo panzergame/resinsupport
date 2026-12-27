@@ -46,8 +46,7 @@ pub use session::{
 pub use slice_job::{Job, SliceSource};
 pub use support_line::{DEFAULT_LINE_SPACING, DEFAULT_TIPS_PER_PILLAR, LinePoint, MAX_LINE_TIPS, line_points};
 pub use support_settings::{
-    ContactShape, GROUPS, Pillar, PillarBase, PillarShape, PresetId, PresetSizes, Raft, RaftEdge, SEGMENTS, SupportPreset, SupportSettings, Tip,
-    range,
+    ContactShape, GROUPS, Pillar, PillarBase, PillarShape, PresetId, PresetSizes, Raft, SEGMENTS, SupportPreset, SupportSettings, Tip, range,
 };
 pub use support_solids::{Owner, Primitive, SupportTessellator, strut_primitives, support_primitives};
 

@@ -670,7 +670,8 @@ mod tests {
         app.session.camera.pitch = -60f64.to_radians();
         assert!(near(pillar_alpha(&app), 0.25));
         let proj = Proj { cam: app.session.camera, rect: egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0)) };
-        let column = proj.to_screen(Vec3::new(10.0, 10.0, 7.0)).unwrap();
+        // Well under the head at Z 8, whose wide end (0.6 mm) covers what is just below it from here.
+        let column = proj.to_screen(Vec3::new(10.0, 10.0, 5.0)).unwrap();
         let tip = proj.to_screen(Vec3::new(10.0, 10.0, 10.0)).unwrap();
 
         assert!(matches!(pick(&app, &proj, column), Some(Hover::Surface { .. })), "{:?}", pick(&app, &proj, column));
