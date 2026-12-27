@@ -55,7 +55,7 @@ jobs:
           REQUEST_DRAFT: ${{ inputs.draft || false }}
         run: |
           . packaging/env.sh
-          if ! printf '%s' "$VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?$'; then
+          if ! grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?$' <<<"$VERSION"; then
             echo "::error::Cargo.toml must contain a version like 1.2.3 or 1.2.3-rc.1"
             exit 1
           fi
@@ -260,7 +260,7 @@ jobs:
           # Refuse existing tags: a draft must point at this build, never an older tag.
           # matching-refs returns [] for an absent tag and fails on API/auth errors.
           existing_refs="$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[].ref')"
-          if printf '%s\n' "$existing_refs" | grep -Fxq "refs/tags/$tag"; then
+          if grep -Fxq "refs/tags/$tag" <<<"$existing_refs"; then
             echo "::error::Tag $tag already exists. Choose a new version; never move a release tag."
             exit 1
           fi
