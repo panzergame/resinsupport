@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{ids_param, num_param, select_ids, vec3_param};
+use super::{id_list_param, ids_param, num_param, select_ids, vec3_param};
 use crate::route::{free_head, tip_fits};
 use crate::session::MAX_EXTENT;
 use crate::support_line::{DEFAULT_TIPS_PER_PILLAR, MAX_LINE_TIPS, line_points};
@@ -17,7 +17,7 @@ use resin_geom::Vec3;
 const BOUNDS_TOLERANCE: f64 = 0.01;
 
 fn check_known(s: &Session, ids: &[u64]) -> Result<()> {
-    match ids.iter().find(|id| !s.scene.supports().iter().any(|t| t.id == **id)) {
+    match ids.iter().find(|id| s.scene.support(**id).is_none()) {
         Some(id) => Err(EngineError::BadParams(format!("no support {id}"))),
         None => Ok(()),
     }
@@ -72,7 +72,7 @@ pub(crate) fn add_line(s: &mut Session, p: &Value) -> Result<Value> {
             .filter(|n| (1..=MAX_LINE_TIPS).contains(n))
             .ok_or_else(|| EngineError::BadParams(format!("`per_pillar` must be a whole number from 1 to {MAX_LINE_TIPS}")))?,
     };
-    let tip_of = |s: &Session, id: u64| s.scene.supports().iter().find(|t| t.id == id).map(|t| (t.model, (t.tip, t.normal)));
+    let tip_of = |s: &Session, id: u64| s.scene.support(id).map(|t| (t.model, (t.tip, t.normal)));
     let (model, a) = tip_of(s, from).ok_or_else(|| EngineError::BadParams(format!("no support {from}")))?;
     let to = p.get("to").ok_or_else(|| EngineError::BadParams("`to` is required".into()))?;
     let (to_model, b, surface) = match to.as_u64() {
@@ -102,7 +102,7 @@ pub(crate) fn add_line(s: &mut Session, p: &Value) -> Result<Value> {
     let fits = |head: Option<Vec3>, point: Vec3, normal: Vec3, tip: &crate::Tip| head.is_some_and(|h| tip_fits(point, normal, h, tip));
     match s.scene.root_of(from).filter(|r| Some(*r) == to_root) {
         Some(root) => {
-            let pillar = s.scene.supports().iter().find(|t| t.id == root).map(|t| {
+            let pillar = s.scene.support(root).map(|t| {
                 let p = s.support_settings.of(t);
                 (support_head(&s.scene, t, &p), p.tip)
             });
@@ -156,7 +156,7 @@ pub(crate) fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(ids) = &ids {
         check_known(s, ids)?;
     }
-    if let Some(bad) = braces.iter().flatten().find(|id| !s.scene.braces().iter().any(|b| b.id == **id)) {
+    if let Some(bad) = braces.iter().flatten().find(|id| s.scene.brace(**id).is_none()) {
         return Err(EngineError::BadParams(format!("no brace {bad}")));
     }
     let (ids, braces) = match (ids, braces) {
@@ -174,8 +174,8 @@ pub(crate) fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     s.scene.remove_braces(&braces);
     let settings = s.support_settings;
     s.scene.remove_supports(&ids, &settings);
-    let removed: Vec<u64> = before.into_iter().filter(|id| !s.scene.supports().iter().any(|t| t.id == *id)).collect();
-    let removed_braces: Vec<u64> = braces_before.into_iter().filter(|id| !s.scene.braces().iter().any(|b| b.id == *id)).collect();
+    let removed: Vec<u64> = before.into_iter().filter(|id| s.scene.support(*id).is_none()).collect();
+    let removed_braces: Vec<u64> = braces_before.into_iter().filter(|id| s.scene.brace(*id).is_none()).collect();
     Ok(json!({ "removed": removed, "removed_braces": removed_braces }))
 }
 
@@ -210,7 +210,7 @@ fn brace_roots(s: &Session, p: &Value) -> Result<BTreeSet<u64>> {
             check_known(s, &ids)?;
             ids
         }
-        None => s.scene.selected.iter().copied().chain(s.scene.selected_parts.iter().map(|(id, _)| *id)).collect(),
+        None => s.scene.selected_supports().into_iter().collect(),
     };
     Ok(ids.into_iter().filter_map(|id| s.scene.root_of(id)).collect())
 }
@@ -310,7 +310,7 @@ pub(crate) fn list(s: &mut Session, _: &Value) -> Result<Value> {
     let mut routes: BTreeMap<u64, (Route, PresetId)> = BTreeMap::new();
     for b in s.scene.braces() {
         for id in [b.a, b.b] {
-            if let (None, Some(t)) = (routes.get(&id), s.scene.supports().iter().find(|t| t.id == id)) {
+            if let (None, Some(t)) = (routes.get(&id), s.scene.support(id)) {
                 routes.insert(id, (route(&s.scene, t, &settings.of(t)), t.preset));
             }
         }
@@ -359,7 +359,7 @@ pub(crate) fn place_joints(s: &mut Session, p: &Value) -> Result<Value> {
         let list = match corners.entry(id) {
             std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::btree_map::Entry::Vacant(e) => {
-                let t = s.scene.supports().iter().find(|t| t.id == id).ok_or_else(|| EngineError::BadParams(format!("no support {id}")))?;
+                let t = s.scene.support(id).ok_or_else(|| EngineError::BadParams(format!("no support {id}")))?;
                 e.insert(match &t.corners {
                     Some(c) => c.clone(),
                     // The route as worked out; with no way down, the head alone, which the user
@@ -388,7 +388,7 @@ pub(crate) fn assign_preset(s: &mut Session, p: &Value) -> Result<Value> {
     let preset = preset_param(p, "preset")?.unwrap_or(s.support_settings.active);
     let ids: Vec<u64> = match ids_param(p, "support")? {
         Some(ids) => ids,
-        None => s.scene.selected.iter().copied().chain(s.scene.selected_parts.iter().map(|(id, _)| *id)).collect(),
+        None => s.scene.selected_supports().into_iter().collect(),
     };
     let changed = s.scene.assign_preset(&ids, preset)?;
     Ok(json!({ "changed": changed, "preset": preset.id() }))
@@ -398,17 +398,7 @@ pub(crate) fn assign_preset(s: &mut Session, p: &Value) -> Result<Value> {
 pub(crate) fn reset_route(s: &mut Session, p: &Value) -> Result<Value> {
     let ids = match ids_param(p, "support")? {
         Some(ids) => ids,
-        None => {
-            let scene = &s.scene;
-            scene
-                .selected
-                .iter()
-                .copied()
-                .chain(scene.selected_parts.iter().map(|(id, _)| *id))
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .collect()
-        }
+        None => s.scene.selected_supports().into_iter().collect(),
     };
     s.scene.set_corners(ids.iter().map(|id| (*id, None)).collect())?;
     Ok(json!({ "reset": ids }))
@@ -424,7 +414,7 @@ pub(crate) fn select(s: &mut Session, p: &Value) -> Result<Value> {
     let (ids, parts, braces) = (ids.unwrap_or_default(), parts.unwrap_or_default(), braces.unwrap_or_default());
     check_known(s, &ids)?;
     check_known(s, &parts.iter().map(|(id, _)| *id).collect::<Vec<_>>())?;
-    if let Some(bad) = braces.iter().find(|id| !s.scene.braces().iter().any(|b| b.id == **id)) {
+    if let Some(bad) = braces.iter().find(|id| s.scene.brace(**id).is_none()) {
         return Err(EngineError::BadParams(format!("no brace {bad}")));
     }
     // A hidden model's supports are out of sight: never selected.
@@ -445,12 +435,7 @@ pub(crate) fn select(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// The optional `braces`: brace ids.
 fn braces_param(p: &Value) -> Result<Option<Vec<u64>>> {
-    let bad = || EngineError::BadParams("`braces` must be an array of brace ids".into());
-    match p.get("braces") {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Array(a)) => a.iter().map(|v| v.as_u64().ok_or_else(bad)).collect::<Result<_>>().map(Some),
-        Some(_) => Err(bad()),
-    }
+    id_list_param(p, "braces", "brace")
 }
 
 /// The optional `parts`: `[{ support, joint: i } | { support, segment: i }]`. The numbers are not

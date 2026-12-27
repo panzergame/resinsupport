@@ -20,6 +20,7 @@ use resin_engine::slice::{ANTI_ALIASING, CtbFormat, Field, FileFormat, GROUPS, M
 use resin_engine::{PresetKind, PrintConfig, PrinterPresetKind};
 use serde_json::{Value, json};
 
+use crate::settings_diff::changed_fields;
 use crate::theme::Tokens;
 use crate::theme::metrics::*;
 use crate::ui_kit::Tip as _;
@@ -104,7 +105,6 @@ impl PresetKindRow {
         }
     }
 
-    /// The row for `c`'s presets of this kind; what the user did with it.
     /// The names of the kind's bundled presets: the printers ResinSupport comes with.
     fn bundled(&self) -> &'static [String] {
         static PRINTERS: OnceLock<Vec<String>> = OnceLock::new();
@@ -114,6 +114,7 @@ impl PresetKindRow {
         }
     }
 
+    /// The row for `c`'s presets of this kind; what the user did with it.
     fn show(&self, ui: &mut egui::Ui, t: &Tokens, names: &[String], followed: Option<&str>, rows: &mut ui_kit::PresetRows) -> Option<PresetAction> {
         let row = PresetRow {
             row: self.row,
@@ -194,7 +195,7 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
     let peeled = app.session.job().and_then(|j| peeled_range(&j.sliced));
     let mut preset_rows = std::mem::take(&mut app.preset_rows);
     let mut preset = None;
-    let libraries = app.session.presets().clone();
+    let libraries = app.session.presets();
     let card = Card {
         id: egui::Id::unique(CARD_ID),
         title: i18n::tr("printing.title"),
@@ -212,7 +213,7 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
             BOTTOM | REGULAR | SLICING => &SLICING_PRESETS,
             _ => &RESIN_PRESETS,
         };
-        let (names, followed) = kind.names(&libraries, &before);
+        let (names, followed) = kind.names(libraries, &before);
         preset = kind.show(ui, &t, &names, followed, &mut preset_rows).map(|a| (kind, a));
         if names.is_empty() && kind.bundled().is_empty() {
             return;
@@ -274,17 +275,7 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
 
 /// `print.configure`'s parameters for what differs from `before` to `after`.
 fn changes(before: &PrintConfig, after: &PrintConfig) -> Option<Value> {
-    let (Ok(a), Ok(b)) = (serde_json::to_value(before), serde_json::to_value(after)) else { return None };
-    let mut out = serde_json::Map::new();
-    for group in GROUPS {
-        let (Some(ga), Some(gb)) = (a.get(group).and_then(Value::as_object), b.get(group).and_then(Value::as_object)) else { continue };
-        let changed: serde_json::Map<String, Value> =
-            gb.iter().filter(|(k, v)| ga.get(*k) != Some(*v)).map(|(k, v)| (k.clone(), v.clone())).collect();
-        if !changed.is_empty() {
-            out.insert(group.into(), Value::Object(changed));
-        }
-    }
-    (!out.is_empty()).then_some(Value::Object(out))
+    changed_fields(before, after, &GROUPS)
 }
 
 /// A number field: which setting, how it shows and drags.
@@ -410,12 +401,12 @@ impl Pair {
     fn row(&self, ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig, dynamic: bool) {
         ui_kit::row(ui, t, i18n::tr(self.label), |ui| {
             if !dynamic {
-                let width = column_width(ui, 2);
+                let width = ui_kit::column_width(ui, 2);
                 self.phase(ui, width, c, self.slow, self.slow_max);
                 self.phase(ui, width, c, self.fast, None);
                 return;
             }
-            let width = column_width(ui, 3);
+            let width = ui_kit::column_width(ui, 3);
             match self.small {
                 Some(key) => {
                     self.phase(ui, width, c, Phase::Setting(key), None);
@@ -436,7 +427,7 @@ impl Pair {
             Phase::Derived(get) => {
                 let mut v = get(&c.settings.motion);
                 let only = v..=v;
-                help(cell(ui, width, |ui| {
+                help(ui_kit::cell(ui, width, |ui| {
                     ui.add_enabled_ui(false, |ui| ui_kit::number_field(ui, &mut v, only, 0.0, self.suffix, self.decimals)).inner
                 }));
             }
@@ -444,23 +435,13 @@ impl Pair {
                 let Some(f) = field("motion", key) else { return };
                 let Some(mut v) = f.get(&c.printer, &c.settings) else { return };
                 let max = max.map_or(f.max, |m| m(&c.settings.motion).clamp(f.min, f.max));
-                if help(cell(ui, width, |ui| ui_kit::number_field(ui, &mut v, f.min..=max, self.speed, self.suffix, self.decimals))).changed() {
+                if help(ui_kit::cell(ui, width, |ui| ui_kit::number_field(ui, &mut v, f.min..=max, self.speed, self.suffix, self.decimals))).changed()
+                {
                     f.set(&mut c.printer, &mut c.settings, v);
                 }
             }
         }
     }
-}
-
-/// One of `n` equal columns of a row's control column.
-fn column_width(ui: &egui::Ui, n: u8) -> f32 {
-    let n = f32::from(n.max(1));
-    ((ui.available_width() - ui.spacing().item_spacing.x * (n - 1.0)) / n).max(0.0)
-}
-
-/// `add`'s control in a phase's share of the row.
-fn cell(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui) -> egui::Response) -> egui::Response {
-    ui.allocate_ui_with_layout(vec2(width, CONTROL_HEIGHT), egui::Layout::left_to_right(egui::Align::Center), add).inner
 }
 
 fn regular_retract_fast(m: &Motion) -> f64 {
@@ -519,7 +500,7 @@ const DYNAMIC_PHASES: [&str; 3] = ["printing.motion.slow_small", "printing.motio
 fn pairs(ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig, pairs: &[Pair], dynamic: bool) {
     let heading: &[&str] = if dynamic { &DYNAMIC_PHASES } else { &PHASES };
     ui_kit::row(ui, t, "", |ui| {
-        let width = column_width(ui, heading.len() as u8);
+        let width = ui_kit::column_width(ui, heading.len() as u8);
         for id in heading {
             let text = egui::RichText::new(i18n::tr(id)).size(FONT_CAPTION).color(t.form_dim);
             ui.add_sized([width, CONTROL_HEIGHT], egui::Label::new(text));
@@ -539,14 +520,14 @@ const PEELED_AREAS: [&str; 2] = ["lift_area_small", "lift_area_large"];
 /// [`PEELED_AREAS`] under the slow columns: the small one at most the large.
 fn peeled_area_row(ui: &mut egui::Ui, t: &Tokens, c: &mut PrintConfig) {
     ui_kit::row(ui, t, i18n::tr("printing.motion.peeled_area"), |ui| {
-        let width = column_width(ui, 3);
+        let width = ui_kit::column_width(ui, 3);
         let m = c.settings.motion;
         let [small, large] = PEELED_AREAS;
         for (key, low, high) in [(small, f64::MIN, m.lift_area_large), (large, m.lift_area_small, f64::MAX)] {
             let Some(f) = field("motion", key) else { continue };
             let Some(mut v) = f.get(&c.printer, &c.settings) else { continue };
             let range = low.max(f.min)..=high.min(f.max);
-            let response = cell(ui, width, |ui| ui_kit::number_field(ui, &mut v, range, 2.0, " mm²", 0));
+            let response = ui_kit::cell(ui, width, |ui| ui_kit::number_field(ui, &mut v, range, 2.0, " mm²", 0));
             if response.tip_always(i18n::tr("printing.motion.peeled_area.help")).changed() {
                 f.set(&mut c.printer, &mut c.settings, v);
             }

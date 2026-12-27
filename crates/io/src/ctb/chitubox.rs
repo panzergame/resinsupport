@@ -30,9 +30,9 @@ use std::collections::HashMap;
 use resin_slice::{Cancel, CtbFormat, PrintSettings, Progress, Run, SlicedJob};
 
 use super::{
-    CtbFile, CtbLayer, CtbOptions, HEADER_SIZE, Header, LAYER_DEF_SIZE, LayerDef, MAGIC, MAX_LAYERS, MAX_NAME_BYTES, MAX_RESOLUTION, PAGE,
-    PRINT_PARAMS_SIZE, Phases, PrintParams, Reader, SLICER_INFO_SIZE, SOFTWARE_VERSION, SlicerInfo, aa_flag, aa_level, cost, crypt, decode_layer,
-    encode_layer, encode_preview, large_and_small, put_f32, put_u32, read_preview, section, v2_lift_speed, v2_retract_speed, write_preview,
+    CtbFile, CtbLayer, CtbOptions, HEADER_SIZE, Header, LAYER_DEF_SIZE, LayerDef, MAGIC, PAGE, PRINT_PARAMS_SIZE, Phases, PrintParams, Reader,
+    SLICER_INFO_SIZE, SOFTWARE_VERSION, SlicerInfo, aa_flag, aa_level, check_size, crypt, decode_layer, encode_layer, encode_preview,
+    large_and_small, put_f32, put_u32, read_preview, read_slicer, section, v2_lift_speed, v2_retract_speed, write_preview,
 };
 use crate::IoError;
 
@@ -230,11 +230,6 @@ fn per_layer(job: &SlicedJob, v4: bool) -> bool {
     })
 }
 
-/// The light power of layer `i`: the bottom layers' for them, the regular one for the others.
-fn light_pwm(s: &PrintSettings, i: u32) -> f32 {
-    f32::from(if i < s.layers.bottom_count { s.exposure.bottom_power } else { s.exposure.power })
-}
-
 fn offset(v: usize) -> Result<u32, IoError> {
     u32::try_from(v).map_err(|_| IoError::TooLarge("the previews, settings and layer table pass 4 GiB".into()))
 }
@@ -278,7 +273,7 @@ pub(crate) fn write_plain(
     let small_at = out.len();
     write_preview(&mut out, small_preview, &small);
     let params_at = out.len();
-    let volume = job.stats.volume_ml;
+    let one_phase = PrintParams::one_phase(job);
     let params = if v4 {
         PrintParams {
             bottom_lift_height: bottom_phases.lift_height,
@@ -286,29 +281,14 @@ pub(crate) fn write_plain(
             lift_height: phases.lift_height,
             lift_speed: phases.lift_speed,
             retract_speed: phases.retract_speed,
-            ..PrintParams::default()
+            bottom_light_off_delay: 0.0,
+            light_off_delay: 0.0,
+            ..one_phase
         }
     } else {
-        PrintParams {
-            bottom_lift_height: bottom.lift_distance() as f32,
-            bottom_lift_speed: v2_lift_speed(&bottom) as f32,
-            lift_height: regular.lift_distance() as f32,
-            lift_speed: v2_lift_speed(&regular) as f32,
-            retract_speed: v2_retract_speed(&regular) as f32,
-            ..PrintParams::default()
-        }
+        one_phase
     };
-    PrintParams {
-        volume_ml: volume as f32,
-        weight_g: (volume * s.estimates.resin_density) as f32,
-        cost: cost(job) as f32,
-        bottom_light_off_delay: light_off(e.bottom_light_off),
-        light_off_delay: light_off(e.light_off),
-        bottom_layer_count: s.layers.bottom_count,
-        marker: 0,
-        ..params
-    }
-    .write(&mut out);
+    params.write(&mut out);
 
     let slicer_at = out.len();
     let name_at = slicer_at + SLICER_INFO_SIZE;
@@ -372,30 +352,15 @@ pub(crate) fn write_plain(
     let header = Header {
         magic,
         version,
-        bed: [p.display_x as f32, p.display_y as f32, p.build_height as f32],
-        total_height: job.layers.last().map_or(0.0, |l| l.z),
-        layer_height: s.layers.height as f32,
-        exposure: e.normal as f32,
-        bottom_exposure: e.bottom as f32,
         light_off_delay: light_off(e.light_off),
-        bottom_layers: s.layers.bottom_count,
-        resolution_x: p.resolution_x,
-        resolution_y: p.resolution_y,
         large_preview_offset: offset(large_at)?,
         layer_table_offset: offset(table_at)?,
-        layer_count: count,
         small_preview_offset: offset(small_at)?,
-        print_time: job.stats.print_time_s.ceil() as u32,
-        // The rasterizer has already mirrored the image; this tells the printer it was.
-        projector_type: u32::from(p.mirror_x),
         print_params_offset: offset(params_at)?,
-        print_params_size: PRINT_PARAMS_SIZE as u32,
-        aa_level: 1,
-        light_pwm: e.power.into(),
-        bottom_light_pwm: e.bottom_power.into(),
         encryption_key: opts.encryption_key,
         slicer_info_offset: offset(slicer_at)?,
         slicer_info_size: SLICER_INFO_SIZE as u32,
+        ..Header::of(job, count)
     };
     let mut bytes = Vec::with_capacity(HEADER_SIZE);
     header.write(&mut bytes);
@@ -429,7 +394,7 @@ pub(crate) fn write_plain(
             rest_before_lift: 0.0,
             rest_after_lift: 0.0,
             rest_after_retract: if v4 { layer.light_off } else { 0.0 },
-            light_pwm: light_pwm(s, i),
+            light_pwm: f32::from(s.light_power(i)),
         };
         let mut entry = Vec::with_capacity(LAYER_DEF_EX_SIZE);
         ex.write(&mut entry);
@@ -449,7 +414,7 @@ pub(crate) fn write_plain(
 pub(super) fn read_plain(bytes: &[u8], header: Header) -> Result<CtbFile, IoError> {
     let version = header.version;
     let v4 = version >= 4;
-    let (rx, ry) = check_header(&header)?;
+    let (rx, ry) = header.check()?;
     let count = header.layer_count as usize;
     let params = PrintParams::read(&mut Reader::at(bytes, header.print_params_offset.into(), PRINT_PARAMS_SIZE)?)?;
     let (slicer, machine_name) = read_slicer(bytes, &header)?;
@@ -529,42 +494,11 @@ pub(super) fn read_plain(bytes: &[u8], header: Header) -> Result<CtbFile, IoErro
         phases,
         bottom_rest_after_retract: bottom_rest,
         rest_after_retract: rest,
-        machine_name,
+        machine_name: machine_name.trim_end_matches('\0').to_owned(),
         large_preview,
         small_preview,
         layers,
     })
-}
-
-/// The resolution, once the header's sizes and counts are known to be in range.
-fn check_header(header: &Header) -> Result<(u32, u32), IoError> {
-    let (rx, ry) = (header.resolution_x, header.resolution_y);
-    if !(1..=MAX_RESOLUTION).contains(&rx) || !(1..=MAX_RESOLUTION).contains(&ry) {
-        return Err(IoError::Format(format!("bad screen resolution {rx} × {ry}")));
-    }
-    if header.layer_count > MAX_LAYERS {
-        return Err(IoError::TooLarge(format!("{} layers", header.layer_count)));
-    }
-    if (header.print_params_size as usize) < PRINT_PARAMS_SIZE {
-        return Err(IoError::Format("the print parameters are too short".into()));
-    }
-    Ok((rx, ry))
-}
-
-/// The slicer info and the machine name; none at offset 0.
-fn read_slicer(bytes: &[u8], header: &Header) -> Result<(SlicerInfo, String), IoError> {
-    if header.slicer_info_offset == 0 {
-        return Ok((SlicerInfo::default(), String::new()));
-    }
-    if (header.slicer_info_size as usize) < SLICER_INFO_SIZE {
-        return Err(IoError::Format("the slicer info is too short".into()));
-    }
-    let slicer = SlicerInfo::read(&mut Reader::at(bytes, header.slicer_info_offset.into(), SLICER_INFO_SIZE)?)?;
-    if slicer.machine_name_size > MAX_NAME_BYTES {
-        return Err(IoError::TooLarge("the machine name".into()));
-    }
-    let name = section(bytes, slicer.machine_name_offset.into(), slicer.machine_name_size.into())?;
-    Ok((slicer, String::from_utf8_lossy(name).trim_end_matches('\0').to_owned()))
 }
 
 /// The planes an `aa`-level file splits a layer into, and the grey from which a pixel is on in
@@ -675,7 +609,7 @@ fn planes_to_runs(planes: &[&[(u64, bool)]], aa: u32, pixels: u64) -> Vec<Run> {
 /// `job` as a CBDDLP file (the Anycubic Photon's `.photon`), version 2: no slicer info, no cipher,
 /// a layer table per anti-aliasing plane, and layers whose planes are alike sharing their data.
 pub(crate) fn write_cbddlp(job: &SlicedJob, previews: &super::Previews, progress: &Progress, cancel: &Cancel) -> Result<Vec<u8>, IoError> {
-    let (p, s, e, m) = (&job.profile, &job.settings, &job.settings.exposure, &job.settings.motion);
+    let (p, s) = (&job.profile, &job.settings);
     let count = u32::try_from(job.layers.len()).map_err(|_| IoError::TooLarge("too many layers".into()))?;
     if count == 0 {
         return Err(IoError::Format("the job has no layers".into()));
@@ -693,52 +627,19 @@ pub(crate) fn write_cbddlp(job: &SlicedJob, previews: &super::Previews, progress
     let small_at = out.len();
     write_preview(&mut out, small_preview, &small);
     let params_at = out.len();
-    let (bottom, regular) = (m.bottom(), m.regular());
-    let volume = job.stats.volume_ml;
-    PrintParams {
-        bottom_lift_height: bottom.lift_distance() as f32,
-        bottom_lift_speed: v2_lift_speed(&bottom) as f32,
-        lift_height: regular.lift_distance() as f32,
-        lift_speed: v2_lift_speed(&regular) as f32,
-        retract_speed: v2_retract_speed(&regular) as f32,
-        volume_ml: volume as f32,
-        weight_g: (volume * s.estimates.resin_density) as f32,
-        cost: cost(job) as f32,
-        bottom_light_off_delay: e.bottom_light_off as f32,
-        light_off_delay: e.light_off as f32,
-        bottom_layer_count: s.layers.bottom_count,
-        marker: 0,
-    }
-    .write(&mut out);
+    PrintParams::one_phase(job).write(&mut out);
     let table_at = out.len();
     let entries = job.layers.len() * thresholds.len();
     out.resize(table_at + LAYER_DEF_SIZE * entries, 0);
     let header = Header {
         magic: MAGIC_CBDDLP,
         version: CBDDLP_VERSION,
-        bed: [p.display_x as f32, p.display_y as f32, p.build_height as f32],
-        total_height: job.layers.last().map_or(0.0, |l| l.z),
-        layer_height: s.layers.height as f32,
-        exposure: e.normal as f32,
-        bottom_exposure: e.bottom as f32,
-        light_off_delay: e.light_off as f32,
-        bottom_layers: s.layers.bottom_count,
-        resolution_x: p.resolution_x,
-        resolution_y: p.resolution_y,
         large_preview_offset: offset(large_at)?,
         layer_table_offset: offset(table_at)?,
-        layer_count: count,
         small_preview_offset: offset(small_at)?,
-        print_time: job.stats.print_time_s.ceil() as u32,
-        projector_type: u32::from(p.mirror_x),
         print_params_offset: offset(params_at)?,
-        print_params_size: PRINT_PARAMS_SIZE as u32,
         aa_level: thresholds.len() as u32,
-        light_pwm: e.power.into(),
-        bottom_light_pwm: e.bottom_power.into(),
-        encryption_key: 0,
-        slicer_info_offset: 0,
-        slicer_info_size: 0,
+        ..Header::of(job, count)
     };
     let mut bytes = Vec::with_capacity(HEADER_SIZE);
     header.write(&mut bytes);
@@ -807,12 +708,7 @@ pub(super) fn read_cbddlp(bytes: &[u8], header: Header) -> Result<CtbFile, IoErr
         return Err(IoError::Format(format!("{aa} anti-aliasing planes")));
     }
     let (rx, ry) = (header.resolution_x, header.resolution_y);
-    if !(1..=MAX_RESOLUTION).contains(&rx) || !(1..=MAX_RESOLUTION).contains(&ry) {
-        return Err(IoError::Format(format!("bad screen resolution {rx} × {ry}")));
-    }
-    if header.layer_count > MAX_LAYERS {
-        return Err(IoError::TooLarge(format!("{} layers", header.layer_count)));
-    }
+    check_size(rx, ry, header.layer_count)?;
     let params = if header.print_params_offset == 0 {
         PrintParams::default()
     } else {

@@ -46,8 +46,7 @@ impl DuplicateSettings {
 
 /// Open the card, in Object edition with a model selected.
 pub fn open(app: &mut ResinApp) {
-    if app.mode != EditMode::Object {
-        app.status = Some((i18n::format("tool.needs_object_edition", &[("tool", &i18n::tr("tool.duplicate"))]), true));
+    if !app.in_edition(EditMode::Object, "tool.duplicate") {
         return;
     }
     if app.session.scene.selected_models.is_empty() {

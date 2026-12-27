@@ -11,6 +11,7 @@ use egui::{Painter, Pos2, Rect, Stroke, pos2, vec2};
 use resin_engine::{ContactShape, GROUPS, PillarShape, PresetId, RaftEdge, SEGMENTS, SupportPreset, range};
 use serde_json::{Value, json};
 
+use crate::settings_diff::changed_fields;
 use crate::theme::Tokens;
 use crate::theme::metrics::*;
 use crate::ui_kit::Tip as _;
@@ -137,28 +138,17 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
     }
 }
 
-/// `support.configure`'s parameters for what differs from `before` to `after`.
 /// How many supports Assign would make follow `preset`: the selected ones and those with selected
 /// parts, with every support sharing their pillars, that follow another.
 fn assignable(app: &ResinApp, preset: PresetId) -> usize {
     let scene = &app.session.scene;
-    let roots: std::collections::BTreeSet<u64> =
-        scene.selected.iter().chain(scene.selected_parts.iter().map(|(id, _)| id)).filter_map(|id| scene.root_of(*id)).collect();
+    let roots = scene.selected_roots();
     scene.supports().iter().filter(|s| roots.contains(&s.parent.unwrap_or(s.id)) && s.preset != preset).count()
 }
 
+/// `support.configure`'s parameters for what differs from `before` to `after`.
 fn changes(before: &SupportPreset, after: &SupportPreset) -> Option<Value> {
-    let (Ok(a), Ok(b)) = (serde_json::to_value(before), serde_json::to_value(after)) else { return None };
-    let mut out = serde_json::Map::new();
-    for group in GROUPS {
-        let (Some(ga), Some(gb)) = (a.get(group).and_then(Value::as_object), b.get(group).and_then(Value::as_object)) else { continue };
-        let changed: serde_json::Map<String, Value> =
-            gb.iter().filter(|(k, v)| ga.get(*k) != Some(*v)).map(|(k, v)| (k.clone(), v.clone())).collect();
-        if !changed.is_empty() {
-            out.insert(group.into(), Value::Object(changed));
-        }
-    }
-    (!out.is_empty()).then_some(Value::Object(out))
+    changed_fields(before, after, &GROUPS)
 }
 
 fn field<'a>(label: &'static str, value: &'a mut f64, group: &str, key: &str, suffix: &'a str) -> FigureField<'a> {

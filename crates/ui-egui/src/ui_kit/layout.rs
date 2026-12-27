@@ -51,6 +51,17 @@ pub fn scope<R>(ui: &mut Ui, t: &Tokens, add: impl FnOnce(&mut Ui) -> R) -> R {
     .inner
 }
 
+/// One of `n` equal columns of a row's control column.
+pub fn column_width(ui: &Ui, n: u8) -> f32 {
+    let n = f32::from(n.max(1));
+    ((ui.available_width() - ui.spacing().item_spacing.x * (n - 1.0)) / n).max(0.0)
+}
+
+/// `add`'s control in a column `width` wide of a row.
+pub fn cell(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui) -> Response) -> Response {
+    ui.allocate_ui_with_layout(vec2(width, CONTROL_HEIGHT), egui::Layout::left_to_right(egui::Align::Center), add).inner
+}
+
 /// A label's width in the row label's font.
 fn label_width(ui: &Ui, text: &str) -> f32 {
     ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(FONT_LABEL), egui::Color32::WHITE).size().x.ceil()

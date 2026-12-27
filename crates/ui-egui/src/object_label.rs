@@ -48,8 +48,7 @@ pub(crate) fn titled(m: &Model) -> String {
 
 /// Open the card on the one selected model, giving it a label first if it has none.
 pub fn open(app: &mut ResinApp) {
-    if app.mode != EditMode::Object {
-        app.status = Some((i18n::format("tool.needs_object_edition", &[("tool", &i18n::tr("tool.label"))]), true));
+    if !app.in_edition(EditMode::Object, "tool.label") {
         return;
     }
     let Some((id, _)) = object_slicing::target(app) else {

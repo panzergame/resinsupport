@@ -298,12 +298,6 @@ pub fn write_ctb_with(job: &SlicedJob, previews: &Previews, opts: &CtbOptions, p
     }
 }
 
-/// What the resin costs, from the bottle's price; 0 without one.
-fn cost(job: &SlicedJob) -> f64 {
-    let x = &job.settings.estimates;
-    if x.bottle_volume > 0.0 { job.stats.volume_ml / x.bottle_volume * x.bottle_cost } else { 0.0 }
-}
-
 /// The anti-aliasing level a file says. The greys carry the anti-aliasing; the level only tells
 /// readers there is some. Exact coverage has no sub-sample count, so it says 8 as UVtools does for
 /// PrusaSlicer's greys (`UVtools.Core/FileFormats/SL1File.cs` at `5fdcc53`, `AntiAliasing`), and a
@@ -323,7 +317,7 @@ fn aa_flag(aa_level: u32) -> u8 {
 }
 
 fn write_v2(job: &SlicedJob, previews: &Previews, opts: &CtbOptions, progress: &Progress, cancel: &Cancel) -> Result<Vec<u8>, IoError> {
-    let (p, s, e, m) = (&job.profile, &job.settings, &job.settings.exposure, &job.settings.motion);
+    let (p, s) = (&job.profile, &job.settings);
     let count = u32::try_from(job.layers.len()).map_err(|_| IoError::TooLarge("too many layers".into()))?;
     if count == 0 {
         return Err(IoError::Format("the job has no layers".into()));
@@ -345,50 +339,19 @@ fn write_v2(job: &SlicedJob, previews: &Previews, opts: &CtbOptions, progress: &
     let below_4g = |v: u64| u32::try_from(v).map_err(|_| IoError::TooLarge("the previews, settings and layer table pass 4 GiB".into()));
     below_4g(data_at)?;
 
-    let volume = job.stats.volume_ml;
     let header = Header {
         magic: MAGIC,
         version: VERSION,
-        bed: [p.display_x as f32, p.display_y as f32, p.build_height as f32],
-        total_height: job.layers.last().map_or(0.0, |l| l.z),
-        layer_height: s.layers.height as f32,
-        exposure: e.normal as f32,
-        bottom_exposure: e.bottom as f32,
-        light_off_delay: e.light_off as f32,
-        bottom_layers: s.layers.bottom_count,
-        resolution_x: p.resolution_x,
-        resolution_y: p.resolution_y,
         large_preview_offset: below_4g(large_at)?,
         layer_table_offset: below_4g(table_at)?,
-        layer_count: count,
         small_preview_offset: below_4g(small_at)?,
-        print_time: job.stats.print_time_s.ceil() as u32,
-        // The rasterizer has already mirrored the image; this tells the printer it was.
-        projector_type: u32::from(p.mirror_x),
         print_params_offset: below_4g(params_at)?,
-        print_params_size: PRINT_PARAMS_SIZE as u32,
-        aa_level: 1,
-        light_pwm: e.power.into(),
-        bottom_light_pwm: e.bottom_power.into(),
         encryption_key: opts.encryption_key,
         slicer_info_offset: below_4g(slicer_at)?,
         slicer_info_size: SLICER_INFO_SIZE as u32,
+        ..Header::of(job, count)
     };
-    let (bottom, regular) = (m.bottom(), m.regular());
-    let params = PrintParams {
-        bottom_lift_height: bottom.lift_distance() as f32,
-        bottom_lift_speed: v2_lift_speed(&bottom) as f32,
-        lift_height: regular.lift_distance() as f32,
-        lift_speed: v2_lift_speed(&regular) as f32,
-        retract_speed: v2_retract_speed(&regular) as f32,
-        volume_ml: volume as f32,
-        weight_g: (volume * s.estimates.resin_density) as f32,
-        cost: cost(job) as f32,
-        bottom_light_off_delay: e.bottom_light_off as f32,
-        light_off_delay: e.light_off as f32,
-        bottom_layer_count: s.layers.bottom_count,
-        marker: V2_MARKER,
-    };
+    let params = PrintParams { marker: V2_MARKER, ..PrintParams::one_phase(job) };
     let aa_level = aa_level(s);
     let slicer = SlicerInfo {
         machine_name_offset: below_4g(name_at)?,
@@ -443,6 +406,33 @@ fn write_v2(job: &SlicedJob, previews: &Previews, opts: &CtbOptions, progress: &
     Ok(out)
 }
 
+/// A file's screen and layer count are in range: every reader's first check.
+fn check_size(rx: u32, ry: u32, layer_count: u32) -> Result<(), IoError> {
+    if !(1..=MAX_RESOLUTION).contains(&rx) || !(1..=MAX_RESOLUTION).contains(&ry) {
+        return Err(IoError::Format(format!("bad screen resolution {rx} × {ry}")));
+    }
+    if layer_count > MAX_LAYERS {
+        return Err(IoError::TooLarge(format!("{layer_count} layers")));
+    }
+    Ok(())
+}
+
+/// The slicer info and the machine name as stored; none at offset 0.
+fn read_slicer(bytes: &[u8], header: &Header) -> Result<(SlicerInfo, String), IoError> {
+    if header.slicer_info_offset == 0 {
+        return Ok((SlicerInfo::default(), String::new()));
+    }
+    if (header.slicer_info_size as usize) < SLICER_INFO_SIZE {
+        return Err(IoError::Format("the slicer info is too short".into()));
+    }
+    let slicer = SlicerInfo::read(&mut Reader::at(bytes, header.slicer_info_offset.into(), SLICER_INFO_SIZE)?)?;
+    if slicer.machine_name_size > MAX_NAME_BYTES {
+        return Err(IoError::TooLarge("the machine name".into()));
+    }
+    let name = section(bytes, slicer.machine_name_offset.into(), slicer.machine_name_size.into())?;
+    Ok((slicer, String::from_utf8_lossy(name).into_owned()))
+}
+
 /// Read a CTB file: plain v2 to v5, GKtwo's, encrypted, or CBDDLP (`.photon`), told apart by
 /// their magic and version.
 pub fn read_ctb(bytes: &[u8]) -> Result<CtbFile, IoError> {
@@ -457,31 +447,10 @@ pub fn read_ctb(bytes: &[u8]) -> Result<CtbFile, IoError> {
         (MAGIC | MAGIC_V4 | MAGIC_GKTWO, v) => return Err(IoError::Format(format!("CTB version {v} is not supported"))),
         _ => return Err(IoError::Format("not a CTB file".into())),
     }
-    let (rx, ry) = (header.resolution_x, header.resolution_y);
-    if !(1..=MAX_RESOLUTION).contains(&rx) || !(1..=MAX_RESOLUTION).contains(&ry) {
-        return Err(IoError::Format(format!("bad screen resolution {rx} × {ry}")));
-    }
-    if header.layer_count > MAX_LAYERS {
-        return Err(IoError::TooLarge(format!("{} layers", header.layer_count)));
-    }
+    let (rx, ry) = header.check()?;
     let count = header.layer_count as usize;
-    if (header.print_params_size as usize) < PRINT_PARAMS_SIZE {
-        return Err(IoError::Format("the print parameters are too short".into()));
-    }
     let params = PrintParams::read(&mut Reader::at(bytes, header.print_params_offset.into(), PRINT_PARAMS_SIZE)?)?;
-    let (slicer, machine_name) = if header.slicer_info_offset == 0 {
-        (SlicerInfo::default(), String::new())
-    } else {
-        if (header.slicer_info_size as usize) < SLICER_INFO_SIZE {
-            return Err(IoError::Format("the slicer info is too short".into()));
-        }
-        let slicer = SlicerInfo::read(&mut Reader::at(bytes, header.slicer_info_offset.into(), SLICER_INFO_SIZE)?)?;
-        if slicer.machine_name_size > MAX_NAME_BYTES {
-            return Err(IoError::TooLarge("the machine name".into()));
-        }
-        let name = section(bytes, slicer.machine_name_offset.into(), slicer.machine_name_size.into())?;
-        (slicer, String::from_utf8_lossy(name).into_owned())
-    };
+    let (slicer, machine_name) = read_slicer(bytes, &header)?;
     let large_preview = read_preview(bytes, header.large_preview_offset)?;
     let small_preview = read_preview(bytes, header.small_preview_offset)?;
 
@@ -720,7 +689,7 @@ fn put_f32(out: &mut Vec<u8>, v: f32) {
 }
 
 /// `len` bytes at `offset`, or an error if they are not all inside `bytes`.
-fn section(bytes: &[u8], offset: u64, len: u64) -> Result<&[u8], IoError> {
+pub(crate) fn section(bytes: &[u8], offset: u64, len: u64) -> Result<&[u8], IoError> {
     let end = offset.checked_add(len).ok_or_else(|| IoError::Format("an offset overflows".into()))?;
     let (from, to) = (usize::try_from(offset), usize::try_from(end));
     match (from, to) {
@@ -768,6 +737,41 @@ impl<'a> Reader<'a> {
 }
 
 impl Header {
+    /// What `job` alone decides. The magic, the version, the offsets, the slicer info's size and the
+    /// key are the writer's.
+    fn of(job: &SlicedJob, layer_count: u32) -> Header {
+        let (p, s, e) = (&job.profile, &job.settings, &job.settings.exposure);
+        Header {
+            bed: [p.display_x as f32, p.display_y as f32, p.build_height as f32],
+            total_height: job.layers.last().map_or(0.0, |l| l.z),
+            layer_height: s.layers.height as f32,
+            exposure: e.normal as f32,
+            bottom_exposure: e.bottom as f32,
+            light_off_delay: e.light_off as f32,
+            bottom_layers: s.layers.bottom_count,
+            resolution_x: p.resolution_x,
+            resolution_y: p.resolution_y,
+            layer_count,
+            print_time: job.stats.print_time_s.ceil() as u32,
+            // The rasterizer has already mirrored the image; this tells the printer it was.
+            projector_type: u32::from(p.mirror_x),
+            print_params_size: PRINT_PARAMS_SIZE as u32,
+            aa_level: 1,
+            light_pwm: e.power.into(),
+            bottom_light_pwm: e.bottom_power.into(),
+            ..Header::default()
+        }
+    }
+
+    /// The resolution, once the header's sizes and counts are known to be in range.
+    fn check(&self) -> Result<(u32, u32), IoError> {
+        check_size(self.resolution_x, self.resolution_y, self.layer_count)?;
+        if (self.print_params_size as usize) < PRINT_PARAMS_SIZE {
+            return Err(IoError::Format("the print parameters are too short".into()));
+        }
+        Ok((self.resolution_x, self.resolution_y))
+    }
+
     fn write(&self, out: &mut Vec<u8>) {
         put_u32(out, self.magic);
         put_u32(out, self.version);
@@ -835,6 +839,26 @@ impl Header {
 }
 
 impl PrintParams {
+    /// `job`'s print parameters, lifting and retracting in one phase.
+    fn one_phase(job: &SlicedJob) -> PrintParams {
+        let (s, e) = (&job.settings, &job.settings.exposure);
+        let (bottom, regular) = (s.motion.bottom(), s.motion.regular());
+        PrintParams {
+            bottom_lift_height: bottom.lift_distance() as f32,
+            bottom_lift_speed: v2_lift_speed(&bottom) as f32,
+            lift_height: regular.lift_distance() as f32,
+            lift_speed: v2_lift_speed(&regular) as f32,
+            retract_speed: v2_retract_speed(&regular) as f32,
+            volume_ml: job.stats.volume_ml as f32,
+            weight_g: job.weight_g() as f32,
+            cost: job.cost() as f32,
+            bottom_light_off_delay: e.bottom_light_off as f32,
+            light_off_delay: e.light_off as f32,
+            bottom_layer_count: s.layers.bottom_count,
+            marker: 0,
+        }
+    }
+
     fn write(&self, out: &mut Vec<u8>) {
         for v in [
             self.bottom_lift_height,

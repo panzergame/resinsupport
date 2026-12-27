@@ -10,14 +10,13 @@
 
 use std::collections::BTreeSet;
 
-use egui::vec2;
 use resin_engine::MAX_EXTENT;
 use resin_engine::geom::{Affine3, EPS, Placement, Vec3};
 use serde_json::{Value, json};
 
 use crate::gizmo::{Change, Drag, Triad};
 use crate::theme::Tokens;
-use crate::theme::metrics::{CONTROL_HEIGHT, FORM_CARD_WIDTH};
+use crate::theme::metrics::FORM_CARD_WIDTH;
 use crate::ui_kit::Tip as _;
 use crate::ui_kit::{self, Action, Buttons, Card};
 use crate::{ActiveTool, EditMode, ResinApp, i18n};
@@ -93,8 +92,7 @@ fn placements(app: &ResinApp) -> Vec<(u64, Placement, bool)> {
 /// Choose the tool for `op` on the selected models.
 pub fn open(app: &mut ResinApp, op: Op) {
     abort_typed(app);
-    if app.mode != EditMode::Object {
-        app.status = Some((i18n::format("tool.needs_object_edition", &[("tool", &i18n::tr(op.label()))]), true));
+    if !app.in_edition(EditMode::Object, op.label()) {
         return;
     }
     if app.session.scene.selected_models.is_empty() {
@@ -509,28 +507,20 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
             }
             Op::Scale => {
                 ui_kit::check_row(ui, &t, i18n::tr("tool.scale.uniform"), "", &mut uniform);
-                let size: [f64; 3] = m.mesh.bounds().size().into();
+                let size: [f64; 3] = m.mesh_bounds().size().into();
                 let scale: [f64; 3] = pl.scale.into();
                 for axis in 0..3 {
                     let new = ui_kit::row(ui, &t, AXES[axis], |ui| {
-                        let half = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).max(0.0);
-                        let cell = egui::Layout::left_to_right(egui::Align::Center);
+                        let half = ui_kit::column_width(ui, 2);
                         let mut pct = scale[axis] * 100.0;
-                        let pct_changed = ui
-                            .allocate_ui_with_layout(vec2(half, CONTROL_HEIGHT), cell, |ui| {
-                                ui_kit::number_field(ui, &mut pct, 0.1..=100_000.0, 0.5, " %", 2)
-                            })
-                            .inner
-                            .changed();
+                        let pct_changed = ui_kit::cell(ui, half, |ui| ui_kit::number_field(ui, &mut pct, 0.1..=100_000.0, 0.5, " %", 2)).changed();
                         let base = size[axis];
                         let mut mm = base * scale[axis];
                         // A flat model has no size to aim for along its thin axis.
-                        let mm_changed = ui
-                            .allocate_ui_with_layout(vec2(half, CONTROL_HEIGHT), cell, |ui| {
-                                ui.add_enabled_ui(base > EPS, |ui| ui_kit::number_field(ui, &mut mm, 0.001..=MAX_EXTENT, 0.1, " mm", 3)).inner
-                            })
-                            .inner
-                            .changed();
+                        let mm_changed = ui_kit::cell(ui, half, |ui| {
+                            ui.add_enabled_ui(base > EPS, |ui| ui_kit::number_field(ui, &mut mm, 0.001..=MAX_EXTENT, 0.1, " mm", 3)).inner
+                        })
+                        .changed();
                         if pct_changed {
                             Some(pct / 100.0)
                         } else if mm_changed && base > EPS {

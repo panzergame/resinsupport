@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use crate::presets::{Preset, bundled};
 use crate::print_presets::{PrintFollows, PrinterPresetKind, PrinterSettings};
+use crate::settings_merge::{FieldError, merge_groups, params_object};
 use crate::{EngineError, Result};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -38,13 +39,6 @@ const LEGACY_MOTION: &[(&str, &[&str])] = &[
     ("bottom_lift_speed", &["bottom_lift_speed_slow"]),
     ("retract_speed", &["retract_speed_fast", "bottom_retract_speed_fast"]),
 ];
-
-/// Why one field was not set.
-enum FieldError {
-    /// No such field: a typo in parameters, a field from another version in stored settings.
-    Unknown,
-    Bad(String),
-}
 
 impl PrintConfig {
     /// The bundled printer preset the printer follows, by its name: its values are read-only.
@@ -97,30 +91,12 @@ impl PrintConfig {
     /// shorter lift. All or nothing: the result is validated as a whole before it replaces this
     /// configuration.
     pub(crate) fn configure(&mut self, p: &Value) -> Result<()> {
-        let empty = serde_json::Map::new();
-        let o = match p {
-            Value::Null => &empty,
-            Value::Object(o) => o,
-            _ => return Err(EngineError::BadParams("parameters must be an object".into())),
-        };
+        let o = params_object(p)?;
         if let Some(k) = o.keys().find(|k| !GROUPS.contains(&k.as_str())) {
             return Err(EngineError::BadParams(format!("unknown parameter `{k}`")));
         }
         let mut next = self.clone();
-        for group in GROUPS {
-            match o.get(group) {
-                None | Some(Value::Null) => {}
-                Some(Value::Object(fields)) => {
-                    for (key, v) in fields {
-                        next.set(group, key, v).map_err(|e| match e {
-                            FieldError::Unknown => EngineError::BadParams(format!("unknown setting `{group}.{key}`")),
-                            FieldError::Bad(why) => EngineError::BadParams(why),
-                        })?;
-                    }
-                }
-                Some(_) => return Err(EngineError::BadParams(format!("`{group}` must be an object of settings"))),
-            }
-        }
+        merge_groups(&o, &GROUPS, |group, key, v| next.set(group, key, v))?;
         let printer_has = |key: &str| o.get("printer").and_then(Value::as_object).is_some_and(|m| m.contains_key(key));
         // Another format's version would mean nothing to it, nor a plain CTB's to an encrypted one.
         let (before, after) = (&self.printer, &next.printer);

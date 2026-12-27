@@ -5,7 +5,8 @@
 use resin_slice::{Cancel, Progress};
 use serde_json::{Map, Value, json};
 
-use crate::presets::{Follow, edited};
+use crate::presets::{edited, missing};
+use crate::settings_merge::params_object;
 use crate::{EngineError, PrinterPresetKind, PrinterSettings, ResinPresetKind, Result, Session, SlicingPresetKind, SlicingSettings};
 
 /// The groups a slicing preset holds.
@@ -30,18 +31,10 @@ fn picked<'a>(presets: &'a Map<String, Value>, key: &str) -> Result<Option<Optio
     }
 }
 
-fn unknown<K: Follow>(name: &str) -> EngineError {
-    EngineError::BadParams(format!("there is no {} preset named {name}", K::KIND))
-}
-
 /// The presets picked first (each kind's settings and its name), then the groups given; a group
 /// of a followed known preset edits the preset, as the card does.
 pub(crate) fn configure(s: &mut Session, p: &Value) -> Result<Value> {
-    let mut groups = match p {
-        Value::Null => Map::new(),
-        Value::Object(o) => o.clone(),
-        _ => return Err(EngineError::BadParams("parameters must be an object".into())),
-    };
+    let mut groups = params_object(p)?.into_owned();
     let presets = match groups.remove("presets") {
         None | Some(Value::Null) => Map::new(),
         Some(Value::Object(o)) => o,
@@ -52,12 +45,12 @@ pub(crate) fn configure(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let mut next = s.print_config.clone();
     if let Some(Some(name)) = picked(&presets, "printer")? {
-        let preset = s.presets.printer.find_any(name).ok_or_else(|| unknown::<PrinterPresetKind>(name))?;
+        let preset = s.presets.printer.find_any(name).ok_or_else(|| missing::<PrinterPresetKind>(name))?;
         next.printer = preset.settings.applied(&preset.name);
     }
     match picked(&presets, "slicing")? {
         Some(Some(name)) => {
-            let preset = s.presets.slicing.find(name).ok_or_else(|| unknown::<SlicingPresetKind>(name))?;
+            let preset = s.presets.slicing.find(name).ok_or_else(|| missing::<SlicingPresetKind>(name))?;
             next.settings = preset.settings.applied(&next.settings);
             next.presets.slicing = Some(preset.name.clone());
         }
@@ -66,7 +59,7 @@ pub(crate) fn configure(s: &mut Session, p: &Value) -> Result<Value> {
     }
     match picked(&presets, "resin")? {
         Some(Some(name)) => {
-            let preset = s.presets.resin.find(name).ok_or_else(|| unknown::<ResinPresetKind>(name))?;
+            let preset = s.presets.resin.find(name).ok_or_else(|| missing::<ResinPresetKind>(name))?;
             next.settings.estimates = preset.settings;
             next.presets.resin = Some(preset.name.clone());
         }

@@ -105,7 +105,8 @@ impl ModelSource {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProjectSupport {
     /// Index into [`Project::models`].
     pub model: usize,
@@ -113,14 +114,19 @@ pub struct ProjectSupport {
     pub tip: Vec3,
     pub normal: Vec3,
     /// The corners the user placed, in the scene; `None` while the route is worked out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub corners: Option<Vec<Vec3>>,
     /// For a branch, the index into [`Project::supports`] of the support it joins: always lower
     /// than its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<usize>,
     /// The name of the support preset it follows (a branch: its parent's); `None` in a file from
-    /// before supports had their own, whose reader picks one. The engine knows the names.
+    /// before supports had their own, whose reader picks one. The engine knows the names. Since `resinsupport/7`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset: Option<String>,
     /// Reading its model again left its tip off the surface: it is not built until moved back.
+    /// Since `resinsupport/8`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub detached: bool,
 }
 
@@ -169,7 +175,7 @@ pub struct ProjectBrace {
 struct Document {
     format: String,
     models: Vec<ModelEntry>,
-    supports: Vec<SupportEntry>,
+    supports: Vec<ProjectSupport>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     braces: Vec<ProjectBrace>,
 }
@@ -191,26 +197,13 @@ struct ModelEntry {
     source: Option<ModelSource>,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SupportEntry {
-    model: usize,
-    tip: Vec3,
-    normal: Vec3,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    corners: Option<Vec<Vec3>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    parent: Option<usize>,
-    /// Since `resinsupport/7`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    preset: Option<String>,
-    /// Since `resinsupport/8`.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    detached: bool,
-}
-
 fn invalid(message: impl std::fmt::Display) -> IoError {
     IoError::Format(format!("project file: {message}"))
+}
+
+/// Whether `path` names a project file.
+pub fn is_project_path(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION))
 }
 
 /// Whether `bytes` start like a project (a ZIP), whatever the file is called.
@@ -337,23 +330,14 @@ pub fn write_project(project: &Project) -> Result<Vec<u8>, IoError> {
             source: m.source.clone(),
         });
     }
-    let mut supports = Vec::with_capacity(project.supports.len());
     for (i, s) in project.supports.iter().enumerate() {
         check_support(s, i, project.models.len())?;
-        supports.push(SupportEntry {
-            model: s.model,
-            tip: s.tip,
-            normal: s.normal,
-            corners: s.corners.clone(),
-            parent: s.parent,
-            preset: s.preset.clone(),
-            detached: s.detached,
-        });
     }
     for b in &project.braces {
         check_brace(b, &project.supports)?;
     }
-    let document = Document { format: format!("{FORMAT_NAME}{FORMAT_VERSION}"), models, supports, braces: project.braces.clone() };
+    let document =
+        Document { format: format!("{FORMAT_NAME}{FORMAT_VERSION}"), models, supports: project.supports.clone(), braces: project.braces.clone() };
     writer.part("document.json", &serde_json::to_vec(&document).map_err(invalid)?, true)?;
     writer.part("container.json", &serde_json::to_vec(&serde_json::json!({ "format": CONTAINER_FORMAT })).map_err(invalid)?, false)?;
     writer.finish()
@@ -523,19 +507,7 @@ pub fn read_project(bytes: &[u8]) -> Result<Project, IoError> {
             source: m.source,
         });
     }
-    let supports: Vec<ProjectSupport> = document
-        .supports
-        .into_iter()
-        .map(|s| ProjectSupport {
-            model: s.model,
-            tip: s.tip,
-            normal: s.normal,
-            corners: s.corners,
-            parent: s.parent,
-            preset: s.preset,
-            detached: s.detached,
-        })
-        .collect();
+    let supports = document.supports;
     for (i, s) in supports.iter().enumerate() {
         check_support(s, i, models.len())?;
     }

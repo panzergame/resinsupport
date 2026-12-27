@@ -24,8 +24,8 @@ use resin_slice::{Cancel, CtbFormat, PrintSettings, Progress, SlicedJob};
 use sha2::{Digest, Sha256};
 
 use super::{
-    AA_FLAG_ON, CtbFile, CtbLayer, CtbOptions, Header, MAX_LAYERS, MAX_NAME_BYTES, MAX_RESOLUTION, PAGE, Phases, PrintParams, Reader, SlicerInfo,
-    aa_level, cost, crypt, decode_layer, encode_layer, encode_preview, put_f32, put_u32, read_preview, section, write_preview,
+    AA_FLAG_ON, CtbFile, CtbLayer, CtbOptions, Header, MAX_NAME_BYTES, PAGE, Phases, PrintParams, Reader, SlicerInfo, aa_level, check_size, crypt,
+    decode_layer, encode_layer, encode_preview, put_f32, put_u32, read_preview, section, write_preview,
 };
 use crate::IoError;
 
@@ -463,8 +463,8 @@ pub(super) fn write(
         bottom: Phases::from_travel(&m.bottom()),
         regular: Phases::from_travel(&m.regular()),
         volume_ml: volume as f32,
-        weight_g: (volume * s.estimates.resin_density) as f32,
-        cost: cost(job) as f32,
+        weight_g: job.weight_g() as f32,
+        cost: job.cost() as f32,
         bottom_light_off_delay: 0.0,
         light_pwm: e.power.into(),
         bottom_light_pwm: e.bottom_power.into(),
@@ -512,7 +512,7 @@ pub(super) fn write(
             rest_before_lift: 0.0,
             rest_after_lift: 0.0,
             rest_after_retract: layer.light_off,
-            light_pwm: f32::from(if i < s.layers.bottom_count { e.bottom_power } else { e.power }),
+            light_pwm: f32::from(s.light_power(i)),
         };
         let slot = pointers_at + i as usize * LAYER_POINTER_SIZE;
         patch_u32(&mut out, slot, (def_at % PAGE) as u32);
@@ -599,12 +599,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<CtbFile, IoError> {
         return Err(IoError::Format("the signature is not followed by its end marker".into()));
     }
     let (rx, ry) = (st.resolution_x, st.resolution_y);
-    if !(1..=MAX_RESOLUTION).contains(&rx) || !(1..=MAX_RESOLUTION).contains(&ry) {
-        return Err(IoError::Format(format!("bad screen resolution {rx} × {ry}")));
-    }
-    if st.layer_count > MAX_LAYERS {
-        return Err(IoError::TooLarge(format!("{} layers", st.layer_count)));
-    }
+    check_size(rx, ry, st.layer_count)?;
     if st.machine_name_size > MAX_NAME_BYTES {
         return Err(IoError::TooLarge("the machine name".into()));
     }

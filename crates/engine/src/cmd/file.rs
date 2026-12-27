@@ -2,14 +2,11 @@
 
 use serde_json::{Value, json};
 
+use resin_io::project::is_project_path;
 use resin_slice::FileFormat;
 
 use super::str_param;
 use crate::{EngineError, Result, Session};
-
-fn is_project_path(path: &std::path::Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(resin_io::project::EXTENSION))
-}
 
 pub(crate) fn open(s: &mut Session, p: &Value) -> Result<Value> {
     let path = str_param(p, "path")?;

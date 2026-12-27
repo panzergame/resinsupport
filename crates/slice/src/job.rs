@@ -64,6 +64,17 @@ impl SlicedJob {
         self.layers.last().map_or(0.0, |l| f64::from(l.z))
     }
 
+    /// What the resin weighs, g.
+    pub fn weight_g(&self) -> f64 {
+        self.stats.volume_ml * self.settings.estimates.resin_density
+    }
+
+    /// What the resin costs, from the bottle's price; 0 without one.
+    pub fn cost(&self) -> f64 {
+        let x = &self.settings.estimates;
+        if x.bottle_volume > 0.0 { self.stats.volume_ml / x.bottle_volume * x.bottle_cost } else { 0.0 }
+    }
+
     /// The area layer `layer`'s lift peels off the film, mm²: the layer before's lit area, as a
     /// layer's lift comes before its exposure (UVtools' print sequence). None before the first.
     pub fn peeled_area(&self, layer: u32) -> f64 {

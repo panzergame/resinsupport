@@ -15,6 +15,7 @@ mod printer_catalog;
 mod raft;
 mod route;
 mod session;
+mod settings_merge;
 mod slice_job;
 mod support_line;
 mod support_settings;

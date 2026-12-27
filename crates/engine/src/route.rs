@@ -165,7 +165,7 @@ pub fn support_head(scene: &Scene, s: &Support, p: &SupportPreset) -> Option<Vec
                 None => free_head(s.tip, s.normal, &p.tip).unwrap_or(s.tip),
             });
         };
-        s = scene.supports().iter().find(|t| t.id == parent)?;
+        s = scene.support(parent)?;
     }
     None
 }

@@ -17,6 +17,7 @@ use std::ops::RangeInclusive;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
+use crate::settings_merge::{FieldError, merge_groups, params_object};
 use crate::{EngineError, Result};
 
 /// One of the three presets.
@@ -294,13 +295,6 @@ pub fn range(group: &str, key: &str) -> Option<RangeInclusive<f64>> {
     NUMBERS.iter().find(|(g, k, ..)| *g == group && *k == key).map(|(.., lo, hi)| *lo..=*hi)
 }
 
-/// Why one field was not set.
-enum FieldError {
-    /// No such field: a typo in parameters, a field from another version in stored settings.
-    Unknown,
-    Bad(String),
-}
-
 impl SupportPreset {
     fn number_mut(&mut self, group: &str, key: &str) -> Option<&mut f64> {
         Some(match (group, key) {
@@ -542,12 +536,7 @@ impl SupportSettings {
     /// `pillar_base?`, `raft?`. All or nothing: the result is validated as a whole before it replaces
     /// these settings. `preset` defaults to the active preset (the new one when `active` is given).
     pub(crate) fn configure(&mut self, p: &Value) -> Result<()> {
-        let empty = serde_json::Map::new();
-        let o = match p {
-            Value::Null => &empty,
-            Value::Object(o) => o,
-            _ => return Err(EngineError::BadParams("parameters must be an object".into())),
-        };
+        let o = params_object(p)?;
         if let Some(k) = o.keys().find(|k| !matches!(k.as_str(), "preset" | "active") && !GROUPS.contains(&k.as_str())) {
             return Err(EngineError::BadParams(format!("unknown parameter `{k}`")));
         }
@@ -557,20 +546,7 @@ impl SupportSettings {
         }
         let target = preset_param(p, "preset")?.unwrap_or(next.active);
         let mut preset = next.preset(target);
-        for group in GROUPS {
-            match o.get(group) {
-                None | Some(Value::Null) => {}
-                Some(Value::Object(fields)) => {
-                    for (key, v) in fields {
-                        preset.set(group, key, v).map_err(|e| match e {
-                            FieldError::Unknown => EngineError::BadParams(format!("unknown setting `{group}.{key}`")),
-                            FieldError::Bad(why) => EngineError::BadParams(why),
-                        })?;
-                    }
-                }
-                Some(_) => return Err(EngineError::BadParams(format!("`{group}` must be an object of settings"))),
-            }
-        }
+        merge_groups(&o, &GROUPS, |group, key, v| preset.set(group, key, v))?;
         *next.sizes_mut(target) = preset.sizes();
         next.raft = preset.raft;
         next.validate()?;

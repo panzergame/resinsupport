@@ -101,8 +101,7 @@ impl LineState {
 /// Start a line from the selected tips: two run between each other, one (or the newest tip when
 /// none is selected) waits for a press.
 pub fn open(app: &mut ResinApp) {
-    if app.mode != EditMode::Support {
-        app.status = Some((i18n::format("tool.needs_support_edition", &[("tool", &i18n::tr("tool.line"))]), true));
+    if !app.in_edition(EditMode::Support, "tool.line") {
         return;
     }
     match start(app) {
@@ -133,7 +132,7 @@ pub(crate) fn start(app: &ResinApp) -> Result<(u64, Option<End>), &'static str> 
 }
 
 fn model_of(app: &ResinApp, id: u64) -> Option<u64> {
-    app.session.scene.supports().iter().find(|s| s.id == id).map(|s| s.model)
+    app.session.scene.support(id).map(|s| s.model)
 }
 
 /// The line, while it is the tool open.
@@ -202,7 +201,7 @@ pub fn wheel(app: &mut ResinApp, ui: &egui::Ui, resp: &egui::Response) {
 fn ends(app: &ResinApp) -> Option<(u64, (Vec3, Vec3), (Vec3, Vec3))> {
     let tool = tool(app)?;
     let scene = &app.session.scene;
-    let tip = |id: u64| scene.supports().iter().find(|s| s.id == id).map(|s| (s.model, (s.tip, s.normal)));
+    let tip = |id: u64| scene.support(id).map(|s| (s.model, (s.tip, s.normal)));
     let (model, a) = tip(tool.from)?;
     let (to_model, b) = match tool.to {
         Some(End::Support(id)) => tip(id)?,
@@ -219,7 +218,7 @@ fn ends(app: &ResinApp) -> Option<(u64, (Vec3, Vec3), (Vec3, Vec3))> {
 /// the spacing or the scene changed.
 pub fn refresh(app: &mut ResinApp) {
     let Some(tool) = tool(app) else { return };
-    let known = |id: u64| app.session.scene.supports().iter().any(|s| s.id == id);
+    let known = |id: u64| app.session.scene.support(id).is_some();
     if app.mode != EditMode::Support || !known(tool.from) || matches!(tool.to, Some(End::Support(id)) if !known(id)) {
         app.tool = None;
         return;

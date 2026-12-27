@@ -223,12 +223,16 @@ impl RouteCache {
         // sizes no support placed.
         let settings = settings.built();
         let key = (scene.shape_revision(), settings);
-        if self.key != Some(key) {
+        let stale = self.key != Some(key);
+        // By id, when there is something to look up: scanning for each would be quadratic.
+        let by_id: HashMap<u64, &resin_engine::Support> =
+            if stale || !self.todo.is_empty() { scene.supports().iter().map(|s| (s.id, s)).collect() } else { HashMap::new() };
+        if stale {
             self.key = Some(key);
             self.generation += 1;
             let supports = scene.supports();
             let before = self.routes.len();
-            self.routes.retain(|id, _| supports.iter().any(|s| s.id == *id));
+            self.routes.retain(|id, _| by_id.contains_key(id));
             if self.routes.len() != before {
                 self.changed += 1;
             }
@@ -239,7 +243,7 @@ impl RouteCache {
             ids.sort_unstable();
             self.todo = ids.into_iter().map(|(.., id)| id).collect();
             let before = self.braces.len();
-            self.braces.retain(|id, _| scene.braces().iter().any(|b| b.id == *id));
+            self.braces.retain(|id, _| scene.brace(*id).is_some());
             if self.braces.len() != before {
                 self.changed += 1;
             }
@@ -248,7 +252,7 @@ impl RouteCache {
         let mut budget = Budget::new();
         while budget.left() {
             let Some(id) = self.todo.pop_front() else { break };
-            let Some(s) = scene.supports().iter().find(|s| s.id == id) else { continue };
+            let Some(&s) = by_id.get(&id) else { continue };
             let r = route(scene, s, &settings.of(s));
             budget.spend(r.tests);
             if self.routes.get(&id).is_none_or(|(old, _)| *old != r) {
@@ -259,7 +263,7 @@ impl RouteCache {
         // After every route: a brace runs between two of them.
         while self.todo.is_empty() && budget.left() {
             let Some(id) = self.brace_todo.pop_front() else { break };
-            let Some(b) = scene.braces().iter().find(|b| b.id == id) else { continue };
+            let Some(b) = scene.brace(id) else { continue };
             let (struts, tests) = match (self.route(b.a), self.route(b.b), brace_preset(scene, &settings, b.a, b.b)) {
                 (Some(ra), Some(rb), Some(preset)) => brace_solids(scene, ra, rb, &b.params, &preset),
                 _ => (Vec::new(), 0),
@@ -459,7 +463,7 @@ impl RouteCache {
         let lit = match selection {
             Selection::None => Lit::default(),
             Selection::Pillars(roots) => {
-                let wholes = scene.supports().iter().map(|s| s.id).filter(|id| scene.root_of(*id).is_some_and(|r| roots.contains(&r))).collect();
+                let wholes = scene.supports().iter().filter(|s| roots.contains(&s.parent.unwrap_or(s.id))).map(|s| s.id).collect();
                 Lit { wholes, parts: scene.selected_parts.clone(), braces: scene.selected_braces.clone(), ..Lit::default() }
             }
             Selection::Supports => {
@@ -506,7 +510,7 @@ impl RouteCache {
                 handles.push(Handle { center: c, radius, selected: lit.parts.contains(&(s.id, SupportPart::Joint(i))), model: s.model });
             }
         }
-        let model_of = |id: u64| scene.supports().iter().find(|s| s.id == id).map(|s| s.model);
+        let model_of = |id: u64| scene.support(id).map(|s| s.model);
         for b in scene.braces() {
             let (Some((struts, _)), Some(ma), Some(mb), Some(preset)) =
                 (self.braces.get(&b.id), model_of(b.a), model_of(b.b), brace_preset(scene, &settings, b.a, b.b))
@@ -672,7 +676,7 @@ impl RouteCache {
 /// What the brace between supports `a` and `b` is sized by ([`SupportSettings::brace_preset`]);
 /// None when either is gone.
 pub fn brace_preset(scene: &Scene, settings: &SupportSettings, a: u64, b: u64) -> Option<SupportPreset> {
-    let preset = |id: u64| scene.supports().iter().find(|s| s.id == id).map(|s| s.preset);
+    let preset = |id: u64| scene.support(id).map(|s| s.preset);
     Some(settings.brace_preset(preset(a)?, preset(b)?))
 }
 

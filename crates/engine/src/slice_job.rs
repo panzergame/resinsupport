@@ -153,6 +153,11 @@ impl Session {
 
     /// Whether there is a job and it matches the scene and settings as they are now.
     pub fn job_is_current(&self) -> bool {
-        self.job.as_ref().is_some_and(|j| j.sliced.stamp == self.slice_stamp())
+        self.job_matches(self.slice_stamp())
+    }
+
+    /// [`Session::job_is_current`], for a caller that has [`Session::slice_stamp`] already.
+    pub fn job_matches(&self, stamp: Stamp) -> bool {
+        self.job.as_ref().is_some_and(|j| j.sliced.stamp == stamp)
     }
 }

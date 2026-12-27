@@ -183,7 +183,7 @@ pub fn handle(app: &mut ResinApp, ui: &egui::Ui, proj: &Proj, resp: &egui::Respo
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 
-    let known = |id: u64| app.session.scene.supports().iter().any(|s| s.id == id);
+    let known = |id: u64| app.session.scene.support(id).is_some();
     if branching(app).or(moving(app)).is_some_and(|id| !known(id)) {
         app.tool = None;
     }
@@ -268,7 +268,7 @@ fn on_tip(app: &ResinApp, proj: &Proj, at: Pos2, id: u64) -> bool {
     let (o, d) = proj.ray(at);
     let settings = app.session.support_settings();
     let least = |at: Vec3| least_radius(app, proj, at);
-    app.session.scene.supports().iter().find(|s| s.id == id).is_some_and(|s| {
+    app.session.scene.support(id).is_some_and(|s| {
         resin_engine::geom::ray_sphere(o, d, s.tip, contact_radius(app, proj, s)).is_some() || app.routes.tip_hit(s, settings, o, d, least).is_some()
     })
 }
@@ -280,7 +280,7 @@ pub fn tip_preview(app: &ResinApp) -> Option<(Vec3, Vec3)> {
     let scene = &app.session.scene;
     let settings = app.session.support_settings();
     if let Some(parent) = branching(app) {
-        let s = scene.supports().iter().find(|s| s.id == parent)?;
+        let s = scene.support(parent)?;
         return Some((point, resin_engine::support_head(scene, s, &settings.of(s))?));
     }
     let mut s = scene.supports().iter().find(|s| Some(s.id) == moving(app))?.clone();

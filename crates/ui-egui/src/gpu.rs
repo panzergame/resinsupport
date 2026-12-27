@@ -446,6 +446,25 @@ struct GpuLayer {
     tiles: Vec<GpuTile>,
 }
 
+/// Vertices or instances written anew each frame, in a buffer that only grows.
+#[derive(Default)]
+struct Stream {
+    buffer: Option<(wgpu::Buffer, u64)>,
+    count: u32,
+}
+
+impl Stream {
+    fn write<T: bytemuck::NoUninit>(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, label: &str, items: &[T]) {
+        write_growing(device, queue, &mut self.buffer, label, bytemuck::cast_slice(items));
+        self.count = items.len() as u32;
+    }
+
+    /// The buffer and how many it holds, unless none.
+    fn filled(&self) -> Option<(&wgpu::Buffer, u32)> {
+        self.buffer.as_ref().filter(|_| self.count > 0).map(|(buffer, _)| (buffer, self.count))
+    }
+}
+
 pub struct Renderer {
     /// The window's format, the scene's too, so its copy is exact.
     format: wgpu::TextureFormat,
@@ -460,18 +479,15 @@ pub struct Renderer {
     background: wgpu::RenderPipeline,
     mesh: wgpu::RenderPipeline,
     lines: wgpu::RenderPipeline,
-    line_buffer: Option<(wgpu::Buffer, u64)>,
-    line_count: u32,
+    line_stream: Stream,
     /// The build plate, after the opaque scene: tested against its depth without writing any,
     /// so the grid lies on it and, from below, what stands on it shows through.
     plate: wgpu::RenderPipeline,
-    plate_buffer: Option<(wgpu::Buffer, u64)>,
-    plate_count: u32,
+    plate_stream: Stream,
     sphere: wgpu::RenderPipeline,
     /// The unit sphere's vertices, and how many.
     sphere_mesh: (wgpu::Buffer, u32),
-    sphere_buffer: Option<(wgpu::Buffer, u64)>,
-    sphere_count: u32,
+    sphere_stream: Stream,
     /// The supports and their joints: what is opaque, then what the lens or a faded pillar makes
     /// see-through, blended. The blended pass writes depth: where they are almost opaque, a far
     /// support drawn after a near one must not show over it.
@@ -479,13 +495,11 @@ pub struct Renderer {
     support_faded: wgpu::RenderPipeline,
     joint: wgpu::RenderPipeline,
     joint_faded: wgpu::RenderPipeline,
-    joint_buffer: Option<(wgpu::Buffer, u64)>,
-    joint_count: u32,
+    joint_stream: Stream,
     /// Handles where the scene hides them, then where it doesn't.
     handle_hidden: wgpu::RenderPipeline,
     handle_visible: wgpu::RenderPipeline,
-    handle_buffer: Option<(wgpu::Buffer, u64)>,
-    handle_count: u32,
+    handle_stream: Stream,
     /// Uploaded meshes by model id (a model's mesh never changes).
     meshes: HashMap<u64, GpuMesh>,
     /// One [`ModelInstance`] per model this frame, in `ViewFrame::models` order, then one per
@@ -861,25 +875,20 @@ impl Renderer {
             background,
             mesh,
             lines,
-            line_buffer: None,
-            line_count: 0,
+            line_stream: Stream::default(),
             plate,
-            plate_buffer: None,
-            plate_count: 0,
+            plate_stream: Stream::default(),
             sphere,
             sphere_mesh,
-            sphere_buffer: None,
-            sphere_count: 0,
+            sphere_stream: Stream::default(),
             support,
             support_faded,
             joint,
             joint_faded,
-            joint_buffer: None,
-            joint_count: 0,
+            joint_stream: Stream::default(),
             handle_hidden,
             handle_visible,
-            handle_buffer: None,
-            handle_count: 0,
+            handle_stream: Stream::default(),
             meshes: HashMap::new(),
             model_instances: None,
             support_buffer: None,
@@ -1102,8 +1111,7 @@ impl Renderer {
             .iter()
             .flat_map(|l| [LineVertex { pos: l.a.to_f32(), color: l.color }, LineVertex { pos: l.b.to_f32(), color: l.color }])
             .collect();
-        write_growing(device, queue, &mut self.line_buffer, "viewport_lines", bytemuck::cast_slice(&verts));
-        self.line_count = verts.len() as u32;
+        self.line_stream.write(device, queue, "viewport_lines", &verts);
 
         let verts: Vec<LineVertex> = f
             .plate
@@ -1114,19 +1122,15 @@ impl Renderer {
             })
             .flat_map(|(t, color)| t.map(|v| LineVertex { pos: v.to_f32(), color }))
             .collect();
-        write_growing(device, queue, &mut self.plate_buffer, "viewport_plate", bytemuck::cast_slice(&verts));
-        self.plate_count = verts.len() as u32;
+        self.plate_stream.write(device, queue, "viewport_plate", &verts);
 
         let instances = sphere_instances(&f.spheres, None);
-        write_growing(device, queue, &mut self.sphere_buffer, "viewport_spheres", bytemuck::cast_slice(&instances));
-        self.sphere_count = instances.len() as u32;
+        self.sphere_stream.write(device, queue, "viewport_spheres", &instances);
         let instances = sphere_instances(&f.joints, None);
-        write_growing(device, queue, &mut self.joint_buffer, "viewport_joints", bytemuck::cast_slice(&instances));
-        self.joint_count = instances.len() as u32;
+        self.joint_stream.write(device, queue, "viewport_joints", &instances);
         // The visible pass draws without blending, so the alpha only fades the hidden one.
         let instances = sphere_instances(&f.handles, Some(HIDDEN_HANDLE_ALPHA));
-        write_growing(device, queue, &mut self.handle_buffer, "viewport_handles", bytemuck::cast_slice(&instances));
-        self.handle_count = instances.len() as u32;
+        self.handle_stream.write(device, queue, "viewport_handles", &instances);
     }
 
     fn paint(&self, pass: &mut wgpu::RenderPass<'static>, f: &ViewFrame) {
@@ -1157,43 +1161,22 @@ impl Renderer {
                 pass.draw(first..first + 6, 0..1);
             }
         }
-        if let Some((buffer, _)) = &self.sphere_buffer
-            && self.sphere_count > 0
-        {
-            pass.set_pipeline(&self.sphere);
-            pass.set_vertex_buffer(0, self.sphere_mesh.0.slice(..));
-            pass.set_vertex_buffer(1, buffer.slice(..));
-            pass.draw(0..self.sphere_mesh.1, 0..self.sphere_count);
-        }
-        self.draw_joints(pass, &self.joint);
-        if let Some((buffer, _)) = &self.plate_buffer
-            && self.plate_count > 0
-        {
-            pass.set_pipeline(&self.plate);
-            pass.set_vertex_buffer(0, buffer.slice(..));
-            pass.draw(0..self.plate_count, 0..1);
-        }
-        if let Some((buffer, _)) = &self.line_buffer
-            && self.line_count > 0
-        {
-            pass.set_pipeline(&self.lines);
-            pass.set_vertex_buffer(0, buffer.slice(..));
-            pass.draw(0..self.line_count, 0..1);
+        self.draw_spheres(pass, &self.sphere, &self.sphere_stream);
+        self.draw_spheres(pass, &self.joint, &self.joint_stream);
+        for (pipeline, stream) in [(&self.plate, &self.plate_stream), (&self.lines, &self.line_stream)] {
+            if let Some((buffer, count)) = stream.filled() {
+                pass.set_pipeline(pipeline);
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..count, 0..1);
+            }
         }
         // See-through after everything opaque, the grid too, so what they stand in front of shows.
         if f.lens.is_some() || f.pillar_alpha < 1.0 {
             self.draw_supports(pass, f, &self.support_faded);
-            self.draw_joints(pass, &self.joint_faded);
+            self.draw_spheres(pass, &self.joint_faded, &self.joint_stream);
         }
-        if let Some((buffer, _)) = &self.handle_buffer
-            && self.handle_count > 0
-        {
-            for pipeline in [&self.handle_hidden, &self.handle_visible] {
-                pass.set_pipeline(pipeline);
-                pass.set_vertex_buffer(0, self.sphere_mesh.0.slice(..));
-                pass.set_vertex_buffer(1, buffer.slice(..));
-                pass.draw(0..self.sphere_mesh.1, 0..self.handle_count);
-            }
+        for pipeline in [&self.handle_hidden, &self.handle_visible] {
+            self.draw_spheres(pass, pipeline, &self.handle_stream);
         }
     }
 }
@@ -1222,16 +1205,13 @@ impl Renderer {
         }
     }
 
-    /// The supports' round joints with `pipeline`.
-    fn draw_joints(&self, pass: &mut wgpu::RenderPass<'static>, pipeline: &wgpu::RenderPipeline) {
-        let Some((buffer, _)) = &self.joint_buffer else { return };
-        if self.joint_count == 0 {
-            return;
-        }
+    /// A sphere for each instance in `stream`, with `pipeline`.
+    fn draw_spheres(&self, pass: &mut wgpu::RenderPass<'static>, pipeline: &wgpu::RenderPipeline, stream: &Stream) {
+        let Some((buffer, count)) = stream.filled() else { return };
         pass.set_pipeline(pipeline);
         pass.set_vertex_buffer(0, self.sphere_mesh.0.slice(..));
         pass.set_vertex_buffer(1, buffer.slice(..));
-        pass.draw(0..self.sphere_mesh.1, 0..self.joint_count);
+        pass.draw(0..self.sphere_mesh.1, 0..count);
     }
 }
 

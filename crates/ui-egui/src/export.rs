@@ -475,7 +475,7 @@ fn summary_card(ctx: &egui::Context, t: &Tokens, name: &str, s: &Summary) -> Act
         );
         value(ui, "export.done.height", i18n::format("export.done.millimetres", &[("mm", &format!("{:.2}", job.height()))]));
         value(ui, "export.done.print_time", crate::duration(st.print_time_s));
-        let grams = st.volume_ml * settings.estimates.resin_density;
+        let grams = job.weight_g();
         value(
             ui,
             "export.done.resin",
@@ -483,7 +483,7 @@ fn summary_card(ctx: &egui::Context, t: &Tokens, name: &str, s: &Summary) -> Act
         );
         let e = &settings.estimates;
         if e.bottle_cost > 0.0 && e.bottle_volume > 0.0 {
-            value(ui, "export.done.cost", format!("{:.2}", st.volume_ml / e.bottle_volume * e.bottle_cost));
+            value(ui, "export.done.cost", format!("{:.2}", job.cost()));
         }
         let total = s.slicing.unwrap_or_default() + s.writing;
         let time = match s.slicing {

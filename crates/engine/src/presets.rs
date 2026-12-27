@@ -215,7 +215,7 @@ fn read_only<K: PresetKind>(b: &Preset<K::Settings>) -> EngineError {
     EngineError::BadParams(format!("{} is a bundled {} preset, read-only: duplicate it to change it", b.name, K::KIND))
 }
 
-fn missing<K: PresetKind>(name: &str) -> EngineError {
+pub(crate) fn missing<K: PresetKind>(name: &str) -> EngineError {
     if let Some(b) = bundled::<K>(name) {
         return read_only::<K>(b);
     }

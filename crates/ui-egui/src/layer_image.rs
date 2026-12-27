@@ -143,6 +143,13 @@ fn mips(pixels: &[u8], stride: u32, rect: TileRect) -> Vec<(u32, u32, Vec<u8>)> 
         let at = |x: usize, y: usize| u32::from(src.get((y0 + y) * src_stride + x0 + x).copied().unwrap_or(0));
         for j in 0..nh as usize {
             let (y_a, y_b) = (2 * j, (2 * j + 1).min(h as usize - 1));
+            // Whole rows at a time: a screen is tens of millions of pixels, on the window's thread.
+            let row = |y: usize| src.get((y0 + y) * src_stride + x0..).and_then(|r| r.get(..w as usize));
+            if let (true, Some(a), Some(b)) = (w > 1, row(y_a), row(y_b)) {
+                let pairs = a.as_chunks::<2>().0.iter().zip(b.as_chunks::<2>().0);
+                next.extend(pairs.map(|(a, b)| ((a.iter().chain(b).map(|&v| u32::from(v)).sum::<u32>() + 2) / 4) as u8));
+                continue;
+            }
             for i in 0..nw as usize {
                 let (x_a, x_b) = (2 * i, (2 * i + 1).min(w as usize - 1));
                 let sum = at(x_a, y_a) + at(x_b, y_a) + at(x_a, y_b) + at(x_b, y_b);
@@ -206,6 +213,24 @@ mod tests {
         assert_eq!(left.mips.iter().map(|(w, h, _)| (*w, *h)).collect::<Vec<_>>(), [(2, 1), (1, 1)]);
         assert_eq!(left.mips[0].2, [255, 128], "columns 2 and 3: one lit, one dark");
         assert_eq!(img.regions, 1);
+    }
+
+    #[test]
+    fn a_mipmap_pixel_is_the_rounded_mean_of_the_four_under_it() {
+        const STRIDE: usize = 23;
+        let image: Vec<u8> = (0..STRIDE * 19).map(|i| (i * i * 31 % 251) as u8).collect();
+        for (width, height) in [(16, 8), (15, 7), (7, 15), (1, 9), (9, 1), (2, 1), (1, 1)] {
+            let rect = TileRect { x: 5, y: 3, width, height };
+            let mut below: Vec<Vec<u32>> =
+                (0..height as usize).map(|y| (0..width as usize).map(|x| u32::from(image[(3 + y) * STRIDE + 5 + x])).collect()).collect();
+            for (w, h, level) in mips(&image, STRIDE as u32, rect) {
+                let at = |x: usize, y: usize| below[y.min(below.len() - 1)][x.min(below[0].len() - 1)];
+                let mean = |x: usize, y: usize| (at(2 * x, 2 * y) + at(2 * x + 1, 2 * y) + at(2 * x, 2 * y + 1) + at(2 * x + 1, 2 * y + 1) + 2) / 4;
+                let want: Vec<Vec<u32>> = (0..h as usize).map(|y| (0..w as usize).map(|x| mean(x, y)).collect()).collect();
+                assert_eq!(level.iter().map(|&v| u32::from(v)).collect::<Vec<_>>(), want.concat(), "{width} × {height}, level {w} × {h}");
+                below = want;
+            }
+        }
     }
 
     #[test]

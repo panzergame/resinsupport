@@ -34,8 +34,8 @@ pub(crate) fn redo(s: &mut Session, _: &Value) -> Result<Value> {
 /// Put the session at `step`; returns where it was, as the same step.
 fn go_to(s: &mut Session, step: Snapshot) -> Snapshot {
     let Snapshot { label, command, serial, scene } = step;
-    let was = s.scene.restore(scene);
-    Snapshot { label, command, serial, scene: was }
+    let was = s.scene.restore(Arc::unwrap_or_clone(scene));
+    Snapshot { label, command, serial, scene: Arc::new(was) }
 }
 
 /// `ids?` (default the selected models): keep them and their supports for `edit.paste`, in place

@@ -243,10 +243,15 @@ pub(crate) fn vec3_param(p: &Value, key: &str) -> Result<Option<Vec3>> {
     }
 }
 
-/// An optional array of ids of `what` ("model", "support").
+/// The optional `ids`, of `what` ("model", "support").
 pub(crate) fn ids_param(p: &Value, what: &str) -> Result<Option<Vec<u64>>> {
-    let bad = || EngineError::BadParams(format!("`ids` must be an array of {what} ids"));
-    match p.get("ids") {
+    id_list_param(p, "ids", what)
+}
+
+/// The optional `key`, an array of ids of `what`.
+pub(crate) fn id_list_param(p: &Value, key: &str, what: &str) -> Result<Option<Vec<u64>>> {
+    let bad = || EngineError::BadParams(format!("`{key}` must be an array of {what} ids"));
+    match p.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Array(a)) => a.iter().map(|v| v.as_u64().ok_or_else(bad)).collect::<Result<_>>().map(Some),
         Some(_) => Err(bad()),

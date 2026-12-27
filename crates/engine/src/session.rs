@@ -61,6 +61,21 @@ pub struct Model {
     /// The file it was read from, and the hash of its bytes then; `None` for a model from no file
     /// or from a project saved before models kept theirs.
     pub source: Option<ModelSource>,
+    /// Of `mesh`, kept so that no frame walks its triangles for them.
+    measures: MeshMeasures,
+}
+
+/// What is measured once over a mesh's triangles, in its own coordinates.
+#[derive(Clone, Copy, Debug)]
+struct MeshMeasures {
+    bounds: Aabb3,
+    signed_volume: f64,
+}
+
+impl MeshMeasures {
+    fn of(mesh: &Mesh) -> MeshMeasures {
+        MeshMeasures { bounds: mesh.bounds(), signed_volume: mesh.signed_volume() }
+    }
 }
 
 impl Model {
@@ -97,11 +112,15 @@ impl Model {
     }
     /// The enclosed volume in the scene, mm³ (meaningless for an open mesh).
     pub fn volume(&self) -> f64 {
-        (self.mesh.signed_volume() * self.transform.determinant()).abs()
+        (self.measures.signed_volume * self.transform.determinant()).abs()
+    }
+    /// The mesh's bounds in its own coordinates.
+    pub fn mesh_bounds(&self) -> Aabb3 {
+        self.measures.bounds
     }
     /// The model's size along its own axes, scaled: what Scale's target sizes measure.
     pub fn scaled_size(&self) -> Vec3 {
-        let s = self.mesh.bounds().size();
+        let s = self.mesh_bounds().size();
         let k = self.placement.scale;
         Vec3::new(s.x * k.x, s.y * k.y, s.z * k.z)
     }
@@ -229,6 +248,24 @@ impl Scene {
     pub fn model(&self, id: u64) -> Option<&Model> {
         self.models.iter().find(|m| m.id == id)
     }
+    fn model_mut(&mut self, id: u64) -> Option<&mut Model> {
+        self.models.iter_mut().find(|m| m.id == id)
+    }
+    pub fn support(&self, id: u64) -> Option<&Support> {
+        self.supports.iter().find(|s| s.id == id)
+    }
+    pub fn brace(&self, id: u64) -> Option<&Brace> {
+        self.braces.iter().find(|b| b.id == id)
+    }
+    /// The supports a command acts on when given none: the selected ones and those with selected
+    /// parts.
+    pub fn selected_supports(&self) -> BTreeSet<u64> {
+        self.selected.iter().copied().chain(self.selected_parts.iter().map(|(id, _)| *id)).collect()
+    }
+    /// [`Scene::selected_supports`], each as the support whose pillar it shares.
+    pub fn selected_roots(&self) -> BTreeSet<u64> {
+        self.selected_supports().into_iter().filter_map(|id| self.root_of(id)).collect()
+    }
     /// How high above the plate lifted models sit.
     pub fn lift_height(&self) -> f64 {
         self.lift_height
@@ -253,20 +290,21 @@ impl Scene {
     }
     #[cfg(test)]
     pub(crate) fn add(&mut self, name: String, mesh: Mesh) -> u64 {
-        self.add_shared(name, Arc::new(mesh), None)
+        self.add_from(name, mesh, None)
     }
     /// [`Scene::add`] for a model read from the file `source` names.
     pub(crate) fn add_from(&mut self, name: String, mesh: Mesh, source: Option<ModelSource>) -> u64 {
-        self.add_shared(name, Arc::new(mesh), source)
-    }
-    fn add_shared(&mut self, name: String, mesh: Arc<Mesh>, source: Option<ModelSource>) -> u64 {
+        let mesh = Arc::new(mesh);
         let index = Arc::new(MeshIndex::new(&mesh));
         self.add_indexed(name, mesh, index, source)
     }
     fn add_indexed(&mut self, name: String, mesh: Arc<Mesh>, index: Arc<MeshIndex>, source: Option<ModelSource>) -> u64 {
         self.next_id += 1;
         self.bump();
-        let bounds = mesh.bounds();
+        // Copies share their mesh: it is measured once.
+        let known = self.models.iter().find(|m| Arc::ptr_eq(&m.mesh, &mesh)).map(|m| m.measures);
+        let measures = known.unwrap_or_else(|| MeshMeasures::of(&mesh));
+        let bounds = measures.bounds;
         let pivot = bounds.center();
         self.models.push(Model {
             id: self.next_id,
@@ -282,6 +320,7 @@ impl Scene {
             label: None,
             hidden: false,
             source,
+            measures,
         });
         self.next_id
     }
@@ -300,7 +339,7 @@ impl Scene {
         }
         self.bump();
         for (id, o) in edits {
-            if let Some(m) = self.models.iter_mut().find(|m| m.id == *id) {
+            if let Some(m) = self.model_mut(*id) {
                 m.slicing = *o;
             }
         }
@@ -318,7 +357,7 @@ impl Scene {
             return Ok(());
         }
         self.bump();
-        if let Some(m) = self.models.iter_mut().find(|m| m.id == id) {
+        if let Some(m) = self.model_mut(id) {
             m.label = label;
         }
         Ok(())
@@ -342,7 +381,7 @@ impl Scene {
             return Ok(());
         }
         self.bump();
-        if let Some(m) = self.models.iter_mut().find(|m| m.id == id) {
+        if let Some(m) = self.model_mut(id) {
             m.name = name.to_string();
         }
         Ok(())
@@ -375,7 +414,7 @@ impl Scene {
     }
     /// Whether support `id` is in the scene on a model that is not hidden.
     pub fn shows_support(&self, id: u64) -> bool {
-        self.supports.iter().find(|s| s.id == id).is_some_and(|s| self.shows(s.model))
+        self.support(id).is_some_and(|s| self.shows(s.model))
     }
     /// The scene without its hidden models and their supports, as [`Scene::remove_models`]
     /// leaves it: what is sliced.
@@ -406,7 +445,7 @@ impl Scene {
         self.bump();
         for (id, p, lifted, xf, bounds) in placed {
             let mut shift = None;
-            if let Some(m) = self.models.iter_mut().find(|m| m.id == id) {
+            if let Some(m) = self.model_mut(id) {
                 // Only a move carries placed corners: turned or scaled, the model leaves them where
                 // the user put them, and the tip stretches to them.
                 if p.rotation == m.placement.rotation && p.scale == m.placement.scale {
@@ -514,7 +553,8 @@ impl Scene {
         reach: impl Fn(&Support) -> f64,
     ) -> Result<(u64, Vec<u64>)> {
         let old = self.model(id).ok_or_else(|| EngineError::BadParams(format!("no model {id}")))?;
-        let bounds = mesh.bounds();
+        let measures = MeshMeasures::of(&mesh);
+        let bounds = measures.bounds;
         if bounds.is_empty() {
             return Err(EngineError::Failed(format!("model {id}: the new mesh has no triangles")));
         }
@@ -534,6 +574,7 @@ impl Scene {
             label: old.label.clone(),
             hidden: old.hidden,
             source,
+            measures,
         };
         // Where the old placement put the new pivot: the mesh's coordinates then map as before.
         let mut placement = old.placement;
@@ -580,7 +621,7 @@ impl Scene {
         }
         self.next_id += 1;
         let new_id = next.id;
-        if let Some(m) = self.models.iter_mut().find(|m| m.id == id) {
+        if let Some(m) = self.model_mut(id) {
             *m = next;
         }
         if self.selected_models.remove(&id) {
@@ -597,7 +638,7 @@ impl Scene {
         let (parent, preset) = match parent {
             Some(p) => {
                 let root = self.root_of(p).ok_or_else(|| EngineError::BadParams(format!("no support {p}")))?;
-                (Some(root), self.supports.iter().find(|s| s.id == root).map_or(preset, |s| s.preset))
+                (Some(root), self.support(root).map_or(preset, |s| s.preset))
             }
             None => (None, preset),
         };
@@ -755,7 +796,7 @@ impl Scene {
     pub(crate) fn add_braces(&mut self, pairs: &[(u64, u64, BraceParams)]) -> Result<Vec<u64>> {
         for (a, b, params) in pairs {
             for id in [a, b] {
-                if !self.supports.iter().any(|s| s.id == *id && s.parent.is_none()) {
+                if !self.support(*id).is_some_and(|s| s.parent.is_none()) {
                     return Err(EngineError::BadParams(format!("support {id} is not a support with a pillar")));
                 }
             }
@@ -902,7 +943,7 @@ impl Scene {
             let id = self.add_indexed(pm.name, pm.mesh, index, pm.source);
             let m = self.model(id).ok_or_else(|| EngineError::Internal(format!("model {id} went missing")))?;
             let (placement, transform, bounds) = m.placed(pm.placement, None)?;
-            if let Some(m) = self.models.iter_mut().find(|m| m.id == id) {
+            if let Some(m) = self.model_mut(id) {
                 m.placement = placement;
                 m.transform = transform;
                 m.bounds = bounds;
@@ -925,7 +966,7 @@ impl Scene {
                 Some(i) => {
                     let p = support_ids.get(i).copied().ok_or_else(|| bad("branches from no support before it"))?;
                     let root = self.root_of(p).ok_or_else(|| bad("branches from no support before it"))?;
-                    (Some(root), self.supports.iter().find(|s| s.id == root).map_or(preset, |s| s.preset))
+                    (Some(root), self.support(root).map_or(preset, |s| s.preset))
                 }
             };
             let model = *ids.get(ps.model).ok_or_else(|| bad("names no model"))?;
@@ -980,10 +1021,10 @@ impl Scene {
     }
     /// The support whose pillar `id` shares: itself unless it is a branch. `None` when `id` is unknown.
     pub fn root_of(&self, id: u64) -> Option<u64> {
-        let s = self.supports.iter().find(|s| s.id == id)?;
+        let s = self.support(id)?;
         match s.parent {
             None => Some(s.id),
-            Some(p) => self.supports.iter().find(|t| t.id == p && t.parent.is_none()).map(|t| t.id),
+            Some(p) => self.support(p).filter(|t| t.parent.is_none()).map(|t| t.id),
         }
     }
     /// [`Scene::remove_supports`] for the supports `gone` takes, without the bump.
@@ -1022,12 +1063,7 @@ impl Scene {
         self.braces.retain(|b| kept.iter().any(|s| s.id == b.a) && kept.iter().any(|s| s.id == b.b));
     }
     fn prune_selection(&mut self) {
-        let supports = &self.supports;
-        self.selected.retain(|id| supports.iter().any(|s| s.id == *id));
-        self.selected_parts.retain(|(id, _)| supports.iter().any(|s| s.id == *id));
-        let braces = &self.braces;
-        self.selected_braces.retain(|id| braces.iter().any(|b| b.id == *id));
-        let models = &self.models;
+        let (models, supports, braces) = (&self.models, &self.supports, &self.braces);
         let shows = |id: u64| models.iter().any(|m| m.id == id && !m.hidden);
         self.selected_models.retain(|id| shows(*id));
         let on_shown = |id: u64| supports.iter().any(|s| s.id == id && shows(s.model));
@@ -1075,7 +1111,8 @@ pub struct Snapshot {
     pub command: &'static str,
     /// Numbers steps in the order they were made, so a mark survives the oldest steps dropping.
     pub(crate) serial: u64,
-    pub scene: Scene,
+    /// Shared, so that copying the history to put back on failure copies no scene.
+    pub scene: Arc<Scene>,
 }
 
 /// Undo and redo. Taken out of the session while a command runs, so that `execute` copies only
@@ -1136,35 +1173,27 @@ impl Session {
         let history = if spec.undoable { None } else { Some(self.history.clone()) };
         let print = self.print_config.clone();
         let presets = self.presets.clone();
-        let restore = |s: &mut Session| {
-            s.scene = scene.clone();
-            s.camera = camera;
-            s.support_settings = settings;
-            s.print_config = print.clone();
-            s.presets = presets.clone();
-            if let Some(h) = &history {
-                s.history = h.clone();
-            }
-        };
         let outcome = catch_unwind(AssertUnwindSafe(|| (spec.run)(self, params)));
         let result = match outcome {
             Ok(Ok(v)) if self.camera.is_valid() => Ok(v),
-            Ok(Ok(_)) => {
-                restore(self);
-                Err(EngineError::Internal(format!("{id} left the camera invalid")))
-            }
-            Ok(Err(e)) => {
-                restore(self);
-                Err(e)
-            }
+            Ok(Ok(_)) => Err(EngineError::Internal(format!("{id} left the camera invalid"))),
+            Ok(Err(e)) => Err(e),
             Err(panic) => {
-                restore(self);
                 let msg = panic.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| panic.downcast_ref::<String>().cloned()).unwrap_or_default();
                 log::error!("command {id} panicked: {msg}");
                 Err(EngineError::Internal(format!("{id} panicked: {msg}")))
             }
         };
-        if result.is_ok() && spec.undoable && self.scene.revision != scene.revision {
+        if result.is_err() {
+            self.scene = scene;
+            self.camera = camera;
+            self.support_settings = settings;
+            self.print_config = print;
+            self.presets = presets;
+            if let Some(h) = history {
+                self.history = h;
+            }
+        } else if spec.undoable && self.scene.revision != scene.revision {
             self.record(spec, scene);
         }
         result
@@ -1179,7 +1208,7 @@ impl Session {
         if h.open.is_some() {
             h.open = Some(true);
         }
-        h.undo.push(Snapshot { label: spec.label, command: spec.id, serial: h.next_serial, scene: before });
+        h.undo.push(Snapshot { label: spec.label, command: spec.id, serial: h.next_serial, scene: Arc::new(before) });
         h.next_serial += 1;
         if h.undo.len() > MAX_UNDO {
             h.undo.remove(0);
@@ -1210,7 +1239,7 @@ impl Session {
     pub(crate) fn every_scene(&mut self, mut f: impl FnMut(&mut Scene) -> Result<()>) -> Result<()> {
         f(&mut self.scene)?;
         for step in self.history.undo.iter_mut().chain(self.history.redo.iter_mut()) {
-            f(&mut step.scene)?;
+            f(Arc::make_mut(&mut step.scene))?;
         }
         Ok(())
     }

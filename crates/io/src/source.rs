@@ -4,7 +4,11 @@ use sha2::{Digest, Sha256};
 
 /// The lowercase hex SHA-256 of `bytes`.
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    hex(&Sha256::digest(bytes))
+}
+
+fn hex(digest: &[u8]) -> String {
+    digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Whether `s` is shaped like [`sha256_hex`]'s answer.
@@ -46,7 +50,7 @@ pub fn file_sha256(path: &std::path::Path) -> Result<String, crate::IoError> {
         }
         hasher.update(buf.get(..n).unwrap_or(&[]));
     }
-    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(hex(&hasher.finalize()))
 }
 
 #[cfg(test)]

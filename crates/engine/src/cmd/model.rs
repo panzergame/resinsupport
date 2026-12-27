@@ -5,6 +5,7 @@ use resin_geom::{Affine3, Label, LabelSide, Placement, Vec3};
 use super::{ids_param, num_param, select_ids, str_param, vec3_param};
 use resin_slice::{SLICING_KEYS, field};
 
+use crate::presets::missing;
 use crate::{EngineError, LabelPresetKind, LabelSettings, Result, SCALE_RANGE, Session};
 
 fn bool_param(p: &Value, key: &str) -> Result<Option<bool>> {
@@ -206,11 +207,7 @@ pub(crate) fn select(s: &mut Session, p: &Value) -> Result<Value> {
 /// clearing first, then the setting, for each model; all or nothing.
 pub(crate) fn slicing(s: &mut Session, p: &Value) -> Result<Value> {
     let ids = targets(s, p)?;
-    if let Value::Object(o) = p
-        && let Some(k) = o.keys().find(|k| !["ids", "set", "clear"].contains(&k.as_str()))
-    {
-        return Err(EngineError::BadParams(format!("unknown parameter `{k}`")));
-    }
+    refuse_unknown(p, &["ids", "set", "clear"])?;
     let clear: Vec<&str> = match p.get("clear") {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::String(all)) if all == "all" => SLICING_KEYS.to_vec(),
@@ -296,7 +293,7 @@ pub(crate) fn label(s: &mut Session, p: &Value) -> Result<Value> {
         None => {}
         Some(Value::Null) => label.preset = None,
         Some(Value::String(name)) => {
-            let preset = s.presets.label.find(name).ok_or_else(|| EngineError::BadParams(format!("there is no label preset named {name}")))?;
+            let preset = s.presets.label.find(name).ok_or_else(|| missing::<LabelPresetKind>(name))?;
             label = preset.applied(&label);
         }
         Some(_) => return Err(EngineError::BadParams("`preset` must be a string or null".into())),

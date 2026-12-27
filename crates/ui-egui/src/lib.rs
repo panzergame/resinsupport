@@ -26,6 +26,7 @@ pub mod preferences;
 pub mod prefs;
 pub mod prefs_writer;
 pub mod print_settings;
+mod settings_diff;
 pub mod slice_runner;
 pub mod source_watch;
 pub mod support_brace;
@@ -50,6 +51,7 @@ mod web_shelf;
 pub mod web_worker;
 
 use resin_engine::Session;
+use resin_engine::io::project::is_project_path;
 use resin_engine::render::{Camera, CameraAnim};
 use serde_json::{Value, json};
 
@@ -118,6 +120,28 @@ pub(crate) enum ActiveTool {
     /// This support's tip being moved, hidden until the next press, in Support edition. As for a
     /// branch, the scene is left alone until that press.
     MoveTip(u64),
+}
+
+impl ActiveTool {
+    /// Whether undo and redo leave it open. Those that do check every frame that what they hold is
+    /// still there: branching its parent (`supports::handle`), the label and brace cards their
+    /// model and supports.
+    fn survives_undo(&self) -> bool {
+        match self {
+            ActiveTool::Branch(_) | ActiveTool::Label(_) | ActiveTool::Brace(_) => true,
+            ActiveTool::Transform(_) | ActiveTool::Duplicate | ActiveTool::Line(_) | ActiveTool::MoveTip(_) => false,
+        }
+    }
+
+    /// Catalog id of what the status bar asks for while it waits for a press in the view.
+    fn prompt(&self) -> Option<&'static str> {
+        match self {
+            ActiveTool::Branch(_) => Some("status.branch_place"),
+            ActiveTool::MoveTip(_) => Some("status.tip_place"),
+            ActiveTool::Line(t) => t.to.is_none().then_some("status.line_place"),
+            ActiveTool::Transform(_) | ActiveTool::Duplicate | ActiveTool::Label(_) | ActiveTool::Brace(_) => None,
+        }
+    }
 }
 
 pub struct ResinApp {
@@ -345,11 +369,27 @@ impl ResinApp {
         }
     }
 
+    /// Whether the window is in `mode`, the edition the tool named `tool` (a catalog id) works in; if
+    /// not, the status bar says it is needed.
+    pub(crate) fn in_edition(&mut self, mode: EditMode, tool: &'static str) -> bool {
+        if self.mode == mode {
+            return true;
+        }
+        let needs = match mode {
+            EditMode::Object => "tool.needs_object_edition",
+            EditMode::Support => "tool.needs_support_edition",
+            // No tool opens in Slice edition.
+            EditMode::Slice => return false,
+        };
+        self.status = Some((i18n::format(needs, &[("tool", &i18n::tr(tool))]), true));
+        false
+    }
+
     /// Whether the kept job or the running one matches the scene and settings, or the user
     /// cancelled at them: nothing to start.
     fn slice_is_fresh(&self) -> bool {
         let stamp = self.session.slice_stamp();
-        self.session.job_is_current() || self.slicer.running_stamp() == Some(stamp) || self.slicer.held == Some(stamp)
+        self.session.job_matches(stamp) || self.slicer.running_stamp() == Some(stamp) || self.slicer.held == Some(stamp)
     }
 
     /// Slice the scene as it is now, cancelling a job already running.
@@ -412,9 +452,7 @@ impl ResinApp {
             transform::abort_typed(self);
             return;
         }
-        // Branching stays until Esc: its parent is checked every frame (`supports::handle`), as the
-        // label and brace cards check their model and supports.
-        if !matches!(self.tool, Some(ActiveTool::Branch(_) | ActiveTool::Label(_) | ActiveTool::Brace(_))) {
+        if !self.tool.as_ref().is_some_and(ActiveTool::survives_undo) {
             self.tool = None;
         }
         let (id, msg) = if forward { ("edit.redo", "status.redone") } else { ("edit.undo", "status.undone") };
@@ -463,7 +501,7 @@ impl ResinApp {
         let to = self.session.camera;
         if to != from {
             self.session.camera = from;
-            self.anim = Some(CameraAnim::new(from, to, self.now()));
+            self.anim = Some(CameraAnim::new(from, to, self.time));
         }
     }
 
@@ -480,10 +518,6 @@ impl ResinApp {
         } else {
             ctx.request_repaint();
         }
-    }
-
-    fn now(&self) -> f64 {
-        self.time
     }
 
     fn aspect(&self) -> f64 {
@@ -618,11 +652,17 @@ impl ResinApp {
         }
     }
 
-    fn open_now(&mut self, path: &std::path::Path) {
-        let Some(path_str) = path.to_str() else {
+    /// `path` as a command's parameter, or say in the status bar why it cannot be one.
+    fn utf8_path<'a>(&mut self, path: &'a std::path::Path) -> Option<&'a str> {
+        let utf8 = path.to_str();
+        if utf8.is_none() {
             self.status = Some((i18n::format("status.bad_utf8", &[("path", &path.display())]), true));
-            return;
-        };
+        }
+        utf8
+    }
+
+    fn open_now(&mut self, path: &std::path::Path) {
+        let Some(path_str) = self.utf8_path(path) else { return };
         // What the tool remembers describes models the open removes.
         self.tool = None;
         let from = self.session.camera;
@@ -672,10 +712,7 @@ impl ResinApp {
     }
 
     fn save_to(&mut self, path: &std::path::Path) {
-        let Some(path_str) = path.to_str() else {
-            self.status = Some((i18n::format("status.bad_utf8", &[("path", &path.display())]), true));
-            return;
-        };
+        let Some(path_str) = self.utf8_path(path) else { return };
         if self.run("file.save", json!({ "path": path_str })).is_some() {
             self.status = Some((i18n::format("status.saved", &[("name", &file_name(path))]), false));
         }
@@ -698,7 +735,7 @@ impl ResinApp {
     /// Import these files; into an empty scene, the view is then fitted to all of them at once.
     /// A project among them (the last one) is opened first, replacing the scene, and they join it.
     fn import_all(&mut self, paths: Vec<std::path::PathBuf>) {
-        let (mut projects, paths): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| is_project(p));
+        let (mut projects, paths): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| is_project_path(p));
         if let Some(project) = projects.pop() {
             self.open_project(project, paths);
             return;
@@ -722,10 +759,7 @@ impl ResinApp {
     fn import(&mut self, path: &std::path::Path) {
         // Command parameters are JSON strings, and serialising a non-UTF-8 path through `json!`
         // would panic.
-        let Some(path_str) = path.to_str() else {
-            self.status = Some((i18n::format("status.bad_utf8", &[("path", &path.display())]), true));
-            return;
-        };
+        let Some(path_str) = self.utf8_path(path) else { return };
         if let Some(v) = self.run(
             "file.import_stl",
             json!({ "path": path_str, "fit": false, "lifted": self.prefs.lift_on_import, "arrange": self.prefs.arrange_on_import }),
@@ -772,13 +806,7 @@ impl ResinApp {
                     ));
                 }
             } else {
-                let placing = match &self.tool {
-                    Some(ActiveTool::Branch(_)) => Some("status.branch_place"),
-                    Some(ActiveTool::MoveTip(_)) => Some("status.tip_place"),
-                    Some(ActiveTool::Line(t)) if t.to.is_none() => Some("status.line_place"),
-                    _ => None,
-                };
-                if let Some(msg) = placing {
+                if let Some(msg) = self.tool.as_ref().and_then(ActiveTool::prompt) {
                     ui.separator();
                     ui.label(i18n::tr(msg));
                 }
@@ -950,12 +978,14 @@ impl ResinApp {
             ui.label(msg);
             return;
         }
-        if !self.session.job_is_current() && self.slicer.held == Some(self.session.slice_stamp()) {
+        let stamp = self.session.slice_stamp();
+        let current = self.session.job_matches(stamp);
+        if !current && self.slicer.held == Some(stamp) {
             ui.label(i18n::tr("status.slice_cancelled"));
             return;
         }
         let Some(job) = self.session.job() else { return };
-        if !self.session.job_is_current() {
+        if !current {
             ui.label(i18n::tr("status.slice_stale"));
             return;
         }
@@ -996,13 +1026,9 @@ const DEFAULT_MAX_TEXTURE: u32 = 8192;
 /// A project file's extension.
 const PROJECT: &str = resin_engine::io::project::EXTENSION;
 
-fn is_project(path: &std::path::Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case(PROJECT))
-}
-
 /// `path`, with the project extension added unless it has it: file dialogs leave it to the name typed.
 fn with_project_extension(path: std::path::PathBuf) -> std::path::PathBuf {
-    if is_project(&path) {
+    if is_project_path(&path) {
         return path;
     }
     let mut s = path.into_os_string();

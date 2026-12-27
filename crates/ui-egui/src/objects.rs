@@ -39,12 +39,12 @@ pub fn handle(app: &mut ResinApp, ui: &egui::Ui, proj: &Proj, resp: &egui::Respo
 fn object_hit(app: &ResinApp, o: Vec3, d: Vec3, one: bool) -> Vec<u64> {
     let scene = &app.session.scene;
     let preset = *app.session.support_settings();
-    let model_of = |id: u64| scene.supports().iter().find(|s| s.id == id).map(|s| s.model);
+    let model_of = |id: u64| scene.support(id).map(|s| s.model);
     let surface = scene.ray_hit(o, d).map(|(id, h)| (vec![id], h.t));
     let support = app.routes.piece_hit(scene, &preset, o, d, true, |_| f64::INFINITY).and_then(|(id, _, t)| Some((vec![model_of(id)?], t)));
     let raft = app.routes.raft_hit(scene, o, d).map(|(id, t)| (vec![id], t));
     let brace = app.routes.brace_hits(scene, &preset, o, d).filter_map(|(id, t)| {
-        let b = scene.braces().iter().find(|b| b.id == id)?;
+        let b = scene.brace(id)?;
         let mut ids: Vec<u64> = [b.a, b.b].into_iter().filter_map(model_of).collect();
         ids.sort_unstable();
         ids.dedup();

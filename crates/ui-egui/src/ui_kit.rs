@@ -37,7 +37,8 @@ pub use fields::{
 pub use figure::{FigureField, FigureSlot, MARKER_RADIUS, figure_grid, figure_marker};
 pub use keys::{CapLook, key_cap, key_caption, shortcut_row};
 pub use layout::{
-    StatusTone, action_row, caption, hint, row, scope, scroll_list, separator, sized_row, status_line, value_row, warning_caption, wide_button,
+    StatusTone, action_row, caption, cell, column_width, hint, row, scope, scroll_list, separator, sized_row, status_line, value_row,
+    warning_caption, wide_button,
 };
 pub use list::{BrowserRow, BrowserRowResponse, RenameEnd, RowAction, browser_row, rename_row};
 pub use menu::{MenuItem, menu_list, menu_separator};

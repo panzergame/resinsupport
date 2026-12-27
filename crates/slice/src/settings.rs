@@ -784,6 +784,11 @@ impl PrintSettings {
         self.layer_motion(layer).exposure as f32
     }
 
+    /// Layer `layer`'s light power, 0 to 255: the bottom layers' for them, the regular one for the others.
+    pub fn light_power(&self, layer: u32) -> u8 {
+        if layer < self.layers.bottom_count { self.exposure.bottom_power } else { self.exposure.power }
+    }
+
     /// Whether layer `layer` is exposed as a bottom layer, steps between, or is a normal one.
     pub fn exposure_kind(&self, layer: u32) -> ExposureKind {
         let (bottom, transition) = (self.layers.bottom_count, self.layers.transition_count);

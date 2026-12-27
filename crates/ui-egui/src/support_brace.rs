@@ -120,8 +120,7 @@ impl BraceState {
 
 /// Open the card, in Support edition.
 pub fn open(app: &mut ResinApp) {
-    if app.mode != EditMode::Support {
-        app.status = Some((i18n::format("tool.needs_support_edition", &[("tool", &i18n::tr("tool.brace"))]), true));
+    if !app.in_edition(EditMode::Support, "tool.brace") {
         return;
     }
     app.status = None;
@@ -138,12 +137,7 @@ pub(crate) fn tool(app: &ResinApp) -> Option<&Preview> {
 
 /// The selected supports and those with selected parts, each the one whose pillar it shares.
 fn selected_roots(app: &ResinApp) -> Vec<u64> {
-    let scene = &app.session.scene;
-    let mut ids: Vec<u64> =
-        scene.selected.iter().copied().chain(scene.selected_parts.iter().map(|(id, _)| *id)).filter_map(|id| scene.root_of(id)).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    ids
+    app.session.scene.selected_roots().into_iter().collect()
 }
 
 /// A press on support `id`, any part of it, while the card is open: every tip on its pillar is

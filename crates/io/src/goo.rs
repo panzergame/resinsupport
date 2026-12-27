@@ -27,7 +27,7 @@ use md5::{Digest, Md5};
 use resin_slice::{Cancel, PrintSettings, Progress, Run, SlicedJob, Travel};
 
 use crate::IoError;
-use crate::ctb::Phases;
+use crate::ctb::{Phases, section};
 use crate::printer_file::{Preview, Previews};
 
 /// The previews a GOO file holds, small then large, in [`Previews`]' order.
@@ -327,15 +327,6 @@ impl<'a> In<'a> {
     }
 }
 
-/// `len` bytes at `offset`, or an error if they are not all inside `bytes`.
-fn section(bytes: &[u8], offset: u64, len: u64) -> Result<&[u8], IoError> {
-    let end = offset.checked_add(len).ok_or_else(|| IoError::Format("an offset overflows".into()))?;
-    match (usize::try_from(offset), usize::try_from(end)) {
-        (Ok(from), Ok(to)) => bytes.get(from..to).ok_or_else(|| IoError::Format(format!("{len} bytes at {offset} are past the file's end"))),
-        _ => Err(IoError::Format("an offset is past the file's end".into())),
-    }
-}
-
 impl Header {
     /// The header's motion fields, in the file's order: each phase's distance and speed, the
     /// lifts' then the retracts' first phases, then the second phases.
@@ -567,7 +558,7 @@ fn per_layer(job: &SlicedJob) -> bool {
 }
 
 fn light_pwm(s: &PrintSettings, i: u32) -> u16 {
-    u16::from(if i < s.layers.bottom_count { s.exposure.bottom_power } else { s.exposure.power })
+    u16::from(s.light_power(i))
 }
 
 /// The header for `job`; the offsets and V5's tables are the caller's.
@@ -576,7 +567,6 @@ fn header(job: &SlicedJob, opts: &GooOptions) -> Result<Header, IoError> {
     let res = |v: u32| u16::try_from(v).map_err(|_| IoError::Format(format!("GOO holds resolutions up to 65535 pixels, not {v}")));
     let version = if opts.version < 10 { format!("V{}.0", opts.version) } else { format!("V{}.{}", opts.version / 10, opts.version % 10) };
     let volume = job.stats.volume_ml;
-    let x = &s.estimates;
     Ok(Header {
         version,
         software: SOFTWARE.into(),
@@ -616,8 +606,8 @@ fn header(job: &SlicedJob, opts: &GooOptions) -> Result<Header, IoError> {
         per_layer_settings: per_layer(job),
         print_time: job.stats.print_time_s.ceil() as u32,
         volume: (volume * 1000.0) as f32,
-        weight_g: (volume * x.resin_density) as f32,
-        cost: if x.bottle_volume > 0.0 { (volume / x.bottle_volume * x.bottle_cost) as f32 } else { 0.0 },
+        weight_g: job.weight_g() as f32,
+        cost: job.cost() as f32,
         currency: CURRENCY.into(),
         layer_content_offset: HEADER_SIZE as u32,
         grey_scale_level: 1,
