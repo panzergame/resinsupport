@@ -850,13 +850,22 @@ mod tests {
 
     #[test]
     fn a_solid_with_its_own_settings_slices_with_them_and_the_others_with_the_jobs() {
+        // The default printer's pixels on a screen just round the cubes: the same edges and blur,
+        // without its 33 million pixels a layer.
+        let on_small_screen = |solids| {
+            let mut i = input(solids);
+            let (pitch_x, pitch_y) = i.profile.pixel_pitch();
+            (i.profile.resolution_x, i.profile.resolution_y) = (1280, 480);
+            (i.profile.display_x, i.profile.display_y) = (1280.0 * pitch_x, 480.0 * pitch_y);
+            i
+        };
         let (left, right) = (cuboid([-15.0, -5.0, 0.0], [-5.0, 5.0, 2.0]), cuboid([5.0, -5.0, 0.0], [15.0, 5.0, 2.0]));
-        let plain = input(vec![left.clone(), right.clone()]);
+        let plain = on_small_screen(vec![left.clone(), right.clone()]);
         let mut blurred_all = plain.clone();
         blurred_all.settings.slicing.blur_passes = 2;
         let mut blurred_right = plain.clone();
         blurred_right.solids[1].slicing = Some(blurred_all.settings.slicing);
-        let width = u64::from(plain.profile.resolution_x);
+        let width = plain.profile.resolution_x as usize;
         // Each layer's left half from one job and right half from another.
         let halves = |job: &SlicedJob, right: bool| -> Vec<Vec<u8>> {
             job.layers
@@ -864,7 +873,8 @@ mod tests {
                 .map(|l| {
                     let mut bitmap = Vec::new();
                     l.decode_into(job.profile.resolution_x, job.profile.resolution_y, &mut bitmap);
-                    bitmap.iter().enumerate().filter(|(p, _)| (*p as u64 % width >= width / 2) == right).map(|(_, &g)| g).collect()
+                    let half = if right { width / 2..width } else { 0..width / 2 };
+                    bitmap.chunks_exact(width).map(|row| &row[half.clone()]).collect::<Vec<_>>().concat()
                 })
                 .collect()
         };
@@ -876,12 +886,12 @@ mod tests {
         assert_eq!(mixed.settings, plain.settings, "the job keeps the plate's");
 
         // Its own settings the same as the job's: one group, the same job.
-        let mut same = input(vec![left.clone(), right.clone()]);
+        let mut same = on_small_screen(vec![left.clone(), right.clone()]);
         same.solids[1].slicing = Some(same.settings.slicing);
         assert_eq!(run(&same).layers, plain.layers);
 
         // A taller solid with more Z cuts: the layers reach its top; a bad setting is refused.
-        let mut tall = input(vec![left, cuboid([5.0, -5.0, 0.0], [15.0, 5.0, 3.0])]);
+        let mut tall = on_small_screen(vec![left, cuboid([5.0, -5.0, 0.0], [15.0, 5.0, 3.0])]);
         let mut z = tall.settings.slicing;
         z.anti_aliasing_z = 4;
         tall.solids[1].slicing = Some(z);
