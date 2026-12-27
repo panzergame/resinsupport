@@ -113,6 +113,7 @@ pub const ACTIONS: &[Action] = &[
     action("support.clear", Scope::Support, &[]),
     action("support.line", Scope::Support, &["L"]),
     Action { id: "support.see_through", scope: Scope::Support, kind: Kind::Hold, defaults: &["X"] },
+    Action { id: "support.select_only", scope: Scope::Support, kind: Kind::Hold, defaults: &["Shift+X"] },
     action("view.back", Scope::All, &[]),
     action("view.bottom", Scope::All, &[]),
     action("view.fit", Scope::All, &["F"]),
@@ -344,7 +345,7 @@ fn action_for(app: &ResinApp, key: &str) -> Option<&'static Action> {
 }
 
 /// Whether a held action's key is down now, with its modifiers (others may be held too: Shift
-/// still toggles the selection while X is held).
+/// adds to the selection whatever else is held).
 pub fn held(app: &ResinApp, input: &egui::InputState, id: &str) -> bool {
     let Some(a) = find(id) else { return false };
     input.focused

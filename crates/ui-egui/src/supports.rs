@@ -13,6 +13,8 @@
 //! from then on. While a tip line is out (`support_line`), a press only places its other end.
 //! While X is held, the supports are drawn see-through in a lens round the pointer and nothing
 //! but the models' surface is picked: a press places a tip even over a support.
+//! While Shift+X is held it is the other way round: only supports and braces are picked, and a press
+//! never places a tip; Shift adds to the selection as it always does.
 //! A press places a new tip only while no tool is open: under the brace card a model's surface
 //! counts as empty space, and presses only select.
 //! Every change goes through the `support.*` commands.
@@ -43,8 +45,9 @@ pub enum Hover {
     Brace(u64),
 }
 
-/// The pointer, the view, the scene revision, the routes' changes, `see_through` and the tool open.
-type PickKey = (Pos2, Camera, egui::Rect, u64, u64, bool, Option<std::mem::Discriminant<ActiveTool>>);
+/// The pointer, the view, the scene revision, the routes' changes, `see_through`,
+/// `select_only` and the tool open.
+type PickKey = (Pos2, Camera, egui::Rect, u64, u64, bool, bool, Option<std::mem::Discriminant<ActiveTool>>);
 
 /// The pointer's pick, kept until the pointer, the camera or the scene changes: a ray cast per
 /// frame while nothing moves would be wasted.
@@ -55,6 +58,9 @@ pub struct SupportTool {
     key: Option<PickKey>,
     /// X is held over the view: only the surface is picked.
     pub see_through: bool,
+    /// Shift+X is held over the view, with no tool open that needs the surface: only supports are
+    /// picked.
+    pub select_only: bool,
     /// The pointer while `see_through`: the supports are drawn see-through round it.
     pub lens: Option<Pos2>,
     /// While the arrows are dragged: each joint they move and where it was when the drag began.
@@ -87,6 +93,7 @@ impl SupportTool {
         self.hover = None;
         self.key = None;
         self.see_through = false;
+        self.select_only = false;
         self.lens = None;
     }
 }
@@ -152,12 +159,16 @@ pub fn handle(app: &mut ResinApp, ui: &egui::Ui, proj: &Proj, resp: &egui::Respo
     // A held right button may still become a click: the preview stays until it orbits.
     let busy = ui.input(|i| i.pointer.primary_down() || i.pointer.middle_down() || i.pointer.is_decidedly_dragging() || i.key_down(egui::Key::Space));
     let pointer = resp.hover_pos().filter(|_| !busy && ui.is_enabled());
-    let see_through = ui.is_enabled() && !ui.ctx().text_edit_focused() && ui.input(|i| crate::keymap::held(app, i, "support.see_through"));
-    app.supports.see_through = see_through;
+    let held = |id: &str| ui.is_enabled() && !ui.ctx().text_edit_focused() && ui.input(|i| crate::keymap::held(app, i, id));
+    // Its default key is the see-through one with Shift, which `held` sees held too. A tool that puts
+    // a tip on the surface keeps seeing through.
+    let select_only = matches!(app.tool, None | Some(ActiveTool::Brace(_))) && held("support.select_only");
+    let see_through = !select_only && held("support.see_through");
+    (app.supports.see_through, app.supports.select_only) = (see_through, select_only);
     match pointer {
         Some(p) => {
             let tool = app.tool.as_ref().map(std::mem::discriminant);
-            let key = Some((p, proj.cam, proj.rect, app.session.scene.revision(), app.routes.changes(), app.supports.see_through, tool));
+            let key = Some((p, proj.cam, proj.rect, app.session.scene.revision(), app.routes.changes(), see_through, select_only, tool));
             if app.supports.key != key {
                 app.supports.hover = pick(app, proj, p);
                 app.supports.key = key;
@@ -166,7 +177,7 @@ pub fn handle(app: &mut ResinApp, ui: &egui::Ui, proj: &Proj, resp: &egui::Respo
         None => app.supports.clear(),
     }
     // Not filtered as the pick is: the lens stays through the press that places a tip.
-    app.supports.see_through = see_through;
+    (app.supports.see_through, app.supports.select_only) = (see_through, select_only);
     app.supports.lens = resp.hover_pos().filter(|_| see_through);
     if matches!(app.supports.hover, Some(Hover::Support(_) | Hover::Part(..) | Hover::TipHandle(_) | Hover::Brace(_))) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -197,7 +208,7 @@ pub fn handle(app: &mut ResinApp, ui: &egui::Ui, proj: &Proj, resp: &egui::Respo
     // is drawn over the tip.
     if let Some((t, id)) = app.supports.last_tip_press.take()
         && !app.supports.see_through
-        && crate::support_brace::tool(app).is_none()
+        && !selects_only(app)
         && now - t <= delay
         && on_tip(app, proj, at, id)
     {
@@ -278,9 +289,9 @@ pub fn tip_preview(app: &ResinApp) -> Option<(Vec3, Vec3)> {
 }
 
 /// The contact handles: on each selected support's tip, in Support edition, while no tool is
-/// open, the size of the contact sphere. Each one's support, centre and radius.
+/// open nor Shift+X held, the size of the contact sphere. Each one's support, centre and radius.
 pub fn tip_handles(app: &ResinApp) -> Vec<(u64, Vec3, f64)> {
-    if app.mode != crate::EditMode::Support || app.tool.is_some() {
+    if app.mode != crate::EditMode::Support || app.tool.is_some() || app.supports.select_only {
         return Vec::new();
     }
     let settings = app.session.support_settings();
@@ -322,14 +333,19 @@ fn pillar_alpha_at(back_z: f64) -> f32 {
     ((1.0 - t) * (1.0 - t)) as f32
 }
 
+/// Whether presses only select supports and braces: under the brace card, or while Shift+X is held.
+fn selects_only(app: &ResinApp) -> bool {
+    app.supports.select_only || crate::support_brace::tool(app).is_some()
+}
+
 /// How near a tip or a joint the pointer must come at least, in points of the screen: what is
 /// drawn smaller is still picked in this radius, so zooming out makes none hard to select.
 const LEAST_PICK: f64 = 4.0;
 
-/// `LEAST_PICK` at `at`'s depth, in mm. Without a bound under the brace card: no press places a tip
-/// there, so nothing beside a support needs the room.
+/// `LEAST_PICK` at `at`'s depth, in mm. Without a bound while presses only select: none places a
+/// tip, so nothing beside a support needs the room.
 fn least_radius(app: &ResinApp, proj: &Proj, at: Vec3) -> f64 {
-    if crate::support_brace::tool(app).is_some() { f64::INFINITY } else { LEAST_PICK * proj.mm_per_point(at) }
+    if selects_only(app) { f64::INFINITY } else { LEAST_PICK * proj.mm_per_point(at) }
 }
 
 /// The radius support `s`'s contact is picked in: as drawn, or [`least_radius`] up to [`tip_radius`].
@@ -354,7 +370,7 @@ pub(crate) fn part_param(id: u64, part: SupportPart) -> Value {
 /// While a tip is moved or a branch placed, the surface alone. Otherwise a contact handle, then a selected joint's
 /// handle, win over everything: they are drawn over everything. Otherwise the nearest of a
 /// support's solids and the models' surface: a press beside a tip as drawn, but for
-/// [`LEAST_PICK`], reaches the surface. Under the brace card a support wins within the tip's radius
+/// [`LEAST_PICK`], reaches the surface. While presses only select a support wins within the tip's radius
 /// past the surface too. The surface is no pick under
 /// a tool that puts no tip there.
 fn pick(app: &ResinApp, proj: &Proj, p: Pos2) -> Option<Hover> {
@@ -370,7 +386,7 @@ fn pick(app: &ResinApp, proj: &Proj, p: Pos2) -> Option<Hover> {
     let on_surface = |(model, h): (u64, resin_engine::geom::RayHit)| {
         // In the scene, as `support.add` takes it: the mesh's own normal is off for a turned model.
         let normal = scene.model(model).and_then(|m| m.face_normal(h.triangle)).unwrap_or(-d);
-        (places || app.tool.is_none()).then_some(Hover::Surface { model, point: h.point, normal })
+        (places || (app.tool.is_none() && !selects_only(app))).then_some(Hover::Surface { model, point: h.point, normal })
     };
     // Its own hidden tip must not stand in the way; nor may a tip under a line's other end or a
     // branch's, nor any support while seeing through them.
@@ -384,7 +400,7 @@ fn pick(app: &ResinApp, proj: &Proj, p: Pos2) -> Option<Hover> {
     if let Some((id, joint, _)) = app.routes.joint_hit(scene, settings, o, d) {
         return Some(Hover::Part(id, SupportPart::Joint(joint)));
     }
-    let past = if crate::support_brace::tool(app).is_some() { tip_radius(app) } else { 0.0 };
+    let past = if selects_only(app) { tip_radius(app) } else { 0.0 };
     let tip = scene.support_hit(o, d, |s| contact_radius(app, proj, s)).map(|(id, t)| (Hover::Support(id), t));
     // Pillars faded this far take no pick: a press goes through them to the surface.
     let pillars = pillar_alpha(app) >= PILLAR_PICK_ALPHA;
@@ -590,6 +606,37 @@ mod tests {
         frame(&mut app, vec![x(false)], 0.4);
         assert!(!app.supports.see_through && app.supports.lens.is_none());
         assert!(matches!(app.supports.hover, Some(Hover::Support(_))), "{:?}", app.supports.hover);
+
+        // With Shift too, supports alone: no lens, and a press on the model places nothing.
+        let shift = |app: &mut ResinApp, pos: Pos2, events: Vec<egui::Event>, time: f64| {
+            let events = [egui::Event::ModifiersChanged(egui::Modifiers::SHIFT), egui::Event::PointerMoved(pos)].into_iter().chain(events).collect();
+            let raw = egui::RawInput { screen_rect: Some(rect), time: Some(time), events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                let resp = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+                handle(app, ui, &proj, &resp);
+            });
+            out.textures_delta.clear();
+        };
+        let press = |pos: Pos2, pressed: bool| {
+            vec![egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::SHIFT }]
+        };
+        let bare = proj.to_screen(Vec3::new(15.0, 15.0, 10.0)).unwrap();
+        let (supports, depth) = (app.session.scene.supports().len(), app.session.undo_depth());
+        let held = egui::Event::Key { key: egui::Key::X, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::SHIFT };
+        shift(&mut app, bare, vec![held], 1.0);
+        assert!(app.supports.select_only && !app.supports.see_through && app.supports.lens.is_none());
+        assert_eq!(app.supports.hover, None, "no tip shown on the model");
+        // Twice quickly on the tip, a selected one the second time: neither a branch nor a move.
+        for (pos, time, selected) in [(tip, 2.0, 1), (bare, 3.0, 1), (tip, 4.0, 0), (tip, 4.1, 1), (tip, 5.0, 0)] {
+            shift(&mut app, pos, press(pos, true), time);
+            shift(&mut app, pos, press(pos, false), time + 0.05);
+            assert_eq!((app.session.scene.selected.len(), app.tool.is_some()), (selected, false), "at {time}");
+        }
+        assert_eq!((app.session.scene.supports().len(), app.session.undo_depth()), (supports, depth), "no tip placed");
+        // Let go: a press on the model places a tip again.
+        app.boxsel = None;
+        frame(&mut app, vec![x(false), egui::Event::ModifiersChanged(egui::Modifiers::NONE), egui::Event::PointerMoved(bare)], 6.0);
+        assert!(!app.supports.select_only && matches!(app.supports.hover, Some(Hover::Surface { .. })), "{:?}", app.supports.hover);
     }
 
     /// Looking up at the supports, their pillars fade, from 30° below the plate to gone straight up,

@@ -210,6 +210,7 @@
   "prefs.key.support.clear": "Clear the supports",
   "prefs.key.support.line": "Tip line",
   "prefs.key.support.see_through": "Hide supports around the pointer",
+  "prefs.key.support.select_only": "Select supports only",
   "prefs.key.view.back": "Back view",
   "prefs.key.view.bottom": "Bottom view",
   "prefs.key.view.fit": "Fit the view",

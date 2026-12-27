@@ -169,6 +169,7 @@ Each category ends with **Not yet**: what nobody has built, taken from `ROADMAP.
 - On the Support tab (Tab); a 0.5 mm tip; a click on a tip selects it (Shift toggles); Delete removes it.
 - While a tool is open (Tip Line, Brace, a branch, a tip being moved), a click never places a separate tip: it does what that tool needs. Under the Brace card it only selects.
 - A click just beside a tip places another one: a tip takes the click only where it is drawn, or within 4 points of the pointer when it is drawn smaller than that, so zooming in gives room and zooming out keeps tips easy to select. Hold X to place tips through supports.
+- Hold Shift+X to pick supports and braces only: a click on the model places no tip, clicks add to the selection or take out of it, and a drag from the model draws a selection box.
 - Box selection works on supports too.
 - Delete takes only what is selected; Clear Supports on the ribbon removes every support and brace, and keeps the models. Both can be undone.
 - Commands: `support.add`, `support.select`, `support.delete`, `support.clear`

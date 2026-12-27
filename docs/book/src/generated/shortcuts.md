@@ -49,6 +49,7 @@
 | Clear the supports | none |
 | Tip line | <kbd>L</kbd> |
 | Hide supports around the pointer | <kbd>X</kbd> (hold) |
+| Select supports only | <kbd>Shift+X</kbd> (hold) |
 
 ### Slice
 
