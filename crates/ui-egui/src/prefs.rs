@@ -97,6 +97,9 @@ preference_settings! {
     /// no page, like `support_settings`. A kind or a row that does not read is left out
     /// ([`resin_engine::PresetLibraries::from_stored`]).
     presets: resin_engine::PresetLibraries = resin_engine::PresetLibraries::default();
+    /// The label preset last used on the label card, which a new label follows; empty for none. A
+    /// name no longer in `presets` is passed over. Tool data, on no page, like `presets`.
+    last_label_preset: String = String::new();
     /// Imported models are lifted (off: they stay where the file puts them, as before lifting).
     lift_on_import: bool = true, GENERAL => check("prefs.lift_on_import", "prefs.lift_on_import.help");
     /// Imported models are arranged on the plate around the others (off: they stay where the
@@ -549,7 +552,8 @@ mod tests {
     #[test]
     fn every_setting_has_a_page_and_restore_defaults_restores_it() {
         // Tool data has no page, so no page's Restore defaults wipes it.
-        const TOOL_DATA: &[&str] = &["support_settings", "print_config", "presets", "lift_height", "brace_tool", "line_tool", "duplicate_tool"];
+        const TOOL_DATA: &[&str] =
+            &["support_settings", "print_config", "presets", "last_label_preset", "lift_height", "brace_tool", "line_tool", "duplicate_tool"];
         for (field, page) in FIELD_PAGES {
             assert!(page.is_some_and(|p| p < PAGES.len()) || (page.is_none() && TOOL_DATA.contains(field)), "{field}");
         }

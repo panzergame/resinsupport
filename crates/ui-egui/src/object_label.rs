@@ -1,5 +1,6 @@
 //! The label card (L in Object edition): the selected model's label on the raft, to tell prints
-//! apart. Opening it on a model without one gives it its number in the model list (one step). The
+//! apart. Opening it on a model without one gives it its number in the model list, following the
+//! preset last used on the card while there is one ([`crate::prefs::Prefs::last_label_preset`]), in one step. The
 //! card takes the object settings card's place; each edit runs `model.label`, a scene change, so
 //! a dragged or typed value is one undo step. Delete runs `model.label.delete` and closes it.
 //! It closes with the mode, when another tool opens, or once its model is not the one selected or
@@ -55,8 +56,14 @@ pub fn open(app: &mut ResinApp) {
         app.status = Some((i18n::tr("reason.select_one_model").into(), true));
         return;
     };
-    if app.session.scene.model(id).is_some_and(|m| m.label.is_none()) && app.run("model.label", json!({ "id": id })).is_none() {
-        return;
+    if app.session.scene.model(id).is_some_and(|m| m.label.is_none()) {
+        let mut params = json!({ "id": id });
+        if let Some(preset) = app.session.presets().label.find(&app.prefs.last_label_preset) {
+            params = json!({ "id": id, "preset": preset.name });
+        }
+        if app.run("model.label", params).is_none() {
+            return;
+        }
     }
     app.tool = Some(ActiveTool::Label(id));
 }
@@ -66,6 +73,15 @@ pub(crate) fn tool(app: &ResinApp) -> Option<u64> {
     match app.tool {
         Some(ActiveTool::Label(id)) => Some(id),
         _ => None,
+    }
+}
+
+/// Keep the preset model `id`'s label follows as the last used one, after an edit on the card. A
+/// label following none, or one not in the list, leaves it as it is.
+fn remember_preset(app: &mut ResinApp, id: u64) {
+    let followed = app.session.scene.model(id).and_then(|m| m.label.as_ref()).and_then(|l| l.preset.as_deref());
+    if let Some(preset) = followed.and_then(|name| app.session.presets().label.find(name)) {
+        app.prefs.last_label_preset = preset.name.clone();
     }
 }
 
@@ -154,10 +170,12 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
     match preset_action {
         Some(PresetAction::Pick(preset)) => {
             app.run("model.label", json!({ "id": id, "preset": preset }));
+            remember_preset(app, id);
             return;
         }
         Some(PresetAction::Save(name)) => {
             app.run("label.preset.save", json!({ "id": id, "name": name }));
+            remember_preset(app, id);
             return;
         }
         Some(PresetAction::Create(name)) => {
@@ -165,11 +183,13 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
             let defaults = json!({ "id": id, "size": built_in.size, "depth": built_in.depth, "margin": built_in.margin });
             if app.run("model.label", defaults).is_some() {
                 app.run("label.preset.save", json!({ "id": id, "name": name }));
+                remember_preset(app, id);
             }
             return;
         }
         Some(PresetAction::Rename { from, to }) => {
             app.run("label.preset.rename", json!({ "name": from, "to": to }));
+            remember_preset(app, id);
             return;
         }
         Some(PresetAction::Delete(name)) => {
@@ -201,6 +221,7 @@ pub fn panel(app: &mut ResinApp, ctx: &egui::Context) {
     // A dragged or typed value is one step: the app closes it once the gesture is over.
     app.session.begin_step();
     app.run("model.label", Value::Object(set));
+    remember_preset(app, id);
 }
 
 /// Why model `id`'s label is not printed, if it is not: no raft, no support of the model reaching
@@ -339,6 +360,7 @@ mod tests {
         frame_with(&ctx, &mut app, vec![enter()]);
         assert!(!row(&app).editing());
         assert_eq!(preset_of(&app, a).as_deref(), Some("Cal"), "trimmed, and followed");
+        assert_eq!(app.prefs.last_label_preset, "Cal", "the last one used");
         assert_eq!(names(&app), ["Cal"], "kept in the preferences");
         frame(&ctx, &mut app);
         frame(&ctx, &mut app);
@@ -361,6 +383,7 @@ mod tests {
         frame_with(&ctx, &mut app, vec![egui::Event::Text("Calibration".into())]);
         frame_with(&ctx, &mut app, vec![enter()]);
         assert_eq!(names(&app), ["Calibration"]);
+        assert_eq!(app.prefs.last_label_preset, "Calibration", "still the last one used, renamed");
         assert_eq!((preset_of(&app, a), preset_of(&app, b)), (Some("Calibration".into()), Some("Calibration".into())));
 
         // Delete, once confirmed: no step; the label keeps the name, shown as missing.
@@ -385,6 +408,38 @@ mod tests {
         app.mode = EditMode::Support;
         frame(&ctx, &mut app);
         assert_eq!((tool(&app), app.preset_rows.get(PRESET_ROW).is_some()), (None, false), "closing forgets the name being typed");
+    }
+
+    /// A new label follows the preset last used on the card, in one step, at the next start too; a
+    /// label already there is left alone, and a preset since deleted is passed over.
+    #[test]
+    fn a_new_label_follows_the_last_used_preset() {
+        let (mut app, [a, b]) = app_with_two_cubes();
+        let label = |app: &ResinApp, id: u64| app.session.scene.model(id).unwrap().label.clone().unwrap();
+        for (name, size) in [("First", 4.0), ("Second", 7.0)] {
+            app.run("model.label", json!({ "id": a, "preset": null, "size": size }));
+            app.run("label.preset.save", json!({ "id": a, "name": name }));
+        }
+        remember_preset(&mut app, a);
+        assert_eq!(app.prefs.last_label_preset, "Second");
+        let (stored, problems) = crate::prefs::lenient(&serde_json::to_value(&app.prefs).unwrap());
+        assert_eq!((stored.last_label_preset.as_str(), problems.len()), ("Second", 0), "kept for the next start");
+
+        app.run("model.select", json!({ "ids": [b] }));
+        let depth = app.session.undo_depth();
+        open(&mut app);
+        let new = label(&app, b);
+        assert_eq!((new.preset.as_deref(), new.size, new.text.as_str()), (Some("Second"), 7.0, "2"));
+        assert_eq!(app.session.undo_depth(), depth + 1, "one step");
+
+        app.run("model.label", json!({ "id": b, "preset": null }));
+        open(&mut app);
+        assert_eq!(label(&app, b).preset, None, "a label already there is left alone");
+
+        app.run("model.label.delete", json!({ "id": b }));
+        app.run("label.preset.delete", json!({ "name": "Second" }));
+        open(&mut app);
+        assert_eq!(label(&app, b).preset, None, "a deleted preset is passed over");
     }
 
     #[test]
