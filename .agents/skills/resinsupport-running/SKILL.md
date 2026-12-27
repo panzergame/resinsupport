@@ -10,7 +10,8 @@ ResinSupport has no control channel yet; drive the real window instead.
 ## Launch
 - `cargo run -p resinsupport -- path/to/model.stl` opens the window with the model imported and framed.
 - Without a display, run it under Xvfb on the software renderer:
-  `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json xvfb-run -a --server-args="-screen 0 1920x1000x24" <script>`
+  `VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1) xvfb-run -a --server-args="-screen 0 1920x1000x24" <script>`
+  The driver file is `lvp_icd.json` or `lvp_icd.x86_64.json` by distribution (Manjaro: package `vulkan-swrast`). With a wrong name Vulkan finds no driver and the app falls back to OpenGL.
 - A debug build on llvmpipe needs about 20 s before its first frame: wait before the first screenshot.
 
 ## In a browser
